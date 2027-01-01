@@ -11637,8 +11637,8 @@ test('settings: a name touched while a cooldown save is out follows another owne
   assert.deepEqual([puts, windowSent(), inWindow()], [['garden/cooldown 30'], [], ''])
 })
 
-for (const [then, shows] of [['her own rename', 'news'], ['another name, and then hers is given by another owner', 'pond']] as const)
-  test(`settings: a name touched over a save while the read that follows her stored rename is out, and the read brings ${then}`, async () => {
+for (const [then, shows] of [['brings her own rename', 'news'], ['brings another name, and then hers is given by another owner', 'pond'], ['fails, and a later one brings her own rename', 'news'], ['fails, and her own rename is heard', 'news']] as const)
+  test(`settings: a name touched over a save while the read that follows her stored rename is out, and the read ${then}`, async () => {
     const renamed = (name: string, save_seq: number) => {
       room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name, save_seq } : one)) } as never
     }
@@ -11662,29 +11662,45 @@ for (const [then, shows] of [['her own rename', 'news'], ['another name, and the
     assert.equal(reads.length, 1)
     if (!has('channel-name')) await press('channel-open-garden')
     assert.equal(propsAt('channel-name').value, 'garden')
+    puts.length = 0
     slow = /\/cooldown$/
     await press('channel-cooldown-30')
     await saveKey()
     type('channel-name', 'gardens')
     type('channel-name', 'garden')
-    renamed(shows, shows === 'news' ? 13 : 14)
-    reads[0]!.go()
-    await pass(300)
-    assert.equal(propsAt('channel-name').value, shows === 'news' ? 'garden' : 'pond')
+    if (then.startsWith('fails')) {
+      lost = [/^GET .*\/slop$/, () => says(500, { error: 'not now' })]
+      reads[0]!.go()
+      await pass(300)
+      lost = null
+      assert.equal(propsAt('channel-name').value, 'garden')
+      if (then.endsWith('heard')) await hears('garden', 'news', 13)
+      else {
+        renamed('news', 13)
+        heard({ what: 'role_order' } as never)
+        await pass(300)
+      }
+    } else {
+      renamed(shows, shows === 'news' ? 13 : 14)
+      reads[0]!.go()
+      await pass(300)
+    }
+    assert.equal(propsAt('channel-name').value, shows)
     if (shows === 'pond') {
       type('channel-name', 'ponds')
       type('channel-name', 'pond')
       await hears('pond', 'news', 15)
       assert.equal(propsAt('channel-name').value, 'news')
     }
+    if (shows === 'news') {
+      await press('channel-cooldown-60')
+      windowSent()
+      await saveKey()
+    }
     slow = null
     waits.splice(0).forEach((one) => one.go())
     await pass(1000)
-    if (shows === 'pond') return
-    windowSent()
-    await submit('channel-name')
-    await pass(1000)
-    assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['garden'], ''])
+    if (shows === 'news') assert.deepEqual([puts, windowSent(), inWindow()], [['garden/cooldown 30', 'news/cooldown 60'], [], ''])
   })
 
 for (const byKey of [false, true])

@@ -33,7 +33,7 @@ import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, hearPin, marksNow, pinPlace, pressMark, pressPin, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
-import { arrivesByRead, ownSave, shownAsStored } from '@/infra/own-saves';
+import { ownSave, shownAsStored } from '@/infra/own-saves';
 import { kept, looked, Overtaken, press } from '@/infra/press';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
@@ -449,9 +449,7 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
   const change: GroupChange = { what: 'channel_renamed', channel: from, name: done.name, uid: done.uid, seq: done.save_seq };
   if (!isOlder(room, change) && !heard.some((one) => one.what === 'channel_renamed' && one.channel === from && one.name === done.name)) {
     hearChannelName(server, uid ?? from, done.name, done.save_seq);
-    const landed = roomLanded;
     hearRename(room, from, done.name, done.uid);
-    if (fields.name !== undefined) arrivesByRead([server, uid ?? from], 'name', () => roomLanded !== landed);
     if (change.seq === undefined) hearRenameWithoutNumber(server, room, done.name);
   }
   const now = withSeq(store.get(roomAtom) ?? room, change);
