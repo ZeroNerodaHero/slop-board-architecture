@@ -17810,6 +17810,63 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.equal(puts.filter((put) => put.includes(beside === 'role-blue' ? '"blue"' : 'cooldown 15')).length, 1)
         if (stays) assert.deepEqual([lit(beside, 'cooldown-30'), !what.endsWith('deleted') && lit('role-red')[0], propsAt('channel-name').value, keys.save!.dirty], [[true, false], false, 'one', false])
       })
+{
+  const numbered = (save_seq: number) => {
+    room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
+  }
+  const four = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
+  for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
+    test(`settings: red given back by another owner lights at once in the form opened again when her take-off of red is stored and her cooldown is still out, saved by ${by}`, async () => {
+      storing = true
+      withThree({ roles: [], hidden: true })
+      numbered(7)
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      numbered(8)
+      await elsewhere({ roles: ['blue'], hidden: false })
+      await saveKey()
+      await press('channel-role-red')
+      await press('channel-cooldown-15')
+      await save()
+      await goAll(waits.splice(0, 1), 300)
+      if (has('channel-name')) await press('channel-cancel')
+      await press('channel-open-one')
+      await goAll(waits.splice(0, 1), 300)
+      assert.deepEqual([keptNow(), four()], [['blue'], [false, false, true, false]])
+      numbered(12)
+      await elsewhere({ roles: ['blue', 'red'] })
+      assert.deepEqual([four(), lit('cooldown-15'), waits.length > 0], [[false, true, true, false], [true], true])
+      await press('channel-role-green')
+      const sent = parts.length
+      await save()
+      await answeredInOrder()
+      await pass(1500)
+      assert.deepEqual([parts.slice(sent), keptNow(), inWindow(), stage.shown], [[{ add: ['green'], remove: [] }], ['blue', 'green', 'red'], '', []])
+    })
+    for (const out of ['name', 'cooldown'] as const)
+      for (const ticks of [true, false])
+        test(`settings: green given by another owner lights at once while her ${out} is still out ${ticks ? 'beside the blue she ticked' : 'when she ticked nothing'}, saved by ${by}`, async () => {
+          storing = true
+          withThree({})
+          numbered(7)
+          await openOne()
+          slow = /^PUT /
+          await (out === 'name' ? type('channel-name', 'news') : press('channel-cooldown-15'))
+          await save()
+          if (ticks) await press('channel-role-blue')
+          assert.deepEqual(four(), [!ticks, false, ticks, false])
+          numbered(9)
+          await elsewhere({ roles: ['green'] })
+          assert.deepEqual([four(), waits.length, parts.length], [[false, false, ticks, true], 1, 0])
+          if (ticks) await save()
+          await answeredInOrder()
+          await pass(1500)
+          assert.deepEqual([parts, inWindow(), stage.shown], [ticks ? [{ add: ['blue'], remove: [] }] : [], '', []])
+          if (out === 'cooldown') assert.deepEqual(keptNow(), ticks ? ['blue', 'green'] : ['green'])
+        })
+  }
+}
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
