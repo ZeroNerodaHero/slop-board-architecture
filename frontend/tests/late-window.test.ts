@@ -23336,3 +23336,85 @@ test('settings: the notice of a delete without an answer that comes up after ano
   await turns(false)
   assert.deepEqual(up, ['group-manage-error: delete #theirs: no answer here'])
 })
+
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the button', 'the keys'])
+    for (const [from, starts] of [['everyone saved by her over a hidden channel', async () => {
+      byOther({ hidden: true })
+      await openOne()
+      await press('channel-seers-everyone')
+      await saveKey()
+    }], ['another owner who opened the hidden channel', async () => {
+      byOther({ hidden: true })
+      await openOne()
+      await elsewhere({ roles: [], hidden: false })
+    }]] as const)
+      test(`a role ticked off while its own save is out leaves everyone lit and is taken back by the next save, over ${from}, ${how}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await starts()
+        puts.length = 0
+        slow = /^PUT /
+        await press('channel-role-red')
+        await save()
+        await press('channel-role-red')
+        const shows = () => [has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow(), stage.shown]
+        const OPEN = [true, [true, false], '', []]
+        assert.deepEqual(shows(), OPEN)
+        if (how === 'at once') breaksOnce()
+        await answerAll()
+        await pass(600)
+        assert.deepEqual(shows(), OPEN)
+        await elsewhere({ roles: ['red'], hidden: false })
+        assert.deepEqual([...shows(), keys.save!.dirty], [...OPEN, true])
+        slow = null
+        puts.length = 0
+        await save()
+        await pass(600)
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), stage.shown], [['one/roles []'], by === 'the keys', '', []])
+        if (by === 'the keys') assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+      })
+
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the button', 'the keys'])
+    test(`a role ticked off while its save waits behind a cooldown leaves everyone lit and the form open, ${how}, saved by ${by}`, async () => {
+      const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+      byOther({ hidden: true })
+      await openOne()
+      await elsewhere({ roles: [], hidden: false })
+      slow = /^PUT /
+      await picksCooldown(30)()
+      await save()
+      await press('channel-role-red')
+      await save()
+      await press('channel-role-red')
+      assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+      if (how === 'at once') breaksOnce()
+      for (let n = 0; n < 4 && waits.length > 0; n += 1) {
+        await answerAll()
+        await pass(300)
+      }
+      slow = null
+      await pass(600)
+      assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red'), inWindow()], [true, [true, false], ''])
+      assert.deepEqual(rolePuts(), ['one/roles ["red"]'])
+      puts.length = 0
+      await save()
+      await pass(600)
+      assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['one/roles []'], by === 'the keys', ''])
+    })
+
+for (const by of ['the button', 'the keys'])
+  test(`a role ticked off and on again while its own save is out is stored once and nothing is left to save, saved by ${by}`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    await elsewhere({ roles: [], hidden: false })
+    puts.length = 0
+    slow = /^PUT /
+    await press('channel-role-red')
+    await (by === 'the keys' ? saveKey() : submit('channel-name'))
+    await press('channel-role-red')
+    await press('channel-role-red')
+    await answerAll()
+    await pass(600)
+    assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['one/roles ["red"]'], by === 'the keys', ''])
+  })
