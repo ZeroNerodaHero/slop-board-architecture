@@ -11438,6 +11438,56 @@ test('settings: a name touched while a cooldown save is out follows another owne
   assert.deepEqual([puts, windowSent(), inWindow()], [['garden/cooldown 30'], [], ''])
 })
 
+for (const [then, shows] of [['her own rename', 'news'], ['another name, and then hers is given by another owner', 'pond']] as const)
+  test(`settings: a name touched over a save while the read that follows her stored rename is out, and the read brings ${then}`, async () => {
+    const renamed = (name: string, save_seq: number) => {
+      room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name, save_seq } : one)) } as never
+    }
+    const hears = async (from: string, name: string, seq: number) => {
+      renamed(name, seq)
+      heard({ what: 'channel_renamed', channel: from, name, uid: 'one', seq })
+      await pass(300)
+    }
+    room = counted()
+    await openOne()
+    slow = PUT_ONE
+    type('channel-name', 'news')
+    await saveKey()
+    await hears('one', 'garden', 12)
+    slow = /^GET .*\/slop$/
+    lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', save_seq: 13 }))]
+    waits.splice(0).forEach((one) => one.go())
+    await pass(1000)
+    lost = null
+    const reads = waits.splice(0)
+    assert.equal(reads.length, 1)
+    if (!has('channel-name')) await press('channel-open-garden')
+    assert.equal(propsAt('channel-name').value, 'garden')
+    slow = /\/cooldown$/
+    await press('channel-cooldown-30')
+    await saveKey()
+    type('channel-name', 'gardens')
+    type('channel-name', 'garden')
+    renamed(shows, shows === 'news' ? 13 : 14)
+    reads[0]!.go()
+    await pass(300)
+    assert.equal(propsAt('channel-name').value, shows === 'news' ? 'garden' : 'pond')
+    if (shows === 'pond') {
+      type('channel-name', 'ponds')
+      type('channel-name', 'pond')
+      await hears('pond', 'news', 15)
+      assert.equal(propsAt('channel-name').value, 'news')
+    }
+    slow = null
+    waits.splice(0).forEach((one) => one.go())
+    await pass(1000)
+    if (shows === 'pond') return
+    windowSent()
+    await submit('channel-name')
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['garden'], ''])
+  })
+
 for (const byKey of [false, true])
   test(`settings: a name touched while a cooldown save is out follows another owner who gives the channel a name she stored and the page never showed${byKey ? ', by key' : ''}`, async () => {
     room = counted()
