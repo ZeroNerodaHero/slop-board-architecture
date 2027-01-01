@@ -1483,6 +1483,40 @@ CASES['channel window, name: the first name saved again in settings is stored th
   await says(it, newsOf(it));
   same([WINDOW.name[1](it.at.room), it.told], ['one', []], 'what is stored, and what is told');
 };
+CASES['a refused role of the form before cancel: a notice tells it when the next save closes the form low in a long list of channels'] = async (it) => {
+  if (it.phone) return;
+  await it.page.setViewportSize({ width: 1280, height: 480 });
+  const many = Array.from({ length: 30 }, (_, i) => ({ ...it.at.room.channels.at(-1), name: `room${i}`, uid: `room${i}` }));
+  it.at.room = { ...it.at.room, channels: [...it.at.room.channels, ...many] };
+  const ends = [];
+  const puts = [];
+  await it.page.route('**/api/groups/garden/channels/room29**', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    puts.push(route.request().postDataJSON());
+    const [status, body] = await new Promise((go) => ends.push(go));
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  const answers = async (count, ...end) => {
+    for (let i = 0; puts.length < count; i++) {
+      if (i > 100) throw new Error(`${puts.length} saves are out, not ${count}`);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    ends[count - 1](end);
+  };
+  await it.into('channels');
+  await it.press('#channel-open-room29');
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  await it.press('#channel-cancel');
+  await it.press('#channel-open-room29');
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  await answers(1, 403, { error: "you can't say who sees a channel" });
+  await answers(2, 200, { roles: [], hidden: false });
+  await it.page.locator('#channel-form').waitFor({ state: 'detached' });
+  await it.page.locator('#group-manage-notice').waitFor({ timeout: 3000 });
+  same(await it.page.locator('#group-manage-notice').textContent(), '', 'what the notice says');
+};
 CASES['the red line of an open channel: it comes in the place the form keeps for it, and nothing moves, in the narrowest window of a computer'] = async (it) => {
   if (it.phone) return;
   await it.page.setViewportSize({ width: 768, height: 700 });

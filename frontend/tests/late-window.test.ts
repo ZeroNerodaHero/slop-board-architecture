@@ -65,6 +65,7 @@ interface Fiber {
 }
 let nodes: Node[] = []
 let scrolled = false
+let formLineAt: number | null = null
 const yes: Record<string, () => void> = {}
 const no: Record<string, () => void> = {}
 const menus: Record<string, { key: string; onPick: () => void }[]> = {}
@@ -109,6 +110,8 @@ Object.assign(document, {
         }
       })
     Object.assign(node, { closest: () => null, parentElement: { getBoundingClientRect: () => ({ top: scrolled ? 100 : 0, bottom: 600 }) } })
+    const at = node.getBoundingClientRect
+    Object.assign(node, { getBoundingClientRect: () => (formLineAt !== null && propsOf(node)?.['data-room'] !== undefined ? { top: formLineAt, left: 0 } : at.call(node)) })
     nodes.push(node)
     return node
   }
@@ -292,6 +295,7 @@ const move = async (to: string) => {
 beforeEach(() => {
   nodes = []
   scrolled = false
+  formLineAt = null
   said.length = 0
   seers.length = 0
   puts.length = 0
@@ -13846,6 +13850,23 @@ for (const [what, open, id, path, , [first]] of PRESSED)
     whats.length = 0
     await ends()
     assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, what === 'channel' ? 'channel name not saved: not allowed' : 'not allowed'])
+  })
+
+for (const pageAway of [true, false])
+  test(`settings: a refused role of the form before cancel is told ${pageAway ? 'by a notice when the line over the page is out of sight' : 'in the line over the page'} once the next save closes the form`, async () => {
+    await openOne()
+    await savedLate(picksRole)
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await press('channel-role-red')
+    type('channel-name', 'news')
+    await submit('channel-name')
+    scrolled = pageAway
+    formLineAt = 200
+    whats.length = 0
+    await letsGo(NOT_ALLOWED())
+    await answerAll()
+    assert.deepEqual([has('channel-name'), stage.shown, inWindow()], [false, pageAway ? ['group-manage-notice: not saved: not allowed'] : [], 'channel visibility not saved: not allowed'])
   })
 
 for (const [what, open, path, cooldown] of [
