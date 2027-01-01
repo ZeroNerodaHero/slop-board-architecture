@@ -1,5 +1,6 @@
 import type { PDFDocumentLoadingTask } from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import modernWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import olderWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
 import { READ_MS } from '@/infra/chat-video'
 import { loadOnline } from '@/infra/lazy-load'
@@ -58,10 +59,13 @@ export function fileSize(bytes: number): string {
   return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} mb`
 }
 
+const MODERN = 'withResolvers' in Promise && 'parse' in URL
+const workerUrl = MODERN ? modernWorkerUrl : olderWorkerUrl
+
 let workerReady = false
 
-async function pdfjs() {
-  const lib = await loadOnline(() => import('pdfjs-dist'))
+async function pdfjs(): Promise<typeof import('pdfjs-dist')> {
+  const lib = await loadOnline(() => (MODERN ? import('pdfjs-dist') : import('pdfjs-dist/legacy/build/pdf.mjs')))
   if (!lib) throw new Error('pdf viewer did not load')
   if (!workerReady) {
     lib.GlobalWorkerOptions.workerSrc = workerUrl

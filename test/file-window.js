@@ -26,10 +26,11 @@ const FILES = {
 };
 const board = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 1, posts: 1, images: 0, archived: 0, category: 'main', postMax: 2000 };
 
-async function open(browser, kind, { answer = 200, cut = null, width = 1280, refuse = false } = {}) {
+async function open(browser, kind, { answer = 200, cut = null, width = 1280, refuse = false, lacks = '' } = {}) {
   const file = FILES[kind];
-  const now = { answer, cut, asks: 0, reports: [] };
+  const now = { answer, cut, asks: 0, reports: [], parts: [] };
   const context = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: 'block', hasTouch: width < 768 });
+  if (lacks) await context.addInitScript(lacks);
   await context.addInitScript((refuse) => {
     delete window.SharedWorker;
     if (!refuse) return;
@@ -40,7 +41,14 @@ async function open(browser, kind, { answer = 200, cut = null, width = 1280, ref
   }, refuse);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== HOST, (route) => route.abort());
-  await context.route(/\/assets\/pdf[-.]/, (route) => (now.cut?.test(new URL(route.request().url()).pathname) ? route.abort('connectionreset') : route.continue()));
+  await context.route(/\/assets\/pdf[-.]/, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    now.parts.push(path);
+    if (now.cut?.test(path)) return route.abort('connectionreset');
+    if (!lacks || !path.includes('worker')) return route.continue();
+    const response = await route.fetch();
+    return route.fulfill({ response, body: `${lacks};${await response.text()}` });
+  });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});
@@ -112,6 +120,22 @@ CASES['pdf: one answer, one ask'] = async (browser) => {
   expect(now.asks === 1, `the file was asked for ${now.asks} times`);
   await close();
 };
+const LACKS = {
+  'chrome 110 and safari 16': 'delete Promise.withResolvers; delete Promise.try; delete URL.parse; delete AbortSignal.any; delete ArrayBuffer.prototype.transferToFixedLength',
+  'chrome 120 and safari 17.4': 'delete Promise.try; delete URL.parse'
+};
+for (const [name, lacks] of Object.entries(LACKS)) {
+  CASES[`pdf: what ${name} lack is not needed`] = async (browser) => {
+    const today = await open(browser, 'pdf');
+    await today.shown();
+    const older = await open(browser, 'pdf', { lacks });
+    await older.shown();
+    const [now, then] = [today, older].map((one) => [...new Set(one.now.parts)].sort());
+    expect(now.length === 2 && then.length === 2, `a browser of today takes ${now}, an older one ${then}`);
+    expect(now.every((part) => !then.includes(part)), `both take ${now}`);
+    await Promise.all([today.close(), older.close()]);
+  };
+}
 CASES['text: a refused copy says so and reports nothing'] = async (browser) => {
   const { page, box, now, shown, close } = await open(browser, 'text', { refuse: 'all' });
   await shown();
