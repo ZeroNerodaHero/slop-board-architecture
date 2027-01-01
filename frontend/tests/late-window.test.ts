@@ -5487,6 +5487,74 @@ test('settings: a role of a hidden channel stored before the save of the form op
   assert.match(inWindow(), /pick everyone or a role$/)
 })
 
+const keptAs = (name: string, ...roles: string[]) => {
+  room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: roles.includes(one.id) ? [name] : [] })) }
+  store.set(roomAtom, room)
+}
+
+for (const more of [false, true])
+  test(`settings: a role picked while a name waits leaves the one another owner gave meanwhile${more ? ', and does not give back the one they took away' : ''}`, async () => {
+    if (more) room = { ...room, roles: [...room.roles, role('green')] }
+    await openedBehind(more ? { roles: ['blue', 'green'] } : {}, ['channel-cooldown-15'])
+    await nameAndSave('news')
+    await press('channel-role-red')
+    await elsewhere({ roles: ['blue'] })
+    await answeredInOrder()
+    keptAs('news', 'blue')
+    await pass(100)
+    assert.deepEqual([has('channel-name'), lit('role-red')], [true, [true]])
+    parts.length = 0
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual(parts, [{ add: ['red'], remove: [] }])
+  })
+
+test('settings: a role pressed on and off while a name waits does not open a channel another owner kept to a role meanwhile', async () => {
+  await openedBehind({}, ['channel-cooldown-15'])
+  type('channel-name', 'news')
+  await saveKey()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await elsewhere({ roles: ['blue'] })
+  await answeredInOrder()
+  keptAs('news', 'blue')
+  await pass(100)
+  assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+  puts.length = 0
+  await nameAndSave('second')
+  await pass(500)
+  assert.deepEqual(puts, ['news "second"'])
+})
+
+test('settings: a role pressed on and off while a name waits leaves the role saved before cancel', async () => {
+  await openedBehind({}, ['channel-role-red'])
+  type('channel-name', 'news')
+  await saveKey()
+  await press('channel-role-blue')
+  await press('channel-role-blue')
+  await answeredInOrder()
+  keptAs('news', 'red')
+  await pass(100)
+  puts.length = 0
+  await nameAndSave('second')
+  await pass(500)
+  assert.deepEqual(puts, ['news "second"'])
+  assert.equal(has('channel-name'), false)
+})
+
+test('settings: a role picked while a name waits is stored beside the role saved before cancel', async () => {
+  await openedBehind({}, ['channel-role-red'])
+  await nameAndSave('news')
+  await press('channel-role-blue')
+  await answeredInOrder()
+  keptAs('news', 'red')
+  await pass(100)
+  parts.length = 0
+  await submit('channel-name')
+  await pass(500)
+  assert.deepEqual([parts.flatMap((part) => part?.remove ?? []), parts.at(-1)?.add.includes('blue')], [[], true])
+})
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
