@@ -628,6 +628,7 @@
       "pr": 914,
       "how": [
         "Older threads load as you scroll.",
+        "When they cannot load, it says so and offers try again.",
         "You can read an archived thread but not reply to it."
       ],
       "also": [

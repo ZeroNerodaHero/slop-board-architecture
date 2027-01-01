@@ -11,6 +11,7 @@ const same = (now, want, what) => {
 };
 const NO_POWER = { appearance: false, roles: false, channels: false, kick: false, ban: false, emotes: false, filter: false };
 const CUT = 'cut';
+const WEB_PAGE = [200, '<!doctype html><title>log in</title>'];
 const NOTICES = '#group-action-error, #groups-join-error, #search-join-error, #join-error-dialog, #group-status-dialog, #room-leave-confirm-error-dialog';
 
 const inSettings = async (it) => {
@@ -95,8 +96,9 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
     if (press) {
       at.asked.push(path.replace('/api/groups/', ''));
       const end = at.ends.shift();
-      if (end) return end;
+      if (end && end !== WEB_PAGE) return end;
       if (at.loses !== 'request') at.lands();
+      if (end) return end;
       if (at.loses) return new Promise(() => undefined);
       return at.mine || path.endsWith('leave') ? [200, { joined: true }] : [202, { pending: true }];
     }
@@ -121,7 +123,7 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
     const answer = await answerTo(route.request().method(), new URL(route.request().url()).pathname);
     if (answer === CUT) return route.abort('connectionreset');
     const [status, body] = answer;
-    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    return route.fulfill(answer === WEB_PAGE ? { status, contentType: 'text/html', body } : { status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -158,7 +160,7 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
 const CASES = [];
 const row = (place, what, how, run) => CASES.push([`${place}: ${what}`, PLACES[place], how, run]);
 const lost = (place) => (PLACES[place].leaves ? 'not left' : 'not joined');
-const says = (place, asks) => `garden · ${PLACES[place].leaves ? 'leave' : asks ? 'ask to join' : 'join'} no answer`;
+const says = (place, asks, why = 'no answer') => `garden · ${PLACES[place].leaves ? 'leave' : asks ? 'ask to join' : 'join'} ${why}`;
 const sentOnce = async (it, place) => {
   await it.page.locator(place.busy).first().waitFor({ state: 'attached' });
   await it.page.locator(place.busy).first().evaluate((button) => button.click());
@@ -200,6 +202,18 @@ for (const name of PRESSED) {
     it.at.readsFail = true;
     await place.go(it);
     await it.told(says(name));
+    same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+  });
+  row(name, 'a web page in place of the answer, and done: it is shown where it was pressed and nothing is told', { loses: 'answer', answers: [WEB_PAGE] }, async (it) => {
+    await place.go(it);
+    await isIn(it, place);
+    await wait(800);
+    same([it.at.asked.length, await it.tells(), await it.notices()], [1, '', 0], 'sent and told');
+  });
+  row(name, 'a web page in place of the answer, and the group cannot be read: told without a verdict', { loses: 'answer', answers: [WEB_PAGE] }, async (it) => {
+    it.at.readsFail = true;
+    await place.go(it);
+    await it.told(says(name, false, 'could not reach the server'));
     same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
   });
   row(name, 'left before the wait is over, no answer and not done: told once on the page you are on', {}, async (it) => {

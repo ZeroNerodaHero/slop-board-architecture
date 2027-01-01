@@ -949,10 +949,11 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
   options.answered?.(res);
   const text = await (options.heard ? textInPieces(res, options.heard) : res.text());
   let data: unknown = null;
+  let isPage = false;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
-    data = null;
+    isPage = true;
   }
   const said = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
   if (options.report !== false && res.status >= 500 && res.status !== 502 && res.status !== 504) {
@@ -963,6 +964,7 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
     noticeVpn(data);
     throw new ApiError(said || `http ${res.status}`, res.status, data);
   }
+  if (isPage) throw new ApiError(`http ${CUT_SHORT}`, CUT_SHORT);
   learnRemoved(text, data);
   return data as T;
 }

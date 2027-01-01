@@ -266,22 +266,30 @@ const TRIES: Record<string, string> = {
   'revoke invite': 'revoke invite'
 }
 const DRAWN_LATE = ['join', 'ask to join', 'cancel an ask', 'cancel an ask that was let in', 'leave', 'leave as the last one']
-const untried = (what: string) => (TRIES[what] ? `${TRIES[what]}: no answer` : 'no answer')
+const untried = (what: string, why = 'no answer') => (TRIES[what] ? `${TRIES[what]}: ${why}` : why)
+const silent = (): Response => {
+  throw late()
+}
+const webPage = () => new Response('<!doctype html><title>log in</title>', { status: 200, headers: { 'content-type': 'text/html' } })
+const UNREACHED = 'could not reach the server'
 
 for (const [what, go, reads, before, after, doing] of KINDS)
-  for (const [how, held, status, told] of [
-    ['not done', before, 200, DRAWN_LATE.includes(what) ? untried(what) : `not ${doing}: no answer`],
-    ['done', after, 200, null],
-    ['not known', before, 500, untried(what)]
+  for (const [how, held, status, told, end] of [
+    ['no answer, not done', before, 200, DRAWN_LATE.includes(what) ? untried(what) : `not ${doing}: no answer`, silent],
+    ['no answer, done', after, 200, null, silent],
+    ['no answer, not known', before, 500, untried(what), silent],
+    ['a web page, not done', before, 200, UNREACHED, webPage],
+    ['a web page, done', after, 200, null, webPage],
+    ['a web page, not known', before, 500, untried(what, UNREACHED), webPage]
   ] as const)
-    test(`${what}: no answer, ${how}`, async () => {
+    test(`${what}: ${how}`, async () => {
       store.set(auth.meAtom, 'ann')
       const { fetch } = globalThis
       const asked: string[] = []
       globalThis.fetch = (async (path: string, init: RequestInit) => {
         const url = new URL(path, 'http://local')
         asked.push(`${init.method} ${url.pathname}`)
-        if (init.method !== 'GET') throw late()
+        if (init.method !== 'GET') return end()
         return new Response(JSON.stringify(status === 500 ? { error: 'server trouble' } : (held ?? { error: 'gone' })), { status: status === 200 && held === null ? 404 : status, headers: DATE() })
       }) as typeof fetch
       if (what === 'channel order') store.set(roomAtom, roomOf() as never)
@@ -290,7 +298,7 @@ for (const [what, go, reads, before, after, doing] of KINDS)
         await next()
         assert.equal(words, told)
         assert.deepEqual(asked.slice(1).filter((ask) => ask.includes('/garden')), [`GET /api/groups/garden${reads}`])
-        if (told && how === 'not done' && !DRAWN_LATE.includes(what)) assert.equal(refusalWords(undone(doing, undefined, new Error(told)), false).text, `not ${doing}: no answer`)
+        if (told && how === 'no answer, not done' && !DRAWN_LATE.includes(what)) assert.equal(refusalWords(undone(doing, undefined, new Error(told)), false).text, `not ${doing}: no answer`)
       } finally {
         globalThis.fetch = fetch
         store.set(roomAtom, null)
