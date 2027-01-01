@@ -42,6 +42,7 @@ const HEAD = 'grid h-5 items-center border-b border-secondaryStroke text-[10.5px
 const ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary max-md:h-8'
 const NEW_BOX = 'relative h-[13.25rem] scroll-pt-5 overflow-y-auto overflow-x-hidden font-code text-[11.5px] [overflow-anchor:none] max-md:h-[17.25rem] max-md:text-[11px]'
 const EMPTY_ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary/45 max-md:h-8'
+const NEWS_ROW = 'md:h-[12.5%]'
 const ROW_LINK =
   'grid h-full items-center rounded-card outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
 const CELL = 'truncate px-1.5 max-md:px-[5px]'
@@ -229,19 +230,14 @@ export function SiteNews() {
           </Link>
         </h2>
         <div className={TABLE}>
-          <div aria-hidden className={cn(HEAD, NEWS_COLS)}>
-            <span className={CELL}>title</span>
-            <span className={CELL}>text</span>
-            <span className={cn(CELL, 'text-right')}>age</span>
-          </div>
           <div className="relative">
-            <ul id="home-news" className="flex flex-col">
+            <ul id="home-news" className="flex flex-col md:h-[13.25rem]">
               {SLOTS.map((slot) => {
                 const item = headlines[slot]
                 const phone = slot >= PHONE_NEWS_ROWS && 'max-md:hidden'
-                if (!item) return <li key={`slot-${slot}`} aria-hidden className={cn(EMPTY_ROW, phone)} />
+                if (!item) return <li key={`slot-${slot}`} aria-hidden className={cn(EMPTY_ROW, NEWS_ROW, phone)} />
                 return (
-                  <li key={item.id} className={cn(ROW, phone)}>
+                  <li key={item.id} className={cn(ROW, NEWS_ROW, phone)}>
                     <HeadlineRow item={item} />
                   </li>
                 )

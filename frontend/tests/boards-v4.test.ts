@@ -371,7 +371,7 @@ test('home news and new posts are dense table rows with slots kept from first pa
   assert.match(feed, /const ROW = 'h-6 shrink-0 odd:bg-backgroundSecondary max-md:h-8'/)
   assert.match(feed, /\{SLOTS\.slice\(shown\.length\)\.map\(\(slot\) =>/)
   assert.match(feed, /\{SLOTS\.map\(\(slot\) =>/)
-  assert.match(feed, /<li key=\{`slot-\$\{slot\}`\} aria-hidden className=\{cn\(EMPTY_ROW, phone\)\} \/>/)
+  assert.match(feed, /<li key=\{`slot-\$\{slot\}`\} aria-hidden className=\{cn\(EMPTY_ROW, NEWS_ROW, phone\)\} \/>/)
   assert.match(feed, /<li key=\{`slot-\$\{slot\}`\} aria-hidden className=\{EMPTY_ROW\} \/>/)
   assert.match(feed, /<Ago short at=\{post\.at\} \/>/)
   assert.match(feed, /<Ago short at=\{item\.publishedAt\} \/>/)
@@ -389,7 +389,11 @@ test('new posts is 8 rows tall and scrolls to every older post it holds', () => 
   assert.equal(13.25 * 4, 5 + 8 * 6)
 })
 
-test('site news and new posts share one row size and sit at the bottom of a computer screen', () => {
+test('site news has no head row, is as tall as new posts and sits at the bottom of a computer screen', () => {
+  const news = feed.slice(feed.indexOf('export function SiteNews()'))
+  assert.doesNotMatch(news, /HEAD|>title<|>text<|>age</)
+  assert.match(news, /<ul id="home-news" className="flex flex-col md:h-\[13\.25rem\]">/)
+  assert.match(feed, /const NEWS_ROW = 'md:h-\[12\.5%\]'/)
   assert.doesNotMatch(feed, /NEWS_ROWS = 12|min-h-\[24\.5rem\]/)
   assert.match(feed, /onScrollEnd=/)
   assert.match(feed, /Math\.round\(from \/ row\) \* row/)
