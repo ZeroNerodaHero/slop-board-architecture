@@ -1780,8 +1780,7 @@ const isNotHeld = (tried: string[], was: string[], room: GroupRoom, item: Channe
     const ids = idsIn(word).filter(isHere);
     return ids.every((id) => roles.includes(id)) && !was.some((id) => !ids.includes(id) && roles.includes(id));
   };
-  const isOver = (word: string, i: number) => word === 'hidden' && i < tried.length - 1 && isHeld(tried.at(-1)!);
-  return !tried.every((word, i) => isHeld(word) || isOver(word, i));
+  return !tried.every(isHeld);
 };
 
 const overOf = ({ was, sentOver = [] }: ChannelDraft): string[] => [...was.roles, ...sentOver];
@@ -3425,7 +3424,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const own = (seersPicked(from('seers')) === 'hidden' ? owed.seers?.change?.remove : owed.seers?.roles) ?? [];
       const isHidden = !owed.seers?.roles.length && !!owed.seers?.change && channelOf(roomNow(room).channels, open)?.hidden === true;
       const earlier = owed.seers && (end.status === 'fulfilled' || !refusedForSure(end.reason)) ? [seersWord(own, isHidden)] : [];
-      const all = [...new Set([...tried, ...doubts, ...earlier].reverse())].reverse();
+      const all = [...new Set([...tried, ...doubts, ...earlier])];
       if (next.picked?.seers !== 'shown' && (open.picked?.seers || next.picked?.seers)) return { ...next, picked: { ...next.picked, seers: true }, tried: { ...next.tried, seers: all } };
       const now = channelOf(roomNow(room).channels, next);
       return { ...next, picked: { ...next.picked, seers: 'shown' }, tried: { ...next.tried, seers: now && !now.hidden ? unheard(all, keptIds(roomNow(room), now)) : all } };
