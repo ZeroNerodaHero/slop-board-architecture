@@ -289,8 +289,8 @@
       "pr": 2995,
       "how": [
         "Press \"media\" for the gallery and \"new posts\" for the list. Both have the same size, and back from a post brings the same tab.",
-        "Press a picture to go to its post. On a computer, rest the mouse on one to see its board, age and subject.",
-        "Scroll down for older ones. A new one comes in at the front by itself."
+        "Press a picture to go to its post. On a wide computer window, rest the mouse on one to see its board, age and subject.",
+        "Scroll down for older ones, with \"try again\" at the end when they did not load. A new one comes in at the front by itself."
       ],
       "also": [
         "gallery",

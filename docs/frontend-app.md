@@ -548,14 +548,20 @@ tag of a recent tile, therefore take no pointer events: the mouse meets the link
 around the home page holds the chosen tab. A visit starts on "new posts", back and a reload keep the tab (`sessionStorage`) and the scroll place of both
 (`kept-top.ts`). While the list is held only the mark of "new posts" changes, to two red bars, so no width changes.
 
-`src/app/home/gallery.tsx` is the media tab, in the same box as the list: 6 columns on a computer, 4 on a phone.
+`src/app/home/gallery.tsx` is the media tab, in the same box as the list: 6 columns from 1280 px wide, 4 below that and on a phone.
 
 - The list is `GET /api/feed?with=pictures&limit=48`, further pages with `before` (`boards-backend-design.md`, `useGalleryPages` in `board/data.ts`). Nothing is
   asked until the tab is open or the pointer is over it. The next page comes when less than one box is left under the reader.
-- There is no live line of its own: what the line puts into new posts joins at the front (`galleryPosts`), a removed post goes. While somebody has
+- A further page that fails is asked for again only on "try again". The button stands in a slot under the last row that is there from the start of a
+  list with more than one page. When hidden words or boards left no tile, the whole box says "media did not load" instead.
+- A return after a minute reads the newest page again and joins it to the pages already held (`readGalleryPage` in `board/gallery-pages.ts`). Held pages
+  are read again only once they are 10 minutes old.
+- There is no live line of its own: what the line puts into new posts joins at the front (`galleryPosts`) and stays after
+  the feed has moved on (`keepInGallery` in `board/data.ts`), a removed post goes. While somebody has
   scrolled down or the feed is held, newer ones wait, so nothing slides away under the reader.
 - Hidden words and hidden boards count. A picture the api refuses (`whyGone`) leaves its place to the next one.
-- A tile asks for a small copy once it is within one box of the reader and holds an animated one still. Its caption shows on hover and keyboard focus.
+- A tile asks for a small copy once it is within one box of the reader and holds an animated one still. A blue border marks it on hover and keyboard
+  focus, from 1280 px wide with a caption.
 
 ## Favorite threads
 

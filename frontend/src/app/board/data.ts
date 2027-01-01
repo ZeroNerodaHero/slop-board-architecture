@@ -1,8 +1,9 @@
-import { type InfiniteData, type QueryKey, type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
-import { useAtomValue } from 'jotai'
+import { type QueryKey, type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { atom, useAtomValue } from 'jotai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
+import { addLive, type GalleryPage, type GalleryPages, readGalleryPage } from '@/app/board/gallery-pages'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, putCard, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
 import { boardKeys } from '@/app/board/keys'
@@ -11,7 +12,7 @@ import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/a
 import type { GetAsksResponse } from '@/contracts/ask'
 import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
-import { getFeed, type GetFeedResponse, getGallery, type GetGalleryResponse } from '@/contracts/get-feed'
+import { getFeed, type GetFeedResponse, getGallery } from '@/contracts/get-feed'
 import { getMine, getThread, type GetThreadResponse, hidePostCard, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, CardPart, FeedPost, Post, ThreadCard } from '@/contracts/model'
@@ -165,7 +166,17 @@ async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: numbe
   }
 }
 
+const galleryLive = atom<readonly FeedPost[]>([])
+
+export function keepInGallery(posts: readonly FeedPost[]) {
+  const first = queryClient.getQueryData<GalleryPages>(boardKeys.gallery)?.pages[0]
+  if (!first) return
+  const feed = queryClient.getQueryData<GetFeedResponse>(boardKeys.feed)?.posts ?? []
+  store.set(galleryLive, (live) => addLive(live, [...posts, ...feed], first.posts))
+}
+
 function toFeed(post: FeedPost) {
+  keepInGallery([post])
   const put = (data: GetFeedResponse | undefined) => prependFeed(data, [post], FEED_MAX)
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, put)
   feedCopy.patch(put)
@@ -234,9 +245,14 @@ export function loadFeed(waiting = 0): Promise<GetFeedResponse> {
   return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data, waiting)
 }
 
-async function galleryPage(before: number | null): Promise<GetGalleryResponse> {
-  const data = await afterWords(boardKeys.gallery, await getGallery(before, loadOptions(boardKeys.gallery)))
-  return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
+async function galleryPage(before: number | null): Promise<GalleryPage> {
+  const ask = async (from: number | null) => {
+    const data = await afterWords(boardKeys.gallery, await getGallery(from, loadOptions(boardKeys.gallery)))
+    return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
+  }
+  const page = await readGalleryPage(queryClient.getQueryData<GalleryPages>(boardKeys.gallery), before, ask)
+  if (before === null) store.set(galleryLive, [])
+  return page
 }
 
 export function useGalleryPages(on: boolean) {
@@ -250,14 +266,19 @@ export function useGalleryPages(on: boolean) {
     meta: COMES_BACK,
     ...TAB_LONG
   })
+  const live = useAtomValue(galleryLive)
   const { failure, retry } = useFailure(boardKeys.gallery, query)
+  const stays = (post: FeedPost) => !removedIds.has(post.postId)
   return {
-    pages: query.data?.pages,
+    listed: query.data?.pages.flatMap((page) => page.posts.filter(stays)),
+    live: live.filter(stays),
+    long: query.hasNextPage || (query.data?.pages.length ?? 0) > 1,
     failure,
     retry,
     unloaded: query.hasNextPage,
-    more: query.hasNextPage && !query.isFetching,
+    more: query.hasNextPage && !query.isFetching && !query.isFetchNextPageError,
     broken: query.isFetchNextPageError,
+    asking: query.isFetching,
     next: () => void query.fetchNextPage()
   }
 }
@@ -616,6 +637,15 @@ function picturesOf(frame: BoardPostRemoved): number {
   return frame.images ?? post?.images.length ?? 0
 }
 
+function dropFromGallery(postId: number) {
+  const without = (posts: readonly FeedPost[]) => (posts.some((post) => post.postId === postId) ? posts.filter((post) => post.postId !== postId) : posts)
+  store.set(galleryLive, without)
+  const kept = queryClient.getQueryState<GalleryPages>(boardKeys.gallery)
+  if (!kept?.data?.pages.some((page) => page.posts.some((post) => post.postId === postId))) return
+  const pages = kept.data.pages.map((page) => dropFeedPost(page, postId) ?? page)
+  queryClient.setQueryData<GalleryPages>(boardKeys.gallery, { ...kept.data, pages }, { updatedAt: kept.dataUpdatedAt })
+}
+
 export function removedFrame(frame: ServerFrame): number | null {
   if (frame.type !== 'board_post_removed') return null
   if (!removedIds.has(frame.postId)) {
@@ -629,7 +659,7 @@ export function removedFrame(frame: ServerFrame): number | null {
   const drop = (data: GetFeedResponse | undefined) => dropFeedPost(data, frame.postId)
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, drop)
   feedCopy.patch(drop)
-  queryClient.setQueryData<InfiniteData<GetGalleryResponse>>(boardKeys.gallery, (data) => data && { ...data, pages: data.pages.map((page) => dropFeedPost(page, frame.postId) ?? page) })
+  dropFromGallery(frame.postId)
   return frame.postId
 }
 
