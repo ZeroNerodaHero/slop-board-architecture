@@ -1532,6 +1532,7 @@ interface ChannelDraft {
   nameTouched?: 'at rest' | 'over a save';
   staysOn?: boolean;
   nameShown?: string;
+  isRefused?: boolean;
   saved?: boolean;
   cooldownPick?: number;
   tappedWait?: boolean;
@@ -1951,7 +1952,7 @@ function nameOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number
 function restsOnPage(open: ChannelDraft, room: GroupRoom): ChannelDraft {
   const name = cleanName(open.name);
   const isShown = channelOf(room.channels, open)?.name === name;
-  return open.typed && !open.nameTouched && isShown && !mayStillCome(nameAt(room, open), 'name', name) ? { ...open, typed: false, staysOn: true } : open;
+  return open.typed && !open.nameTouched && isShown && !mayStillCome(nameAt(room, open), 'name', name) ? { ...open, from: name, typed: false } : open;
 }
 
 function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number): Part[] {
@@ -2863,7 +2864,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const name = isStored || keepsName || draft.onItsWay?.name ? draft.name : draftItem.name;
     if (name !== draft.name && inName.current === draft.opening && shownName === undefined) setHeldBox({ opening: draft.opening, name: draft.name });
     const nameShown = isStored || (name === draftItem.name && inName.current !== draft.opening) ? undefined : (draft.nameShown ?? (draft.typed && !keepsName ? draft.name : draft.from));
-    setDraft(isStored ? { ...held, from: draftItem.name, nameShown } : untouchedChannel(draft) && !draft.staysOn && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening ? null : { ...held, from: draftItem.name, name, typed: keepsName, nameShown });
+    setDraft(isStored ? { ...held, from: draftItem.name, nameShown } : untouchedChannel(draft) && !draft.staysOn && !draft.isRefused && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening ? null : { ...held, from: draftItem.name, name, typed: keepsName, nameShown });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
@@ -3069,6 +3070,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const out = saving?.draft.opening === open.opening ? wantedOf.current.get(open.opening) : undefined;
     const isMore = (nameOwed(open, room, draftItem) && (!out || cleanName(open.name) !== cleanName(out.name))) || (!isVoice(draftItem) && cooldownOwed(open, draftItem) && open.cooldown !== out?.cooldown);
     if (isSecond && (!isMore || (!isOther && alikeChannel(before, open)))) return;
+    if (open.isRefused) setDraft((now) => now && { ...now, isRefused: undefined });
     clickedAt.current = timeNow();
     asked.current = null;
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
@@ -3078,7 +3080,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const left = withoutDeleted(open, room);
     const isLess = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
     const gone = { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE), closes: true };
-    const shown: ChannelDraft = { ...(isLess ? left : open), ...UNTAPPED, nameShown: undefined, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const shown: ChannelDraft = { ...(isLess ? left : open), ...UNTAPPED, nameShown: undefined, isRefused: undefined, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
     if (isPick || isGone || isLess || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
@@ -3485,6 +3487,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   function noteRefusal(press: ChannelDraft, field: ChannelField, err: unknown) {
+    if (refusedForSure(err)) inOpening(press)((now) => ({ ...now, isRefused: true }));
     if (!refusedForSure(err) || leftUnwritten(err)) return;
     refusals.set(press, new Map([...refusedOf(press), [field, err]]));
     if (field === 'cooldown' && isOutOfRange(err)) rangeWhys.set(lineOf(press), messageOf(err));
@@ -3935,7 +3938,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isAllStored = keptBack.length === 0 && left.length === 0 && !unsure && !isBehind();
     inOpen((now) => {
       const next = carried('seers') || (open.opened && (nameStored || stoodForAll.has(open.roles))) ? withName(asStored(now)) : hiddenAfterAll(withName(asStored(now)), open, roomNow(room));
-      return isAllStored && alikeChannel(now, open) ? { ...next, saved: true } : next;
+      const held = isAllStored && turnedDown.length === 0 ? { ...next, isRefused: undefined } : next;
+      return isAllStored && alikeChannel(now, open) ? { ...held, saved: true } : held;
     });
     if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 && !tellsGone };
@@ -4167,7 +4171,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (left.includes('name')) return;
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         const after = roomNow(room);
-        inOpen((now) => renewed(withPickOverAll({ ...now, from: clean, saved: true, staysOn: left.includes('seers'), ...(now.name === open.name && { name: clean, ...(open.typed && !mayStillCome(nameAt(after, now), 'name', clean) && { typed: false }) }) }, after), after));
+        inOpen((now) => renewed(withPickOverAll({ ...now, from: clean, saved: true, staysOn: left.includes('seers'), ...(left.length + turnedDown.length === 0 && { isRefused: undefined }), ...(now.name === open.name && { name: clean, ...(open.typed && !mayStillCome(nameAt(after, now), 'name', clean) && { typed: false }) }) }, after), after));
     } catch (err) {
       if (!cut.aborted) failed(err);
     } finally {

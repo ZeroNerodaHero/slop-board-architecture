@@ -13222,6 +13222,162 @@ for (const later of ['was refused', 'was refused, typed again once the first one
         assert.deepEqual([puts, has('channel-name')], [['pond/cooldown 30'], byKey])
       })
 
+for (const later of ['was refused', 'was never sent'] as const)
+  for (const byKey of [false, true])
+    test(`settings: everyone pressed in a channel that is open already, in a form whose later rename ${later}, changes nothing and a role another owner gives after it lights${byKey ? ', by key' : ''}`, async () => {
+      openToThree()
+      await openOne()
+      slow = /^PUT /
+      type('channel-name', 'news')
+      await saveKey()
+      type('channel-name', 'second')
+      await saveKey()
+      type('channel-name', 'news')
+      if (later === 'was never sent') await saveKey()
+      await heardRenamed('one', 'news')
+      waits.splice(0, 1)[0]!.go()
+      await pass(500)
+      slow = null
+      if (later === 'was refused') lost = [/^PUT /, () => says(409, { error: 'name taken' })]
+      waits.splice(0).forEach((one) => one.go())
+      await pass(1000)
+      lost = null
+      await press('channel-seers-everyone')
+      room = { ...room, roles: room.roles.map((one) => ({ ...one, channels: one.id === 'green' ? ['news'] : [] })) as never }
+      heard({ what: 'seers' })
+      await pass(300)
+      assert.deepEqual(fourLit(), [false, false, false, true])
+      await press('channel-cooldown-30')
+      puts.length = 0
+      await (byKey ? saveKey() : submit('channel-name'))
+      await pass(1000)
+      assert.deepEqual([puts, inWindow()], [['news/cooldown 30'], ''])
+    })
+
+test("settings: an untouched form whose later rename was never sent closes when another owner renames the channel, as after any save", async () => {
+  await openOne()
+  slow = /^PUT /
+  type('channel-name', 'news')
+  await saveKey()
+  type('channel-name', 'second')
+  await saveKey()
+  type('channel-name', 'news')
+  await saveKey()
+  await heardRenamed('one', 'news')
+  slow = null
+  waits.splice(0).forEach((one) => one.go())
+  await pass(1000)
+  leaveBox()
+  assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['news', false])
+  puts.length = 0
+  await heardRenamed('news', 'pond')
+  assert.deepEqual([has('channel-name'), puts, inWindow()], [false, [], ''])
+})
+for (const broke of [false, true])
+  for (const byKey of [true, false])
+    test(`settings: an untouched form whose later rename was refused stays open with the reason when another owner renames the channel, and closes on a rename after the next save${broke ? ', the first save sent at once' : ''}, saved by the ${byKey ? 'keys' : 'button'}`, async () => {
+      const save = () => (byKey ? saveKey() : submit('channel-name'))
+      await openOne()
+      slow = /^PUT /
+      type('channel-name', 'news')
+      await saveKey()
+      if (broke) {
+        lost = [/^PUT /, () => {
+          lost = null
+          throw new TypeError('Failed to fetch')
+        }]
+        waits.splice(0)[0]!.go()
+        await pass(500)
+      }
+      type('channel-name', 'second')
+      await save()
+      type('channel-name', 'news')
+      await heardRenamed('one', 'news')
+      waits.splice(0, 1)[0]!.go()
+      await pass(500)
+      slow = null
+      lost = [/^PUT /, () => says(409, { error: 'name taken' })]
+      waits.splice(0).forEach((one) => one.go())
+      await pass(1000)
+      lost = null
+      leaveBox()
+      assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, inWindow()], ['news', false, 'channel name not saved: name taken'])
+      await heardRenamed('news', 'pond')
+      assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, inWindow()], ['pond', false, 'channel name not saved: name taken'])
+      await press('channel-cooldown-30')
+      puts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [['pond/cooldown 30'], byKey, ''])
+      if (!byKey) return
+      await heardRenamed('pond', 'lake')
+      assert.equal(has('channel-name'), false)
+    })
+
+for (const how of ['in turn', 'at once'] as const)
+  for (const names of [true, false])
+    for (const byKey of [true, false])
+      test(`settings: an untouched form whose roles were left for another owner's stays open with the reason when that owner renames the channel, sent ${how}, ${names ? 'with' : 'without'} a name in the save, saved by the ${byKey ? 'keys' : 'button'}`, async () => {
+        const save = () => (byKey ? saveKey() : submit('channel-name'))
+        const given = (id: string, save_seq: number) => {
+          const at = room.channels.find(({ uid }) => uid === 'one')!.name
+          room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, save_seq } : one)), roles: room.roles.map((one) => ({ ...one, channels: one.id === id ? [at] : [] })) } as never
+        }
+        const renames = async (from: string, name: string) => {
+          room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: one.channels?.map((kept) => (kept === from ? name : kept)) })) } as never
+          heard({ what: 'channel_renamed', channel: from, name, uid: 'one' })
+          await pass(300)
+        }
+        openToThree(['blue'])
+        given('blue', 7)
+        await openOne()
+        if (how === 'in turn') {
+          slow = /^PUT /
+          await press('channel-cooldown-15')
+          await saveKey()
+        }
+        await press('channel-role-red')
+        if (names) type('channel-name', 'news')
+        turns.length = 0
+        let seen: number | undefined
+        const left = (): [RegExp, () => Response] => [/\/roles$/, () => {
+          seen = (turns.at(-1) as { seen?: number }).seen
+          return says(409, { error: 'changed somewhere else', code: 'save_left' })
+        }]
+        if (how === 'at once')
+          lost = [/^PUT /, () => {
+            given('green', 8)
+            lost = left()
+            return noLink()
+          }]
+        await save()
+        if (how === 'in turn') {
+          given('green', 8)
+          heard({ what: 'seers' })
+          await pass(300)
+          lost = left()
+          slow = null
+          waits.splice(0).forEach((one) => one.go())
+        }
+        await pass(1000)
+        lost = null
+        const at = names ? 'news' : 'one'
+        if (names) await renames('one', 'news')
+        leaveBox()
+        const shows = () => [propsAt('channel-name').value, fourLit(), keys.save!.dirty, inWindow()]
+        const WHY = 'channel visibility not saved: changed somewhere else'
+        assert.deepEqual([seen, ...shows()], [7, at, [false, false, false, true], false, WHY])
+        for (const [from, name] of [[at, 'pond'], ['pond', 'lake']] as const) {
+          await renames(from, name)
+          assert.deepEqual(shows(), [name, [false, false, false, true], false, WHY])
+        }
+        await press('channel-cooldown-30')
+        puts.length = 0
+        await save()
+        await pass(1000)
+        assert.deepEqual([puts, has('channel-name'), inWindow()], [['lake/cooldown 30'], byKey, ''])
+      })
+
 const AFTER_ITS_SAVE: [string, string, () => Promise<void>][] = [
   ['stored by the keys', 'news', () => keyedName('news')],
   ['refused', 'one', () => keyedName('news', true)],
