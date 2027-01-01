@@ -2178,7 +2178,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
 
   function askedAgain(open: ChannelDraft) {
     const shown = openNow.current;
-    if (shown && asksNow(open) && alikeChannel(shown, open)) asked.current = { shown, at: timeNow() };
+    if (shown && asksNow(open)) asked.current = alikeChannel(shown, open) ? { shown, at: timeNow() } : null;
   }
 
   function tellQuestion(press: Press, open: ChannelDraft) {

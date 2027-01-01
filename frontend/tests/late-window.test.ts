@@ -3461,6 +3461,49 @@ for (const how of ['in turn', 'at once'])
       assert.deepEqual([puts, has('channel-name'), inWindow()], [[sent], false, ''])
     })
 
+for (const how of ['in turn', 'at once'])
+  test(`the second click of a double click does not answer the question when an older save ends between the two, ${how}`, async () => {
+    await askedOverEveryone()
+    slow = /^PUT /
+    await nameAndSave('solo')
+    await pass(600)
+    await pickAndSave('channel-cooldown-15')
+    if (how === 'at once') breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(10)
+    await submit('channel-name')
+    slow = null
+    for (const { go } of waits.splice(0)) go()
+    await settle()
+    await settle()
+    await pass(50)
+    await submit('channel-name')
+    await pass(50)
+    assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+    assert.match(inWindow(), /pick everyone or a role$/)
+    await pass(600)
+    await submit('channel-name')
+    assert.deepEqual([rolePuts().length, has('channel-name')], [1, false])
+  })
+
+test('a name put back and saved right after the save that changed it ends is sent, also when it was saved just before', async () => {
+  await askedOverEveryone()
+  await nameAndSave('solo')
+  await pass(50)
+  slow = /^PUT /
+  await nameAndSave('duo')
+  type('channel-name', 'solo')
+  await pass(50)
+  slow = null
+  for (const { go } of waits.splice(0)) go()
+  await settle()
+  await settle()
+  await pass(50)
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts, has('channel-name')], [['duo "solo"'], true])
+})
+
 test('everyone pressed and saved right after settings first ask is the answer', async () => {
   await askedOverEveryone(100)
   await press('channel-seers-everyone')
