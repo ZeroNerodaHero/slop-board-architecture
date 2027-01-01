@@ -127,6 +127,7 @@
     { "script": "admin-uploads", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 75 } },
     { "script": "removed-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 75 } },
     { "script": "ask-keepers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 145, "webkit": 155 } },
+    { "script": "file-window", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 15, "webkit": 25 } },
     { "script": "gallery-swipe", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 95 }, "env": { "LANES": "4" } },
     { "script": "group-joins", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 194, "webkit": 227 } },
     { "script": "group-asks", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },

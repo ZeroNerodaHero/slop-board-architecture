@@ -1,6 +1,8 @@
+import type { PDFDocumentLoadingTask } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 import { READ_MS } from '@/infra/chat-video'
+import { loadOnline } from '@/infra/lazy-load'
 
 export type BoardKind = 'image' | 'video' | 'text' | 'pdf'
 
@@ -59,7 +61,8 @@ export function fileSize(bytes: number): string {
 let workerReady = false
 
 async function pdfjs() {
-  const lib = await import('pdfjs-dist')
+  const lib = await loadOnline(() => import('pdfjs-dist'))
+  if (!lib) throw new Error('pdf viewer did not load')
   if (!workerReady) {
     lib.GlobalWorkerOptions.workerSrc = workerUrl
     workerReady = true
@@ -69,13 +72,41 @@ async function pdfjs() {
 
 const PDF_FONTS = '/pdfjs-fonts/'
 
-function openPdf(lib: typeof import('pdfjs-dist'), src: string) {
-  return lib.getDocument({ url: src, standardFontDataUrl: PDF_FONTS }).promise
+export class FileGone extends Error {}
+
+const GONE = [404, 410]
+
+function startWorker(): Promise<Worker> {
+  return new Promise((done, fail) => {
+    const port = new Worker(workerUrl, { type: 'module' })
+    port.addEventListener('message', () => done(port), { once: true })
+    port.addEventListener(
+      'error',
+      () => {
+        port.terminate()
+        fail(new Error('pdf worker did not load'))
+      },
+      { once: true }
+    )
+  })
 }
 
 export async function paintPdfDoc(src: string, host: HTMLElement): Promise<number> {
   const lib = await pdfjs()
-  const doc = await openPdf(lib, src)
+  const port = await startWorker()
+  const worker = lib.PDFWorker.create({ port })
+  try {
+    return await paintPages(lib.getDocument({ url: src, standardFontDataUrl: PDF_FONTS, worker }), host)
+  } catch (err) {
+    throw err instanceof lib.ResponseException && GONE.includes(err.status) ? new FileGone() : err
+  } finally {
+    worker.destroy()
+    port.terminate()
+  }
+}
+
+async function paintPages(task: PDFDocumentLoadingTask, host: HTMLElement): Promise<number> {
+  const doc = await task.promise
   try {
     const width = Math.max(240, host.clientWidth - 16)
     for (let n = 1; n <= doc.numPages; n += 1) {
@@ -132,9 +163,10 @@ export async function refusalOf(file: File, kind: BoardKind): Promise<string | n
   return null
 }
 
-export async function readText(src: string): Promise<string | null> {
+export async function readText(src: string): Promise<string> {
   const res = await fetch(src)
-  if (!res.ok) return null
+  if (GONE.includes(res.status)) throw new FileGone()
+  if (!res.ok) throw new Error(`file answered ${res.status}`)
   const blob = await res.blob()
   return blob.slice(0, MAX_BYTES.text).text()
 }

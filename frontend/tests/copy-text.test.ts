@@ -77,3 +77,13 @@ test('when both ways fail it says so', async () => {
   assert.equal(await copyText('x', { clipboard: { writeText: () => Promise.reject(new Error('no')) }, document: doc }), false);
   assert.equal(await copyText('x', { clipboard: null, document: null }), false);
 });
+
+test('a copy from a window puts its textarea in that window, where it can take the focus', async () => {
+  const { doc, added } = fakeDocument(true);
+  const inside: { value: string }[] = [];
+  const host = { appendChild: (el: { value: string }) => void inside.push(el) } as unknown as Element;
+  const clipboard = { writeText: () => Promise.reject(new Error('no')) };
+  assert.equal(await copyText('hello', { clipboard, document: doc, host }), true);
+  assert.deepEqual(inside.map((el) => el.value), ['hello']);
+  assert.equal(added.length, 0);
+});
