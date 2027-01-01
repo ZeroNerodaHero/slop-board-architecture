@@ -18421,6 +18421,72 @@ test('settings: everyone of the form before cancel is not sent when a later list
   assert.deepEqual([puts, lit('role-blue', 'role-green'), inWindow()], [['one/cooldown 60', 'one/cooldown 60'], [true, true], SEERS_LINE])
 })
 
+const inFormLine = () =>
+  ['group-manage-form-error', 'group-manage-error']
+    .filter((id) => has(id) && propsAt(id)['data-room'] !== undefined)
+    .map((id) => [propsAt(id).children].flat().join(''))
+    .join('')
+for (const [what, answer, says7] of [
+  ['gets no answer', () => says(502, { error: 'no answer here' }), 'delete #one: no answer here'],
+  ['is refused', () => says(403, { error: 'not allowed' }), 'not allowed']
+] as const) {
+  const deletesIt = async (opensAgain = true) => {
+    await press('channel-delete')
+    slow = /^(DELETE|PUT) /
+    say('manage-channel-delete-one')
+    await settle()
+    if (opensAgain) await press('channel-open-one')
+  }
+  const answers = async () => {
+    lost = [new RegExp(`^DELETE |${GROUP_READ.source}`), answer]
+    const [late] = waits.splice(waits.findIndex(({ ask }) => ask.startsWith('DELETE ')), 1)
+    slow = null
+    late!.go()
+    await pass(12_000)
+    lost = null
+  }
+  for (const [where, formAt, pageAway, notice] of [
+    ['both places in sight', 200, false, false],
+    ['the form scrolled away', 900, false, true],
+    ['the top of the page scrolled away', 200, true, false]
+  ] as const)
+    test(`settings: the delete of a channel that is open again and that ${what} is told in its form: ${where}`, async () => {
+      await openOne()
+      await deletesIt()
+      scrolled = pageAway
+      formLineAt = formAt
+      await answers()
+      assert.deepEqual([inFormLine(), stage.shown.length > 0], [says7, notice])
+      await press('channel-cancel')
+      assert.deepEqual([has('channel-name'), inWindow()], [false, says7])
+    })
+
+  test(`settings: the delete of a channel that is not open any more and that ${what} is told at the top`, async () => {
+    await openOne()
+    await deletesIt(false)
+    await press('channel-open-two')
+    formLineAt = 900
+    await answers()
+    assert.deepEqual([inWindow(), inFormLine(), stage.shown], [says7, '', []])
+  })
+
+  for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    test(`settings: a delete that ${what} leaves the refusal that stands in the form, saved by ${by}`, async () => {
+      await openOne()
+      await deletesIt()
+      const waiting = waits.splice(0)
+      await picksCooldown(30)()
+      slow = null
+      lost = COOLDOWN_REFUSED
+      await save()
+      await pass(500)
+      lost = null
+      waits.push(...waiting)
+      await answers()
+      assert.equal(inFormLine(), `${says7}, channel cooldown not saved: not allowed`)
+    })
+}
+
 test('settings: a list of the form opened again goes out as that form shows it when everyone of the form before cancel breaks', async () => {
   withGreenOne()
   byOther({ roles: ['green'] })

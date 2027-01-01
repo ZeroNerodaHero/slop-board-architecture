@@ -149,6 +149,7 @@ import {
   tellEnd,
   tellPageError,
   withError,
+  withErrorInForm,
   withoutOwn,
   withoutUnsaved,
   withUnsaved
@@ -2333,14 +2334,14 @@ function ManageDialog({
   });
   const lineText = [error?.why, inLine.join('; ')].filter(Boolean).join(', ');
   const inForm = wordsOf(shown.form?.unsaved ?? null, true);
-  const formText = inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text;
+  const formText = [shown.errorInForm?.error.why, inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text].filter(Boolean).join(', ');
   const isInFormAlone = formText !== '' && lineText === '';
   const keepForm = useCallback((next: OpenForm | null) => {
     form.current = next;
     setOpenForm(next);
   }, []);
   const lineIn = (longest: string) => (
-    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={shown.form?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
+    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={(shown.form ?? shown.errorInForm)?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
       {formText}
     </p>
   );
@@ -2365,8 +2366,11 @@ function ManageDialog({
     } catch (err) {
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
-        const inSight = lineInSight(line.current);
-        setTold((now) => withError(now, { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err) }, inSight));
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err) };
+        const open = form.current;
+        const isOfForm = open !== null && Object.hasOwn(afterClose?.(err).of ?? {}, open.key);
+        const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
+        setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, inSight)));
       } else onUnsaved(afterClose ? afterClose(err) : undone(doing, what, err));
     }
   };
