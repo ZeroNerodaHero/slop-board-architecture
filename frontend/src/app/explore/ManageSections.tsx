@@ -21,7 +21,7 @@ import {
   RiVolumeUpLine
 } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { AutomodSection } from '@/app/explore/AutomodSection';
@@ -1529,6 +1529,7 @@ interface ChannelDraft {
   typed?: boolean;
   nameTouched?: 'at rest' | 'over a save';
   staysOn?: boolean;
+  nameShown?: string;
   saved?: boolean;
   cooldownPick?: number;
   tappedWait?: boolean;
@@ -2628,6 +2629,18 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const orders = room.perms.channels;
   const home = homeChannel(channels);
   const [draft, openNow, setDraft] = useBox<ChannelDraft | null>(null);
+  const inName = useRef<number | null>(null);
+  const inFields = useRef<number | null>(null);
+  const [heldBox, setHeldBox] = useState<{ opening: number; name: string } | null>(null);
+  const shownName = heldBox && heldBox.opening === draft?.opening ? heldBox.name : undefined;
+  const fieldsOf = (open: ChannelDraft) => ({
+    onFocus: () => {
+      inFields.current = open.opening;
+    },
+    onBlur: (e: FocusEvent<HTMLElement>) => {
+      if (document.activeElement !== e.target) inFields.current = null;
+    }
+  });
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState<{ stay: boolean; draft: ChannelDraft } | null>(null);
   const [lastPress, pressing] = useLastPress<ChannelDraft>();
@@ -2754,7 +2767,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isOver = !isOut && isUntickOver(draft, keptIds(room, draftItem));
     const held = isOver ? { ...settledOn(draft, draftItem), tried: { ...draft.tried, seers: [] } } : draft;
     const isStored = draft.typed && draft.nameTouched && cleanName(draft.name) === draftItem.name;
-    setDraft(isStored ? { ...held, from: draftItem.name } : untouchedChannel(draft) && !draft.staysOn && !isMidQuestion(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
+    const name = isStored || keepsName || draft.onItsWay?.name ? draft.name : draftItem.name;
+    if (name !== draft.name && inName.current === draft.opening && shownName === undefined) setHeldBox({ opening: draft.opening, name: draft.name });
+    const nameShown = isStored || (name === draftItem.name && inName.current !== draft.opening) ? undefined : (draft.nameShown ?? (draft.typed && !keepsName ? draft.name : draft.from));
+    setDraft(isStored ? { ...held, from: draftItem.name, nameShown } : untouchedChannel(draft) && !draft.staysOn && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening ? null : { ...held, from: draftItem.name, name, typed: keepsName, nameShown });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
@@ -2909,6 +2925,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function persist(stay: boolean) {
     if (!open || !draftItem) return;
+    if (heldBox) setHeldBox(null);
+    if (open.nameShown !== undefined) setDraft((now) => now && { ...now, nameShown: undefined });
     const { shown: before, isOther = false } = asked.current ?? {};
     const isSecond = before !== undefined && timeNow() - clickedAt.current < DOUBLE_MS && sameOpening(before, open) && seersPicked(before) === seersPicked(open) && before.picked?.seers === open.picked?.seers;
     const out = saving?.draft.opening === open.opening ? wantedOf.current.get(open.opening) : undefined;
@@ -2923,7 +2941,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const left = withoutDeleted(open, room);
     const isLess = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
     const gone = { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE), closes: true };
-    const shown: ChannelDraft = { ...(isLess ? left : open), ...UNTAPPED, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const shown: ChannelDraft = { ...(isLess ? left : open), ...UNTAPPED, nameShown: undefined, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
     if (isPick || isGone || isLess || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
@@ -3981,13 +3999,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                   </span>
                   <input
                     id="channel-name"
-                    value={open.name}
-                    onChange={(e) =>
-                      setDraft({
-                        ...open,
-                        ...typedName(open, e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32))
-                      })
-                    }
+                    value={shownName ?? open.name}
+                    onChange={(e) => {
+                      const name = e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+                      const isBack = name === open.nameShown && !open.onItsWay?.name && !mayStillCome(nameAt(room, open), 'name', name);
+                      if (isBack || heldBox) setHeldBox(isBack ? { opening: open.opening, name } : null);
+                      setDraft({ ...open, ...typedName(open, isBack ? open.from : name) });
+                    }}
                     placeholder="name"
                     maxLength={32}
                     aria-label="channel name"
@@ -3998,7 +4016,17 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                     autoCapitalize="off"
                     spellCheck={false}
                     autoFocus={open.fresh}
+                    onBlur={(e) => {
+                      if (document.activeElement === e.currentTarget) return;
+                      inName.current = null;
+                      inFields.current = null;
+                      if (!heldBox) return;
+                      setDraft({ ...open, nameShown: undefined });
+                      setHeldBox(null);
+                    }}
                     onFocus={(e) => {
+                      inName.current = open.opening;
+                      inFields.current = open.opening;
                       if (!open.fresh || selected.current === e.currentTarget) return;
                       selected.current = e.currentTarget;
                       e.currentTarget.select();
@@ -4031,7 +4059,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                     </span>
                     {fault && <NameWhy words={short} className={cn('right-0 max-w-[calc(100%-4.75rem)] group-has-[[data-shown]]/seers:invisible', longWords && 'slim:[@container(max-width:11.25rem)]:max-w-full')} />}
                   </div>
-                  <div role="group" aria-labelledby="channel-seers-label" className="flex flex-wrap gap-1.5">
+                  <div role="group" aria-labelledby="channel-seers-label" {...fieldsOf(open)} className="flex flex-wrap gap-1.5">
                     <TapReason id="channel-seers-everyone-why" why={stays} tapAt={FROM_LEFT} tapClassName={BESIDE_RAIL}>
                       <Button
                         id="channel-seers-everyone"
@@ -4090,6 +4118,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                   <div
                     role="group"
                     aria-labelledby="channel-cooldown-label"
+                    {...fieldsOf(open)}
                     className="grid divide-x divide-primaryStroke overflow-hidden rounded-control border border-primaryStroke"
                     style={{ gridTemplateColumns: `repeat(${cooldowns.length}, minmax(0, 1fr))` }}
                   >
