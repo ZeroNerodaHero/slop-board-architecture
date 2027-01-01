@@ -3086,6 +3086,32 @@ const renameLost = async () => {
   await pass(12_000)
   lost = null
 }
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const beside of ['name', 'cooldown'])
+    for (const how of ['502', 'no link'])
+      test(`a role pressed on and off after everyone and then blue was stored without an answer (${how}) leaves the channel another owner opened as it is, a ${beside} saved by ${by}`, async () => {
+        withThree({ roles: ['red'] })
+        await openOne()
+        await press('channel-seers-everyone')
+        await press('channel-role-blue')
+        lost = [/^PUT /, how === '502' ? NO_ANSWER[0]![1] : noLink]
+        await saveKey()
+        await pass(1000)
+        lost = null
+        await elsewhere({ roles: ['blue'] })
+        for (let i = 0; i < 2; i += 1) await press('channel-role-green')
+        await elsewhere({ roles: [] })
+        const lights = lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
+        puts.length = 0
+        if (beside === 'name') type('channel-name', 'news')
+        else await press('channel-cooldown-15')
+        await save()
+        await pass(1000)
+        assert.deepEqual([lights, rolePuts()], [[true, false, false, false], []])
+      })
+}
+
 const lostThenAsked = async () => {
   byOther({ hidden: true })
   await openOne()
