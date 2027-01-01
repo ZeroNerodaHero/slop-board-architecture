@@ -6595,6 +6595,48 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(await closesTold(), [[], []])
     })
 
+  for (const [what, then, shown, sends, stored] of [
+    ['goes off', null, [false, false, true, true], [], ['blue', 'green']],
+    ['stays on with the role she takes back after it', 'channel-role-green', [false, false, true, false], ['one/roles ["blue"]', { add: [], remove: ['green'] }], ['blue']],
+    ['stays on with one more role she ticks after it', 'channel-role-red', [false, true, true, true], ['one/roles ["blue","green","red"]', { add: ['red'], remove: [] }], ['blue', 'green', 'red']],
+    ['stays on with the cooldown she picks after it', 'channel-cooldown-30', [false, false, true, true], ['one/cooldown 30'], ['blue', 'green']]
+  ] as [string, string | null, boolean[], unknown[], string[]][])
+    test(`after everyone and two lists of roles without an answer the save ${what}, once the page reads the last list, saved by ${by}`, async () => {
+      withThree({ roles: ['red'] })
+      numbered(7)
+      await openOne()
+      const losesAll = async (...ids: string[]) => {
+        slow = /^PUT /
+        for (const id of ids) {
+          await press(`channel-${id}`)
+          await save()
+          if (!has('channel-name')) await press('channel-open-one')
+        }
+        globalThis.dispatchEvent(new Event('pagehide'))
+        await pass(300)
+        lost = [/^PUT /, noLink]
+        await answerAll()
+        lost = null
+        slow = null
+        await pass(1000)
+        if (!has('channel-name')) await press('channel-open-one')
+      }
+      await losesAll('seers-everyone', 'role-blue')
+      await losesAll('role-green')
+      assert.deepEqual([rolePuts().at(-1), inWindow()], ['one/roles ["blue","green"]', lostBefore])
+      numbered(9)
+      await elsewhere({ roles: ['blue', 'green'] })
+      if (then) await press(then)
+      assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), inWindow(), keys.save!.dirty], [shown, lostBefore, then !== null])
+      parts.length = 0
+      puts.length = 0
+      storing = true
+      await save()
+      await pass(1000)
+      assert.deepEqual([[...puts, ...parts], rolesKept(), inWindow(), has('channel-name')], [sends, stored, '', by === 'the keys'])
+      assert.deepEqual(await closesTold(), [[], []])
+    })
+
   test(`the line of a lost list of roles picked after everyone stays over a read of the same roles the channel was kept to before, saved by ${by}`, async () => {
     withThree({ roles: ['blue'] })
     await openOne()
