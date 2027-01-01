@@ -110,6 +110,11 @@ export function mayStillCome(at: string[], field: string, over: string): boolean
   return mayStillLand(at, field, over) || [...(saves.get(keysOf(at)(field))?.out ?? [])].some(({ queued, value }) => queued && value !== over);
 }
 
+export function isOwnWord(at: string[], field: string, shown: string): boolean {
+  const of = saves.get(keysOf(at)(field));
+  return of !== undefined && (of.words === shown || [...of.out, ...of.mayLand.values()].some(({ value }) => value === shown));
+}
+
 export function shownAsStored(): void {
   for (const { mayLand, words } of saves.values()) {
     const newer = [...mayLand.values()].filter(({ value, isShown }) => value !== words && isShown?.());
