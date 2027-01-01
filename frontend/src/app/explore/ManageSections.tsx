@@ -2826,7 +2826,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         ).then(done('cooldown'), orLeft('cooldown')),
       name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(done('name'), orLeft('name'))
     ]);
-    if (seers && ends[1].status === 'fulfilled' && !left.includes('seers')) noteStored(from('seers'), turnOf('seers').pressed.n);
+    if (seers && ends[1].status === 'fulfilled' && !left.includes('seers')) {
+      noteStored(from('seers'), turnOf('seers').pressed.n);
+      if (seersPicked(from('seers')) === 'everyone') press.overRefused('seers');
+    }
     const isOver = asks && item.hidden === true && owed.seers === undefined && (doubts.length === 0 || read.has(open.opening)) && !asksNow(asking);
     if (isOver) press.overtaken('seers');
     else if (asks) ends[0] = { status: 'rejected', reason: pick };
@@ -3123,6 +3126,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
             (tried) => (seersPicked(open) === 'hidden' || stoodForAll.has(open.roles) ? tried : { ...tried, seers: [...tried.seers, seersWord(open.roles)] })
           );
           noteStored(open, turn.pressed.n);
+          if (seersPicked(open) === 'everyone') press.overRefused('seers');
           dropOlderDoubts(open);
         });
         if (!same()) return;

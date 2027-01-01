@@ -1508,7 +1508,7 @@ async function longList(it) {
   };
 }
 
-CASES['a refused role of the form before cancel: a notice tells it when the next save closes the form low in a long list of channels'] = async (it) => {
+CASES['a refused role of the form before cancel: nothing is told once the save that took it off is stored and closes the form'] = async (it) => {
   if (it.phone) return;
   const answers = await longList(it);
   await it.press('#channel-open-room29');
@@ -1521,9 +1521,8 @@ CASES['a refused role of the form before cancel: a notice tells it when the next
   await answers(0, 403, { error: "you can't say who sees a channel" });
   await answers(1, 200, { roles: [], hidden: false });
   await it.page.locator('#channel-form').waitFor({ state: 'detached' });
-  await it.page.locator('#group-manage-notice').waitFor({ timeout: 3000 });
-  const said = await it.page.locator('#group-manage-notice').textContent();
-  same(said.includes("you can't say who sees a channel"), true, `what the notice says: ${said}`);
+  await wait(1000);
+  same([await it.page.locator('#group-manage-notice').count(), (await it.page.locator('#group-manage-error').allTextContents()).join('')], [0, ''], 'the notice and the line');
 };
 for (const place of ['in sight', 'scrolled away'])
   CASES[`a refusal of another channel: it stands over the page with its name, the one of the open channel in its form, the form ${place}`] = async (it) => {

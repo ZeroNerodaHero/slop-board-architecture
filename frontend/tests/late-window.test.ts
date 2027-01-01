@@ -12112,7 +12112,7 @@ for (const [what, kept, first, again] of OTHER_PICKS)
     ['was refused', () => says(403, { error: 'not your channel' }), 'not your channel']
   ] as const)
     for (const named of [false, true])
-      test(`settings: ${what} saved${named ? ' with a name' : ''} in the form opened again still tells that the save before cancel ${how}`, async () => {
+      test(`settings: ${what} saved${named ? ' with a name' : ''} in the form opened again ${what === 'everyone' && how === 'was refused' ? 'tells nothing of' : 'still tells'} that the save before cancel ${how}`, async () => {
         byOther(kept as unknown as ByOther)
         await openOne()
         slow = /^PUT /
@@ -12129,7 +12129,7 @@ for (const [what, kept, first, again] of OTHER_PICKS)
         await answerAll()
         await pass(500)
         const stays = what !== 'everyone'
-        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], `channel visibility not saved: ${why}`, stays])
+        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], !stays && how === 'was refused' ? '' : `channel visibility not saved: ${why}`, stays])
         if (stays) assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
         assert.equal(puts.filter((put) => put.includes('"news"')).length, named ? 1 : 0)
       })
@@ -14888,22 +14888,27 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         assert.deepEqual(seen.find(([who]) => who === (notice ?? first))?.[1], notice !== null)
       })
 
-for (const pageAway of [true, false])
-  test(`settings: a refused role of the form before cancel is told ${pageAway ? 'by a notice when the line over the page is out of sight' : 'in the line over the page'} once the next save closes the form`, async () => {
-    await openOne()
-    await savedLate(picksRole)
-    await press('channel-cancel')
-    await press('channel-open-one')
-    await press('channel-role-red')
-    type('channel-name', 'news')
-    await submit('channel-name')
-    scrolled = pageAway
-    formLineAt = 200
-    whats.length = 0
-    await letsGo(NOT_ALLOWED())
-    await answerAll()
-    assert.deepEqual([has('channel-name'), stage.shown, inWindow()], [false, pageAway ? ['group-manage-notice: not saved: not allowed'] : [], 'channel visibility not saved: not allowed'])
-  })
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const pageAway of [true, false])
+      test(`settings: a refused role of the form before cancel is not told once the save that took it off is stored ${how} and closes the form, the line over the page ${pageAway ? 'out of sight' : 'in sight'}, saved by ${by}`, async () => {
+        await openOne()
+        await savedLate(picksRole)
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-red')
+        type('channel-name', 'news')
+        await save()
+        scrolled = pageAway
+        formLineAt = 200
+        whats.length = 0
+        await letsGo(NOT_ALLOWED())
+        if (how === 'at once') await letsGo(BREAKS)
+        await answerAll()
+        assert.deepEqual([stage.shown, inWindow(), inOpenForm()], [[], '', ''])
+        if (by === 'the button') assert.equal(has('channel-name'), false)
+        assert.ok(puts.some((put) => put.includes('"news"')))
+      })
 
 for (const [what, open, path, cooldown] of [
   ['channel', openTwo, /\/channels\/two$/, /\/channels\/two\/cooldown$/],
