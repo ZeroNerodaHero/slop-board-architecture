@@ -4203,13 +4203,14 @@ for (const by of ['the keys', 'the button']) {
     await savesOnce([false, true, false, true], { add: ['green', 'red'], remove: [] })
   })
 
-  const openedBefore = async (meanwhile?: ByOther) => {
+  const openedBefore = async (meanwhile?: ByOther, heardFirst = false) => {
     withThree({ roles: ['red', 'blue'] })
     await openOne()
     slow = /^PUT /
     await press('channel-role-red')
+    if (heardFirst) await elsewhere({ roles: [] })
     await save()
-    await elsewhere({ roles: [] })
+    if (!heardFirst) await elsewhere({ roles: [] })
     await press('channel-role-red')
     await save()
     breaksOnce()
@@ -4238,7 +4239,7 @@ for (const by of ['the keys', 'the button']) {
     ['the line goes when that repeat arrives after all', { roles: ['blue'] }, [false, false, true, false], '']
   ] as [string, ByOther | undefined, boolean[], string][])
     test(`a role she never touched goes dark when another owner opened the channel before the break, and her save sends nothing: ${what}, saved by ${by}`, async () => {
-      await openedBefore()
+      await openedBefore(undefined, !told)
       if (after) await elsewhere(after)
       assert.deepEqual([allLit(), inWindow()], [shown, lostBefore])
       await savesNothing()
@@ -4527,7 +4528,7 @@ for (const by of ['the keys', 'the button']) {
 
   for (const how of ['alone', 'at once'])
     test(`a lost repeat that arrived after a save ${how === 'alone' ? 'of nothing' : 'of a name sent at once'} is not told when settings are closed, saved by ${by}`, async () => {
-      await openedBefore()
+      await openedBefore(undefined, true)
       await savesBeside(how)
       await elsewhere({ roles: ['blue'] })
       await shut()
@@ -4535,8 +4536,44 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(stage.shown, [])
     })
 
+  const gone = async (id: string) => {
+    room = { ...room, roles: room.roles.filter((one) => one.id !== id) }
+    heard({ what: 'unrole', id, channels_changed: true })
+    await pass(300)
+  }
+  const landedBesideGreen = async () => {
+    byOther({ roles: ['blue'] })
+    await elsewhere({ roles: ['blue', 'green'] })
+  }
+  const LINE_GOES: [string, () => Promise<void>, () => Promise<void>][] = [
+    ['landed beside a role another owner added', () => openedBefore(undefined, true), landedBesideGreen],
+    ['would keep the channel to a role that was deleted', () => openedBefore(undefined, true), () => gone('blue')],
+    ['would give a role that was deleted', () => addStillOut(false), () => gone('green')]
+  ]
   for (const how of ['alone', 'in turn', 'at once']) {
     const saved = how === 'alone' ? 'of nothing' : `of a name sent ${how}`
+    for (const [what, start, ends] of LINE_GOES)
+      for (const when of ['before', 'after'])
+        test(`the line of a lost repeat that ${what} ${when} a save ${saved} goes, and nothing is told when settings are closed, saved by ${by}`, async () => {
+          await start()
+          if (when === 'before') await ends()
+          puts.length = 0
+          await savesBeside(how)
+          if (when === 'after') await ends()
+          assert.deepEqual([rolePuts(), when === 'before' ? inWindow() : ''], [[], ''])
+          await shut()
+          await pass(1000)
+          assert.deepEqual(stage.shown, [])
+        })
+
+    test(`the line of a lost repeat stays when a role it does not give was deleted before a save ${saved}, saved by ${by}`, async () => {
+      await openedBefore(undefined, true)
+      await gone('red')
+      puts.length = 0
+      await savesBeside(how)
+      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+    })
+
     test(`a role she took back that a lost repeat can still give to a channel another owner opened is told until it arrives, after a save ${saved}, saved by ${by}`, async () => {
       await addStillOut(false)
       puts.length = 0
