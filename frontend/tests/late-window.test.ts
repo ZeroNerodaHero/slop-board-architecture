@@ -3014,6 +3014,152 @@ for (const by of ['the keys', 'the button'])
       assert.deepEqual([...new Set([...heard, ...add])].sort(), [...kept].sort())
     })
 
+const offTheChannel = async (roles: string[]) => {
+  byOther({ roles })
+  await elsewhere({})
+}
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const how of ['in turn', 'at once'])
+    test(`a role ticked beside a waiting one and taken back while its save is out is taken away by the next save, saved by ${by}, ${how}`, async () => {
+      await roleWaits()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await save()
+      await press('channel-role-red')
+      if (how === 'at once') breaksOnce()
+      await answerAll()
+      assert.deepEqual([has('channel-name'), lit('role-red', 'role-blue', 'role-green')], [true, [false, true, true]])
+      await offTheChannel(['red', 'blue', 'green'])
+      parts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([parts.at(-1), by === 'the keys' ? keys.save!.dirty : has('channel-name')], [{ add: [], remove: ['red'] }, false])
+    })
+
+  test(`another owner's role swapped out and back beside a waiting one while that save is out is given back by the next save, saved by ${by}`, async () => {
+    await roleWaits()
+    slow = /^PUT /
+    await press('channel-role-green')
+    await press('channel-role-red')
+    await save()
+    await press('channel-role-red')
+    await press('channel-role-green')
+    await answerAll()
+    assert.deepEqual([has('channel-name'), lit('role-red', 'role-blue', 'role-green')], [true, [false, true, true]])
+    parts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual(parts.at(-1), { add: ['green'], remove: ['red'] })
+  })
+
+  test(`a role ticked beside a waiting one and taken back after its save got no answer is taken away together with a name, saved by ${by}`, async () => {
+    await roleWaits()
+    await press('channel-role-red')
+    lost = [/roles$/, NO_ANSWER[0]![1]]
+    await save()
+    lost = null
+    await pass(1000)
+    await press('channel-role-red')
+    await offTheChannel(['red', 'blue', 'green'])
+    parts.length = 0
+    puts.length = 0
+    type('channel-name', 'news')
+    await save()
+    await pass(1000)
+    assert.deepEqual([parts.at(-1)?.remove, puts.at(-1)], [['red'], 'one "news"'])
+  })
+
+  test(`a name saved while the second try is out does not make a later save give back the role that waited, saved by ${by}`, async () => {
+    withThree({ roles: ['blue', 'red'] })
+    await openOne()
+    await LEFT_TO_THEM[2]![2](save)
+    const held = waits.length
+    breaksOnce()
+    slow = null
+    for (const { go } of waits.splice(0, held)) go()
+    slow = /^PUT /
+    await pass(300)
+    type('channel-name', 'news')
+    await save()
+    lost = [/roles$/, () => {
+      lost = null
+      return says(503, { error: 'broke' })
+    }]
+    await answerAll()
+    await pass(1000)
+    assert.equal(by === 'the keys' ? keys.save!.dirty : has('channel-name'), false)
+    await offTheChannel(['green'])
+    if (!has('channel-name')) await press('channel-open-one')
+    parts.length = 0
+    assert.deepEqual(lit('role-blue'), [false])
+    await save()
+    await pass(1000)
+    assert.deepEqual(parts, [])
+  })
+
+  test(`roles ticked again while everyone is being saved from a form that waited all go out once the page heard that everyone, saved by ${by}`, async () => {
+    await waitsAfterRepeat({ roles: ['blue', 'red'] }, 2, save)
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await save()
+    for (const id of ['blue', 'green']) await press(`channel-role-${id}`)
+    await elsewhere({ roles: [] })
+    await answerAll()
+    assert.deepEqual([has('channel-name'), lit('role-red', 'role-blue', 'role-green')], [true, [false, true, true]])
+    parts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([parts.at(-1)?.add.sort(), by === 'the keys' ? keys.save!.dirty : has('channel-name')], [['blue', 'green'], false])
+  })
+
+  test(`a role that waited is not given back when another owner swapped their own for it and took it off again, saved by ${by}`, async () => {
+    await roleWaits()
+    await elsewhere({ roles: ['blue'] })
+    await elsewhere({ roles: ['red'] })
+    assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, false, false])
+    await save()
+    await pass(1000)
+    assert.deepEqual(parts, [])
+  })
+
+  test(`a name closes the form once another owner swapped their own role for the one that waited, saved by ${by}`, async () => {
+    await roleWaits()
+    await elsewhere({ roles: ['blue'] })
+    type('channel-name', 'news')
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, by === 'the keys' ? keys.save!.dirty : has('channel-name')], [['one "news"'], false])
+  })
+
+  for (const [what, starts, order, hers, theirs] of LOST_REPEATS)
+    for (const pressed of ['while the second try is out', 'after it was lost'])
+      for (const arrived of [true, false]) {
+        const offAndOn = async () => {
+          for (const _ of [1, 2]) await press(`channel-role-${hers}`)
+        }
+        const waitsPressed = async () => {
+          await waitsAfterRepeat(starts, order, save, pressed === 'while the second try is out' ? offAndOn : undefined)
+          if (pressed === 'after it was lost') await offAndOn()
+          if (arrived) await elsewhere({ roles: [theirs] })
+          assert.deepEqual(lit(`role-${hers}`, `role-${theirs}`), [true, true])
+        }
+        const when = `${what}, ${pressed}${arrived ? ', and it had arrived' : ''}, saved by ${by}`
+        test(`a role that waits and is pressed off and on is sent by the next save: ${when}`, async () => {
+          await waitsPressed()
+          await save()
+          await pass(1000)
+          assert.deepEqual([parts.at(-1), by === 'the keys' ? keys.save!.dirty : has('channel-name')], [{ add: [hers], remove: [] }, false])
+        })
+        test(`a role that waits and is pressed off and on keeps the form open when another owner renames the channel: ${when}`, async () => {
+          await waitsPressed()
+          await renamedTo('theirs')
+          assert.equal(has('channel-name'), true)
+          assert.deepEqual(lit(`role-${hers}`), [true])
+        })
+      }
+}
+
 for (const [what, starts, order, pressed, shown, part] of [
   ['the role she kept is unticked', { roles: ['blue', 'red'] }, 2, 'role-red', [false, true, true], { add: ['blue'], remove: ['red'] }],
   ['the role she ticked again is unticked', { roles: ['blue', 'red'] }, 2, 'role-blue', [true, false, true], { add: ['red'], remove: ['blue'] }],
