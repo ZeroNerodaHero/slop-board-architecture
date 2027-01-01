@@ -21247,3 +21247,31 @@ for (const how of ['in turn', 'at once'])
       await pass(300)
       assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
     })
+
+for (const how of ['in one read', 'one after the other'])
+  test(`settings: two cancelled questions told in one notice both go after ok when another owner opens both channels, ${how}`, async () => {
+    room = { ...room, channels: room.channels.map((one) => (['one', 'two'].includes(one.name) ? { ...one, hidden: true } : one)) } as never
+    for (const name of ['one', 'two']) {
+      await (name === 'one' ? openOne() : press('channel-open-two'))
+      slow = null
+      await press('channel-role-red')
+      await saveLost('roles', NO_ANSWER[0]![1])
+      await press('channel-role-red')
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await submit('channel-name')
+      await press('channel-cancel')
+    }
+    scrolled = true
+    await answerAll()
+    await pass(300)
+    assert.deepEqual([stage.shown.at(-1), whats.at(-1)], ['group-manage-notice: not saved: pick everyone or a role', '#one visibility not saved and #two visibility'])
+    for (const names of how === 'in one read' ? [['one', 'two']] : [['one'], ['two']]) {
+      room = { ...room, channels: room.channels.map((one) => (names.includes(one.name) ? { ...one, hidden: false } : one)) } as never
+      heard({ what: 'seers' })
+      await pass(300)
+    }
+    closeNotice()
+    await pass(50)
+    assert.equal(inWindow(), '')
+  })
