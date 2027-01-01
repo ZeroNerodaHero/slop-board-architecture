@@ -5328,6 +5328,33 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual(stage.shown, ends ? [] : [NOTED])
       })
 
+  for (const [carried, starts] of [
+    ['the first request carried no number', () => addStillOut(false, 7)],
+    ['every request of hers carried its number', allCarried]
+  ] as [string, () => Promise<void>][])
+    for (const before of [true, false])
+      test(`a role another owner gives after a lost save of it is his, and her next save of another role leaves it on${before ? ', also when he kept the channel to a third role before' : ''}, when ${carried}, saved by ${by}`, async () => {
+        await starts()
+        storing = true
+        if (before) {
+          numbered(8)
+          await elsewhere({ roles: ['red'] })
+        }
+        await press('channel-role-blue')
+        numbered(9)
+        await elsewhere({ roles: before ? ['red', 'green'] : ['green'] })
+        parts.length = 0
+        puts.length = 0
+        await save()
+        await pass(1000)
+        assert.deepEqual([rolePuts().length, parts, rolesKept()], [1, [{ add: ['blue'], remove: [] }], before ? ['blue', 'green', 'red'] : ['blue', 'green']])
+        if (by === 'the keys') assert.deepEqual(allLit(), [false, before, true, true])
+        assert.equal(inWindow(), '')
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, [])
+      })
+
   for (const [why, answer] of NO_ANSWER)
     test(`the line of a role ticked in a save that ended with ${why}, and unticked, stays when another owner opens the channel, and is told when settings are closed, saved by ${by}`, async () => {
       const told = `not saved: ${why === 'a 503' ? 'database error' : 'could not reach the server'}`
