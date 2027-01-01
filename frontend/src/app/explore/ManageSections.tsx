@@ -1646,7 +1646,15 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
   };
 }
 
-const isNotHeld = (tried: string[], room: GroupRoom, item: Channel): boolean => tried.some((word) => word !== seersWord(keptIds(room, item), item.hidden));
+const isNotHeld = (tried: string[], was: string[], room: GroupRoom, item: Channel): boolean => {
+  const roles = keptIds(room, item);
+  const isHeld = (word: string) => {
+    if (word === 'everyone' || word === 'hidden') return word === seersWord(roles, item.hidden);
+    const ids = idsIn(word);
+    return ids.every((id) => roles.includes(id)) && !was.some((id) => !ids.includes(id) && roles.includes(id));
+  };
+  return !tried.every(isHeld);
+};
 
 const unheard = (tried: string[], roles: string[]): string[] =>
   tried.filter((word) => (word === 'everyone' ? roles.length > 0 : !idsIn(word).every((id) => roles.includes(id))));
@@ -1870,13 +1878,14 @@ function bothSeers(before: ChannelOwed['seers'], { roles, change }: NonNullable<
   };
 }
 
-function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom, item: Channel): { owed: ChannelOwed; at: Partial<Record<ChannelField, number>>; owing: Record<keyof ChannelOwed, number[]>; asks: boolean; doubts: string[] } {
+function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom, item: Channel): { owed: ChannelOwed; at: Partial<Record<ChannelField, number>>; owing: Record<keyof ChannelOwed, number[]>; asks: boolean; doubts: string[]; doubtsWas: string[] } {
   const owed: ChannelOwed = {};
   const owing: Record<keyof ChannelOwed, number[]> = { seers: [], cooldown: [], name: [] };
   const mayLand = (one: ChannelDraft, field: ChannelField) => !one.refused?.includes(field);
   const older = new Map<number, Pick<ChannelOwed, 'seers'> & { at?: number }>();
   let askedBy: number | null = null;
   let doubts: string[] = [];
+  let doubtsWas: string[] = [];
   const at: Partial<Record<ChannelField, number>> = {};
   presses.forEach((press, i) => {
     const before = presses.slice(0, i).filter((one) => sameOpening(one, press));
@@ -1911,9 +1920,10 @@ function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom
     if (seers === 'pick') {
       askedBy = press.opening;
       doubts = tried.seers;
+      doubtsWas = press.was.roles;
     } else if (seers === 'send' || (press.picked?.seers === true && seersPicked(open) !== 'hidden') || askedBy === press.opening) askedBy = null;
   });
-  return { owed, at, owing, asks: askedBy !== null, doubts };
+  return { owed, at, owing, asks: askedBy !== null, doubts, doubtsWas };
 }
 
 function withCarried(now: ChannelDraft, { name, cooldown, seers }: ChannelOwed, carried: (field: ChannelField) => boolean, everyone = false): ChannelDraft {
@@ -2176,7 +2186,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   }
 
   const mayStillArrive = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean =>
-    [...wantedOf.current.values()].some((one) => !sameOpening(one, open) && lineOf(one) === lineOf(open) && isNotHeld(one.tried.seers, room, item));
+    [...wantedOf.current.values()].some((one) => !sameOpening(one, open) && lineOf(one) === lineOf(open) && isNotHeld(one.tried.seers, one.was.roles, room, item));
 
   function dropOlderDoubts(stored: ChannelDraft) {
     for (const [opening, one] of wantedOf.current)
@@ -2249,7 +2259,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
 
   async function sendAtOnce(asked: ChannelDraft, open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: Turn<ChannelDraft>): Promise<void> {
     const all = [...before.map((one) => ({ ...settledOf(one), stood: stoodForAll.has(one.roles), refused: [...refusedOf(one).keys()] })), { ...open, refused: [...refusedOf(asked).keys()] }];
-    const { owed, at, owing, asks: unpicked, doubts } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item);
+    const { owed, at, owing, asks: unpicked, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item);
     if (orders && owed.seers === undefined && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
     const from = (field: ChannelField): ChannelDraft => all[at[field] ?? before.length] ?? open;
     const carried = (field: ChannelField): boolean => !sameOpening(from(field), open);
@@ -2316,7 +2326,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
     const isPicked = !unsure && !isRefused('seers') && owed.seers === undefined && isAnswered(open, live, item);
-    const answered = isPicked && !isNotHeld(doubts, live, item) && !mayStillArrive(open, live, item);
+    const answered = isPicked && !isNotHeld(doubts, doubtsWas, live, item) && !mayStillArrive(open, live, item);
     last.current = null;
     const parts = channelParts(unsure ? { ...sent, roles: open.roles, opened: open.opened } : sent, live, item).map((part) => ({
       ...part,
@@ -2344,7 +2354,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
-        )).then((end) => (dropOlderDoubts(open), end)).then(() => asks || (isBehind() ? press.overtaken('seers') : press.done('seers')), orLeft('seers')),
+        )).then((end) => (dropOlderDoubts(from('seers')), end)).then(() => asks || (isBehind() ? press.overtaken('seers') : press.done('seers')), orLeft('seers')),
       cooldown !== undefined &&
         savedInRoom(
           server,
