@@ -170,7 +170,7 @@ import {
   withUnsaved
 } from '@/infra/refusal-told';
 import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
-import { inTurn } from '@/infra/in-turn';
+import { inTurn, pressedNow } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -1477,8 +1477,10 @@ const withSeen = ({ seen, seenIn }: ReturnType<typeof shownOf>, from: ReturnType
 
 const withField = (now: ReturnType<typeof shownOf>, from: typeof now, field: keyof Typing) => ({ ...now, [field]: from[field], opened: { ...now.opened, [field]: from[field] }, ...withSeen(now, from, field) });
 
+const fieldsNotSaved = (sent: string[], err: unknown): string[] => (leftUnwritten(err) ? (leftOf(err) ?? sent) : sent);
+
 function whatNotSaved(channel: string, sent: string[], err: unknown): string {
-  const left = leftUnwritten(err) ? (leftOf(err) ?? sent) : [];
+  const left = leftUnwritten(err) ? fieldsNotSaved(sent, err) : [];
   return left.length === 1 ? `${channel} ${left[0]}` : channel;
 }
 
@@ -1639,6 +1641,7 @@ function ChannelDialog({
     const called = followChannelName(server, now.name, now.uid);
     const same = sameAccount();
     const end = { saved: null as SavedChannel | null, errors: [] as unknown[] };
+    const pressed = pressedNow(base.seen);
     const tries: Promise<unknown>[] = [];
     let isStored = () => {};
     const stored = new Promise<void>((done) => (isStored = done));
@@ -1660,7 +1663,7 @@ function ChannelDialog({
         if (!end.saved && !turn.cut.aborted) await Promise.all(tries);
       },
       true,
-      { seen: () => base.seen }
+      { pressed }
     );
     await Promise.race([sent, stored]);
     called.stop();
@@ -1683,7 +1686,7 @@ function ChannelDialog({
         const channel = here.current ? title : (now.uid ?? title);
         const told = err instanceof Unknown ? new Unknown(`save ${channel}`, new Error(err.why)) : err;
         if (here.current) setStatus(messageOf(told));
-        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', whatNotSaved(channel, Object.keys(edit), err), told, undefined, { [channel]: title }));
+        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', whatNotSaved(channel, Object.keys(edit), err), told, undefined, { [channel]: title }, { n: pressed.n, fields: Object.keys(edit), left: fieldsNotSaved(Object.keys(edit), err) }));
       }
     setSending(false);
     return end.saved !== null;

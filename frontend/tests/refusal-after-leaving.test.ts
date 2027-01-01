@@ -283,6 +283,25 @@ test('a press that names itself on its own page does so alone and beside its lik
   assert.deepEqual(refusalWords(withMore(one, not('kicked', 'fo3')), true), { text: 'not saved and not kicked: no answer', lead: '#music about not saved and fo3 not kicked' })
 })
 
+test('a later save of a channel takes away the reason of an older one that sent the same fields, whichever is told first', () => {
+  const save = (channel: string, why: string, n: number, ...fields: string[]) => undone('saved', fields.length > 1 ? channel : `${channel} ${fields[0]}`, new Error(why), undefined, true, { n, fields, left: fields })
+  const words = (...all: ReturnType<typeof save>[]) => refusalWords(all.reduce((now, next) => withMore(now, next)), true)
+  const [older, newer] = [save('#music', 'server error', 1, 'name'), save('#music', 'name taken', 2, 'name')]
+  for (const both of [[older, newer], [newer, older]]) {
+    assert.deepEqual(words(...both), { text: 'not saved: name taken', lead: '#music name not saved' })
+    assert.deepEqual(words(...both, save('#songs', 'too long', 3, 'name')), { text: 'not saved: name taken; too long', lead: '#music name not saved and #songs name not saved' })
+    assert.deepEqual(words(...both, not('kicked', 'fo3')), { text: 'not saved and not kicked: name taken, no answer', lead: '#music name not saved and fo3 not kicked' })
+    assert.deepEqual(words(both[0]!, not('kicked', 'fo3'), both[1]!).text.split(': ')[1]!.split(', ').sort(), ['name taken', 'no answer'])
+    assert.deepEqual(words(not('kicked', 'fo3'), ...both), { text: 'not kicked and not saved: no answer, name taken', lead: 'fo3 not kicked and #music name not saved' })
+  }
+  assert.deepEqual(words(save('#music', 'server error', 1, 'name'), save('#music', 'not allowed', 2, 'name', 'about')), { text: 'not saved: not allowed', lead: '#music not saved' })
+  assert.deepEqual(words(save('#music', 'server error', 1, 'name', 'about'), save('#music', 'not allowed', 2, 'name')), { text: 'not saved: server error, not allowed', lead: '#music not saved' })
+  const partly = undone('saved', '#music about', new Error('changed somewhere else'), undefined, true, { n: 2, fields: ['name', 'about'], left: ['about'] })
+  assert.deepEqual(words(older, partly), { text: 'not saved: changed somewhere else', lead: '#music about not saved' })
+  assert.deepEqual(words(save('#music', 'server error', 1, 'name', 'about'), newer, save('#music', 'too long', 3, 'about')), { text: 'not saved: too long, name taken', lead: '#music about and name not saved' })
+  assert.deepEqual(words(save('#music', 'too long', 1, 'about'), save('#music', 'not allowed', 2, 'name')), { text: 'not saved: too long, not allowed', lead: '#music about and name not saved' })
+})
+
 test('two saves of one channel name it once, with both parts, or alone when one of them was the whole save', () => {
   const save = (what: string, doing = 'saved') => undone(doing, what, new Error('no answer'), undefined, true)
   const lead = (...all: ReturnType<typeof save>[]) => refusalWords(all.reduce((now, next) => withMore(now, next)), false).lead
