@@ -10186,8 +10186,7 @@ test('channel window: a rename that is not saved waits for a newer one that is s
   newer!.go()
   await pass(500)
   lost = null
-  assert.match(stage.shown.join(), /changed somewhere else/)
-  assert.match(stage.shown.join(), /not your channel/)
+  assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [['group-action-error: not saved: not your channel'], '#one not saved'])
 })
 
 test('channel window: a rename left unwritten is not told when the newer one in settings breaks off and its second try is stored', async () => {
@@ -10219,7 +10218,7 @@ test('channel window: a rename left unwritten is not told when the newer one in 
   assert.deepEqual([windowSent().map(({ name }) => name), stage.shown], [['news', 'newer', 'newer'], []])
 })
 
-test('channel window: an older rename without an answer is told too when the newer one is refused', async () => {
+test('channel window: a refused rename takes the place of an older one without an answer', async () => {
   await nameLate()
   await pressAgain('name', 'newer')
   await shutOne(SHUT.edit)
@@ -10233,9 +10232,31 @@ test('channel window: an older rename without an answer is told too when the new
   newer!.go()
   await pass(500)
   lost = null
-  assert.match(stage.shown.join(), /server error/)
-  assert.match(stage.shown.join(), /not your channel/)
+  assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [['group-action-error: not saved: not your channel'], '#one not saved'])
 })
+
+for (const first of ['older', 'newer'])
+  for (const [again, words, reason] of [
+    ['name', 'newer', 'not your channel'],
+    ['about', 'other words', first === 'older' ? 'not allowed, not your channel' : 'not your channel, not allowed']
+  ] as const)
+    test(`channel window: a rename and then ${again === 'name' ? 'another name' : 'an about'} are refused, the ${first} one answered first: ${again === 'name' ? 'only the reason of the last save stands' : 'both reasons stand'}`, async () => {
+      await nameLate()
+      await pressAgain(again, words)
+      await shutOne(SHUT.edit)
+      const [older, newer] = waits.splice(0)
+      const refuses = async (one: typeof older, error: string) => {
+        slow = null
+        lost = [PUT_ONE, () => says(403, { error })]
+        one!.go()
+        await pass(50)
+      }
+      const answers = [() => refuses(older, 'not allowed'), () => refuses(newer, 'not your channel')]
+      for (const answer of first === 'older' ? answers : answers.reverse()) await answer()
+      await pass(1000)
+      lost = null
+      assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [[`group-action-error: not saved: ${reason}`], '#one not saved'])
+    })
 
 test('channel window: a rename that gets no answer is told after a newer one was refused as taken', async () => {
   await nameLate()

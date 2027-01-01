@@ -25,9 +25,17 @@ interface Late {
 
 export type Titles = Record<string, string>;
 
+export interface Sent {
+  n: number;
+  fields: string[];
+  left: string[];
+}
+
 export interface Undone {
   doing: string;
+  why?: string;
   what?: string;
+  sent?: Sent;
   asks?: string;
   tries?: string;
   named?: boolean;
@@ -125,16 +133,26 @@ function ownersTogether(now: Unsaved, next: Unsaved): Unsaved[] {
   }, ownersIn(now));
 }
 
+function isReplaced({ what, sent }: Undone, presses: Undone[]): boolean {
+  if (!sent) return false;
+  const later = presses.flatMap((by) => (by.sent && by.sent.n > sent.n && channelIn(by.what ?? '') === channelIn(what ?? '') ? by.sent.fields : []));
+  return sent.left.every((field) => later.includes(field));
+}
+
+const notReplaced = (presses: Undone[]): Undone[] => presses.filter((one) => !isReplaced(one, presses));
+
+const withWhy = ({ undone: presses = [], whys }: Unsaved): Undone[] => (whys.length === 1 ? presses.map((one) => ({ why: whys[0], ...one })) : presses);
+
 export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   if (!now) return next;
-  const undone = [...(now.undone ?? []), ...(next.undone ?? [])];
+  const undone = notReplaced([...withWhy(now), ...withWhy(next)]);
   const of = (now.of ?? next.of) && { ...now.of, ...next.of };
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
   const isOne = !now.owners && !next.owners && ownerOf(now) === ownerOf(next);
   const merged = isOne && named && of && eachTogether(now, next);
   return {
     whats: together(now.whats, next.whats),
-    whys: together(now.whys, next.whys),
+    whys: undone.length > 0 && undone.every(({ why }) => why) ? reasonsOf(undone.map(({ why = '' }) => why)) : together(now.whys, next.whys),
     alone: false,
     ...(undone.length > 0 && { undone }),
     ...(of && { of }),
@@ -218,7 +236,8 @@ export function inPartOrder(unsaved: Unsaved): Unsaved {
   if (presses.length > 0) {
     const ofPresses = presses.map(({ what = '' }) => what);
     if (!areOfOne(ofPresses) || presses.some((one) => !one.named || one.doing !== presses[0]?.doing)) return unsaved;
-    return { ...unsaved, whys: byPart(ofPresses, whys), undone: byPart(ofPresses, presses) };
+    const inOrder = byPart(ofPresses, presses);
+    return { ...unsaved, whys: reasonsOf(inOrder.map(({ why = '' }) => why)), undone: inOrder };
   }
   const parts = named ?? whats;
   const first = channelIn(parts[0] ?? '');
@@ -273,12 +292,12 @@ export const NAMES_THE_PRESS = /^not (\w+): /;
 
 export const whyAlone = (err: unknown): string => (err instanceof Unknown ? err.why : messageOf(err).replace(NAMES_THE_PRESS, ''));
 
-export function undone(doing: string, what: string | undefined, err: unknown, asks?: string, named: boolean | Titles = false): Unsaved {
+export function undone(doing: string, what: string | undefined, err: unknown, asks?: string, named: boolean | Titles = false, sent?: Sent): Unsaved {
   const of = typeof named === 'object' && { of: named };
   if (err instanceof Unknown) return { whats: [], whys: [err.why], alone: false, undone: [{ doing, what, tries: err.tries }], ...of };
   const why = messageOf(err);
   const [says = '', own = doing] = NAMES_THE_PRESS.exec(why) ?? [];
-  return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named: true }) }], ...of };
+  return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named: true, why: why.slice(says.length) }), ...(sent && { sent }) }], ...of };
 }
 
 const isNamedSave = ({ undone: presses = [] }: Unsaved): boolean => presses.every(({ named, asks, tries }) => named && !(asks ?? tries));
