@@ -3775,6 +3775,20 @@ for (const by of ['the keys', 'the button']) {
       if (by === 'the keys') assert.deepEqual([lit(...ids), keys.save!.dirty], [shown, false])
     })
 
+  test(`a role ticked in a channel kept to a role above her when the form opened is added beside green another owner gives, saved by ${by}`, async () => {
+    aboveHer(['yellow'])
+    await openOne()
+    await press('channel-role-blue')
+    await elsewhere({ roles: ['green', 'yellow'] })
+    const ids = ['seers-everyone', 'role-red', 'role-blue', 'role-green', 'role-yellow']
+    assert.deepEqual([lit(...ids), propsAt('channel-role-yellow')['aria-disabled'], inWindow(), keys.save!.dirty], [[false, false, true, true, true], true, '', true])
+    storing = true
+    await save()
+    await pass(1000)
+    assert.deepEqual([parts, room.roles.filter((one) => one.channels.length > 0).map((one) => one.id).sort(), inWindow(), has('channel-name')], [[{ add: ['blue'], remove: [] }], ['blue', 'green', 'yellow'], '', by === 'the keys'])
+    if (by === 'the keys') assert.deepEqual([lit(...ids), keys.save!.dirty], [[false, false, true, true, true], false])
+  })
+
   for (const starts of [[], ['red'], ['green', 'yellow']])
   for (const [what, theirs, later] of [
     ['gives it', ['red', 'yellow'], null],
