@@ -12215,11 +12215,11 @@ for (const [then, shows] of [['brings her own rename', 'news'], ['brings another
     await shutOne(SHUT.edit)
     await settingsRenames('news')
     const [hers, later] = waits.splice(0)
-    lost = [PUT_ONE, () => says(200, channelOf('garden', { uid: 'one', save_seq: 12 }))]
+    lost = [PUT_ONE, () => says(200, channelOf('garden', { uid: 'one', save_seq: 8 }))]
     hers!.go()
-    await hears('one', 'garden', 12)
+    await hears('one', 'garden', 8)
     slow = /^GET .*\/slop$/
-    lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', save_seq: 13 }))]
+    lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', save_seq: 9 }))]
     later!.go()
     await pass(1000)
     lost = null
@@ -12239,14 +12239,14 @@ for (const [then, shows] of [['brings her own rename', 'news'], ['brings another
       await pass(300)
       lost = null
       assert.equal(propsAt('channel-name').value, 'garden')
-      if (then.endsWith('heard')) await hears('garden', 'news', 13)
+      if (then.endsWith('heard')) await hears('garden', 'news', 9)
       else {
-        renamed('news', 13)
+        renamed('news', 9)
         heard({ what: 'role_order' } as never)
         await pass(300)
       }
     } else {
-      renamed(shows, shows === 'news' ? 13 : 14)
+      renamed(shows, shows === 'news' ? 9 : 10)
       reads[0]!.go()
       await pass(300)
     }
@@ -12254,7 +12254,7 @@ for (const [then, shows] of [['brings her own rename', 'news'], ['brings another
     if (shows === 'pond') {
       type('channel-name', 'ponds')
       type('channel-name', 'pond')
-      await hears('pond', 'news', 15)
+      await hears('pond', 'news', 11)
       assert.equal(propsAt('channel-name').value, 'news')
     }
     if (shows === 'news') {
