@@ -1485,6 +1485,8 @@ interface ChannelDraft {
   tried: Tried;
   picked?: { seers?: true | 'shown'; cooldown?: true };
   rests?: string[];
+  lent?: string[];
+  spared?: string[];
   aside?: boolean;
   fresh?: boolean;
   typed?: boolean;
@@ -1564,14 +1566,16 @@ const idsIn = (word: string): string[] => (word === 'everyone' ? [] : word.split
 
 const keptIds = (room: GroupRoom, item: Channel): string[] => keptTo(room, item.name).map((role) => role.id);
 
-const ownSeers = ({ was, tried }: ChannelDraft): string[] => [...(was.hidden || was.theirs ? [] : was.roles), ...tried.seers.flatMap(idsIn)];
+const doubted = ({ tried, spared }: ChannelDraft): string[] => tried.seers.flatMap(idsIn).filter((id) => !spared?.includes(id));
+
+const ownSeers = (open: ChannelDraft): string[] => [...(open.was.hidden || open.was.theirs ? [] : open.was.roles), ...doubted(open)];
 
 const seersSent = (open: ChannelDraft, room: GroupRoom, item: Channel): string[] =>
   seersPicked(open) === 'hidden' ? keptIds(room, item).filter((id) => !ownSeers(open).includes(id)) : open.roles;
 
 function takenBackIds(open: ChannelDraft, roles: string[]): string[] {
   if (open.forAll || !open.picked?.seers || roles.length === 0 || seersChanged(open)) return [];
-  const back = [...new Set(open.tried.seers.flatMap(idsIn))].filter((id) => !open.roles.includes(id));
+  const back = [...new Set(doubted(open))].filter((id) => !open.roles.includes(id));
   return roles.every((id) => back.includes(id)) ? [] : back;
 }
 
@@ -1628,6 +1632,8 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     unhides: now.unhides && !same,
     forAll: now.forAll && !same,
     rests: undefined,
+    lent: undefined,
+    spared: undefined,
     was: { ...now.was, roles: hidden ? [] : sent, hidden, theirs: false },
     tried: { ...now.tried, seers: [] }
   };
@@ -1750,9 +1756,14 @@ function rested(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDra
   return { ...draft, rests: undefined, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles: draft.roles, hidden: item.hidden, theirs: false } };
 }
 
+function withSpared(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  const heard = draft.lent?.filter((id) => keptIds(room, item).includes(id)) ?? [];
+  return heard.length === 0 ? draft : { ...draft, lent: draft.lent?.filter((id) => !heard.includes(id)), spared: [...(draft.spared ?? []), ...heard] };
+}
+
 function followed(from: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, from);
-  const draft = item ? rested(from, room, item) : from;
+  const draft = item ? withSpared(rested(from, room, item), room, item) : from;
   return item ? hiddenSince(renewed(everyoneHeard(draft, room, item), room), room, item) : draft;
 }
 
@@ -1773,12 +1784,12 @@ function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles
   return { roles, change: change && mayBeOpen ? { ...change, add: roles } : change };
 }
 
-function seersPart({ roles, was, tried, opened }: ChannelDraft): SeersChange | undefined {
+function seersPart({ roles, was, tried, opened, spared }: ChannelDraft): SeersChange | undefined {
   if (roles.length === 0 && opened) return undefined;
   const before = [was.roles, ...tried.seers.map(idsIn)];
   return {
     add: roles.filter((id) => !before.every((ids) => ids.includes(id))),
-    remove: [...new Set(before.flat())].filter((id) => !roles.includes(id))
+    remove: [...new Set(before.flat())].filter((id) => !roles.includes(id) && !spared?.includes(id))
   };
 }
 
@@ -2284,18 +2295,19 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           const own = now.tried.seers.filter((word) => word !== seersWord(from('seers').roles));
           const doubtOf = (ids: string[]) => ({ ...next.tried, seers: [...own, seersWord([...new Set([...ids.filter((id) => !off.includes(id)), ...(seers.change?.add ?? [])])])] });
           const before = keptIds(live, item);
+          const lentBeside = (ids: string[]) => seers.change?.add.filter((id) => from('seers').was.roles.includes(id) && !ids.includes(id));
           const stored = channelOf(roomNow(room).channels, open);
           if (next.roles !== open.roles) {
             if (seersPicked(next) === 'everyone') return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(from('seers').roles), seersEnd) } };
             const held = stored ? keptIds(roomNow(room), stored) : before;
             const theirs = held.filter((id) => ![...open.was.roles, ...open.roles, ...next.roles].includes(id));
-            return { ...next, roles: [...next.roles, ...theirs], was: { ...next.was, roles: [...new Set([...next.was.roles, ...theirs])] }, tried: doubtOf(held) };
+            return { ...next, roles: [...next.roles, ...theirs], was: { ...next.was, roles: [...new Set([...next.was.roles, ...theirs])] }, tried: doubtOf(held), lent: lentBeside(held), spared: undefined };
           }
           const page = stored ? keptIds(roomNow(room), stored) : before;
           const lit = [...new Set([...page, ...again])];
           const inDoubt = doubtOf(page);
           const arrived = !page.some((id) => again.includes(id));
-          return { ...next, tried: arrived ? inDoubt : { ...inDoubt, seers: [...inDoubt.seers, seersWord(page)] }, roles: lit, rests: lit, was: { ...next.was, roles: page.filter((id) => !again.includes(id)), hidden: false, theirs: false } };
+          return { ...next, tried: arrived ? inDoubt : { ...inDoubt, seers: [...inDoubt.seers, seersWord(page)] }, roles: lit, rests: lit, lent: lentBeside(page), spared: undefined, was: { ...next.was, roles: page.filter((id) => !again.includes(id)), hidden: false, theirs: false } };
         }
         return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
       });
@@ -2634,7 +2646,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                             aria-describedby={why === null ? undefined : `channel-role-${role.id}-why`}
                             className={cn('gap-1.5 font-semibold', !on && 'text-textTertiary', why !== null && 'cursor-not-allowed opacity-50')}
                             style={on ? { color: roleInk(role.color), borderColor: role.color } : undefined}
-                            onClick={() => why === null && setDraft({ ...open, picked: { ...open.picked, seers: true }, opened: false, forAll: false, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] })}
+                            onClick={() => why === null && setDraft({ ...open, picked: { ...open.picked, seers: true }, opened: false, forAll: false, lent: open.lent?.filter((id) => id !== role.id), spared: open.spared?.filter((id) => id !== role.id), roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] })}
                           >
                             <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
                             {role.name}
