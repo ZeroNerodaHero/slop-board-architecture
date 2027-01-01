@@ -2392,6 +2392,10 @@ interface DoubtedRefusal {
 
 const savesOn = new Map<string, Set<SaveOut>>();
 onAccountLeft(() => savesOn.clear());
+const refusals = new WeakMap<ChannelDraft, Map<ChannelField, unknown>>();
+const refusalHears = new Set<(press: ChannelDraft, field: ChannelField, err: unknown) => void>();
+const toldRange = new Map<string, { told: Unsaved; window: object }>();
+onAccountLeft(() => toldRange.clear());
 
 const wouldChange = ({ field, cooldown, seers }: SaveOut, room: GroupRoom, item: Channel): boolean =>
   field === 'cooldown' ? cooldown !== (item.cooldown ?? 0) : seers !== undefined && landingChanges(seers, room, item);
@@ -2669,8 +2673,6 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const renamedIn = useRef(new Set<number>());
   const [stoodForAll] = useState(() => new WeakSet<string[]>());
   const unanswered = useRef(new Map<string, unknown>());
-  const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
-  const toldRange = useRef(new Map<string, Unsaved>());
   const storedParts = useRef(new Map<string, StoredParts>());
   const lostLists = useRef(new Map<number, LostList[]>());
   const pressedIn = useRef(new Set<ChannelDraft>());
@@ -2830,6 +2832,26 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const words = so.flatMap(({ owed: { seers } }) => (seers ? [seersWord(withPart(kept, seers), !!seers.change && seers.roles.length > 0)] : []));
     const cooldowns = so.flatMap(({ owed: { cooldown } }) => cooldown ?? []);
     return { shown, lists, opened: from === undefined ? undefined : held[from]?.opened, tried: { seers: words, cooldown: cooldowns } };
+  }
+
+  function dropsName(press: ChannelDraft) {
+    setDraft((now) => {
+      const live = roomNow(room);
+      const item = now && channelOf(live.channels, now);
+      if (!now?.onItsWay?.name || !item || now.typed || sameOpening(now, press) || lineOf(now) !== lineOf(press)) return now;
+      const { name } = carriedFor(lineOf(now), item, live, now.opening).shown;
+      return { ...now, name: name ?? item.name, onItsWay: { ...now.onItsWay, name: name === undefined ? undefined : true } };
+    });
+  }
+
+  function dropsCooldown(press: ChannelDraft) {
+    setDraft((now) => {
+      const live = roomNow(room);
+      const item = now && channelOf(live.channels, now);
+      if (!now?.onItsWay?.cooldown || !item || now.picked?.cooldown || sameOpening(now, press) || lineOf(now) !== lineOf(press)) return now;
+      const { shown, tried } = carriedFor(lineOf(now), item, live, now.opening);
+      return { ...now, cooldown: shown.cooldown ?? item.cooldown ?? 0, tried: { ...now.tried, cooldown: tried.cooldown }, onItsWay: { ...now.onItsWay, cooldown: shown.cooldown === undefined ? undefined : true } };
+    });
   }
 
   function darkens(press: ChannelDraft) {
@@ -3047,11 +3069,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
       if (!told) {
-        toldRange.current.delete(key);
+        toldRange.delete(key);
         return tell({ whats: [], whys: [], alone: false, of, over: true });
       }
-      const early = toldRange.current.get(key);
-      toldRange.current.delete(key);
+      const early = toldRange.get(key)?.told;
+      toldRange.delete(key);
       if (early?.whys[0] === told.whys[0] && told.whats.length === 1 && told.whats[0] === COOLDOWN_PART) return;
       if (early) tell({ ...early, over: true });
       tell(isApart ? namedByChannel(told) : told);
@@ -3358,7 +3380,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     for (const { held } of allHeld<ChannelDraft>(lineOf(open))) if (!sameOpening(held, open)) inOpening(held)(without(seersPicked));
   }
 
-  const refusedOf = (press: ChannelDraft): Map<ChannelField, unknown> => refusals.current.get(press) ?? new Map<ChannelField, unknown>();
+  const refusedOf = (press: ChannelDraft): Map<ChannelField, unknown> => refusals.get(press) ?? new Map<ChannelField, unknown>();
 
   function noteUnanswered(open: ChannelDraft, err: unknown) {
     if (!refusedForSure(err)) unanswered.current.set(lineOf(open), err);
@@ -3380,9 +3402,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function noteRefusal(press: ChannelDraft, field: ChannelField, err: unknown) {
     if (!refusedForSure(err) || leftUnwritten(err)) return;
-    refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
-    if (field === 'seers' && !roleGone(err)) darkens(press);
-    if (field === 'cooldown' && openNow.current && !sameOpening(openNow.current, press) && lineOf(openNow.current) === lineOf(press)) tellOutOfRange(openNow.current);
+    refusals.set(press, new Map([...refusedOf(press), [field, err]]));
+    for (const hears of refusalHears) hears(press, field, err);
     if (field === 'seers' && press.savedAll) inOpening(press)((now) => (now.savedAll === press.savedAll && !now.tried.seers.includes('everyone') ? { ...now, savedAll: undefined } : now));
   }
 
@@ -3391,12 +3412,27 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const item = now && channelOf(live.channels, now);
     if (!now?.onItsWay?.cooldown || now.picked?.cooldown || !item) return;
     const err = allHeld<ChannelDraft>(lineOf(now)).flatMap(({ held }) => (held.cooldown === now.cooldown && !sameOpening(held, now) ? (refusedOf(held).get('cooldown') ?? []) : [])).at(-1);
-    if (!isOutOfRange(err) || !here.current || toldRange.current.has(lineOf(now))) return;
+    if (!isOutOfRange(err) || !here.current || toldRange.get(lineOf(now))?.window === here) return;
     const why = messageOf(err);
     const told: Unsaved = { whats: [COOLDOWN_PART], whys: [why], each: [why], alone: false, of: titled(now, item, channelTitle(item.name, item)) };
-    toldRange.current.set(lineOf(now), told);
+    toldRange.set(lineOf(now), { told, window: here });
     tell(told);
   }
+
+  const followsRefusal = useRef<(press: ChannelDraft, field: ChannelField, err: unknown) => void>(() => undefined);
+  useLayoutEffect(() => {
+    followsRefusal.current = (press, field, err) => {
+      if (field === 'seers' && !roleGone(err)) darkens(press);
+      if (field === 'name') dropsName(press);
+      if (field === 'cooldown' && !isOutOfRange(err)) dropsCooldown(press);
+      else if (field === 'cooldown' && openNow.current && !sameOpening(openNow.current, press) && lineOf(openNow.current) === lineOf(press)) tellOutOfRange(openNow.current);
+    };
+  });
+  useLayoutEffect(() => {
+    const hears = (press: ChannelDraft, field: ChannelField, err: unknown) => followsRefusal.current(press, field, err);
+    refusalHears.add(hears);
+    return () => void refusalHears.delete(hears);
+  }, []);
 
   function noteAnswered(press: ChannelDraft, field: 'cooldown' | 'name', n: number) {
     const was = answeredAt.current.get(lineOf(press));
