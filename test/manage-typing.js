@@ -1178,13 +1178,15 @@ const ONCE = {
     await it.press('#group-adult');
     await sees(it, 'the server said no', ['not saved: the server said no'], 'the line and the notices');
   },
-  'the end, two fields refused: one notice and one line': async (it) => {
+  'the end, two fields refused: one notice after the other and one line': async (it) => {
     await twoFail(it);
     await pane(it, 'end');
     await it.answer();
     await sees(it, DENIED, [NAMED], 'after the first answer');
     await it.answer();
-    await sees(it, BOTH, [BOTH], 'after the second answer, the notice still up');
+    await sees(it, BOTH, [NAMED], 'after the second answer, the notice still up');
+    await it.press('#group-manage-notice-ok');
+    await sees(it, BOTH, ['tab title not saved: server trouble'], 'after ok');
     await wait(1100);
     await it.keys('Escape');
     await sees(it, BOTH, [], 'after escape');
