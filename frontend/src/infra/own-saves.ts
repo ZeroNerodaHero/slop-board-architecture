@@ -13,12 +13,14 @@ interface Out {
   queued?: boolean;
   cut?: AbortSignal;
   isShown?: () => boolean;
+  isHere?: () => boolean;
   lost?: boolean;
 }
 
 interface Saves {
   stored: number;
   words?: string;
+  arriving?: { value?: string; isShown?: () => boolean; seen?: boolean };
   out: Set<Out>;
   last: Map<number, Out>;
   mayLand: Map<number, Out>;
@@ -49,7 +51,10 @@ function noted(key: string, one: Out): void {
   }
   void one.ends.then((end) => {
     of.out.delete(one);
-    if (end === 'stored' && one.n > of.stored) of.words = one.value;
+    if (end === 'stored' && one.n > of.stored) {
+      of.words = one.value;
+      of.arriving = { value: one.value, isShown: one.isHere };
+    }
     if (end === 'stored' || (end === 'not known' && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
     else if (end === 'not known' && one.isShown) of.unanswered.set(one.n, one.isShown);
     if (((end !== 'not known' && !one.lost) || isLanded(one)) && of.mayLand.get(one.n) === one) of.mayLand.delete(one.n);
@@ -71,7 +76,7 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
         return surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known';
       }
     );
-    const one: Out = { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field) };
+    const one: Out = { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field), isHere: () => isShown(field) };
     noted(keyOf(field), one);
   }
 }
@@ -114,11 +119,14 @@ export const mayStillCome = (at: string[], field: string, over: string): boolean
 
 export function isOwnWord(at: string[], field: string, shown: string): boolean {
   const of = saves.get(keysOf(at)(field));
-  return of !== undefined && (of.words === shown || [...of.out, ...of.mayLand.values()].some(({ value }) => value === shown));
+  return of !== undefined && [...(of.arriving ? [of.arriving] : []), ...of.out, ...of.mayLand.values()].some(({ value }) => value === shown);
 }
 
 export function shownAsStored(): void {
-  for (const { mayLand, words } of saves.values()) {
+  for (const of of saves.values()) {
+    const { mayLand, words, arriving } = of;
+    if (arriving?.isShown?.()) arriving.seen = true;
+    else if (arriving?.seen) of.arriving = undefined;
     const newer = [...mayLand.values()].filter(({ value, isShown }) => value !== words && isShown?.());
     const first = Math.min(...[...mayLand.values()].filter(({ value }) => newer.some((one) => one.value === value)).map(({ n }) => n));
     for (const [n, one] of mayLand) if (isLanded(one) || (newer.length > 0 && n < first)) mayLand.delete(n);

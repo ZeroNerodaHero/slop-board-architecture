@@ -9248,6 +9248,28 @@ test('settings: the old name saved behind a cooldown is sent with the next save 
   assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name'), inWindow()], [['one'], false, ''])
 })
 
+test('settings: a name touched while a cooldown save is out follows another owner who gives the channel the name she once saved', async () => {
+  await openOne()
+  await nameAndSave('news')
+  await pass(1000)
+  await heardRenamed('one', 'news')
+  await heardRenamed('news', 'garden')
+  await press('channel-open-garden')
+  slow = /\/cooldown$/
+  await press('channel-cooldown-30')
+  await saveKey()
+  type('channel-name', 'gardens')
+  type('channel-name', 'garden')
+  await heardRenamed('garden', 'news')
+  assert.equal(propsAt('channel-name').value, 'news')
+  slow = null
+  puts.length = 0
+  windowSent()
+  waits.splice(0).forEach((one) => one.go())
+  await pass(500)
+  assert.deepEqual([puts, windowSent(), inWindow()], [['garden/cooldown 30'], [], ''])
+})
+
 for (const when of ['before', 'after'] as const)
   test(`settings: another owner's rename heard ${when} her own older one went out leaves the old name she saved in the box until that save is refused, she is told, and a name typed then is sent over it`, async () => {
     room = counted()
