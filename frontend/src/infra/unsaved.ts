@@ -55,7 +55,7 @@ interface Book {
 export type SavesEnd = 'stored' | 'not stored' | 'given up';
 
 export interface Press {
-  owes: (parts: Part[]) => void;
+  owes: (parts: Part[], keeps?: boolean) => void;
   done: (field: string) => void;
   overtaken: (field: string) => void;
   failed: (err: unknown, only?: string) => void;
@@ -158,9 +158,9 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
     return sent;
   };
   return {
-    owes: (all) => {
+    owes: (all, keeps = false) => {
       for (const [field, one] of book.owed) {
-        if (!mine(one) || (one.by !== by && one.press !== press)) continue;
+        if (keeps || !mine(one) || (one.by !== by && one.press !== press)) continue;
         letGo(one);
         book.owed.delete(field);
       }

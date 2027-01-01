@@ -3264,7 +3264,10 @@ test('a second save alike to a name saved alone keeps the question in the window
   slow = /^PUT /
   await nameAndSave('solo')
   await pass(1000)
-  await submit('channel-name')
+  assert.equal(propsAt('channel-save').disabled, true)
+  await pickAndSave('channel-cooldown-15')
+  await pass(1000)
+  await pickAndSave('channel-cooldown-0')
   await answerAll()
   assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], true, 'channel visibility not saved: pick everyone or a role'])
 })
@@ -3371,6 +3374,141 @@ test('a refused name beside the question about a role in doubt is told with its 
   lost = null
   assert.deepEqual([inWindow(), has('channel-name')], ['pick everyone or a role, name taken', true])
 })
+
+const heldTwice = async (between: () => Promise<void>) => {
+  lost = [/^PUT /, noLink]
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  lost = null
+  await between()
+}
+const ONE_PART = [
+  ['name', () => nameAndSave('solo')],
+  ['cooldown', () => pickAndSave('channel-cooldown-15')]
+] as const
+
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves] of ONE_PART)
+    for (const [whose, heard] of [['the role in doubt', 'red'], ["another owner's role", 'blue']] as const)
+      test(`${whose} heard while a ${what} saved beside the question is out, ${how}, ends the question and the form closes`, async () => {
+        await askedOverEveryone()
+        slow = /^PUT /
+        await saves()
+        const news = () => elsewhere({ roles: [heard], hidden: false })
+        if (how === 'at once') await heldTwice(news)
+        else await news()
+        await answerAll()
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
+      })
+
+for (const how of ['in turn', 'at once'])
+  for (const heard of ['red', 'blue'])
+    test(`a name refused ${how} beside the question is told alone when ${heard} is heard while it is out`, async () => {
+      await askedOverEveryone()
+      slow = /^PUT /
+      await nameAndSave('solo')
+      const news = () => elsewhere({ roles: [heard], hidden: false })
+      if (how === 'at once') await heldTwice(news)
+      else await news()
+      lost = REFUSES_NAME
+      await answerAll()
+      lost = null
+      assert.deepEqual([inWindow(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], ['name taken', true, [false, heard === 'red', heard === 'blue']])
+    })
+
+test('the keys leave the form open without a question when the role in doubt is heard while a name saved beside it is out', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  type('channel-name', 'solo')
+  await saveKey()
+  await elsewhere({ roles: ['red'], hidden: false })
+  await answerAll()
+  assert.deepEqual([has('channel-name'), inWindow(), lit('seers-everyone', 'role-red'), keys.save!.dirty], [true, '', [false, true], false])
+})
+
+const hiddenAfterOnAndOff = async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  puts.length = 0
+}
+for (const [from, starts] of [['a stored role was taken off', () => askedOverHidden()], ['a role was ticked on and off', hiddenAfterOnAndOff]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const [what, saves] of ONE_PART) {
+      test(`a hidden channel opened again while a ${what} saved beside the question is out, ${how}, ends the question and the form closes, after ${from}`, async () => {
+        await starts()
+        slow = /^PUT /
+        await saves()
+        const news = () => elsewhere({ roles: [], hidden: false })
+        if (how === 'at once') await heldTwice(news)
+        else await news()
+        await answerAll()
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
+      })
+      test(`a hidden channel kept to a role while a ${what} saved beside the question is out, ${how}, still asks, after ${from}`, async () => {
+        await starts()
+        slow = /^PUT /
+        await saves()
+        const news = () => elsewhere({ roles: ['blue'], hidden: false })
+        if (how === 'at once') await heldTwice(news)
+        else await news()
+        await answerAll()
+        assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+        assert.match(inWindow(), /pick everyone or a role$/)
+      })
+    }
+
+for (const how of ['in turn', 'at once'])
+  test(`a name refused ${how} beside the question about a hidden channel is told alone when the channel is opened again while it is out`, async () => {
+    await askedOverHidden()
+    slow = /^PUT /
+    await nameAndSave('solo')
+    const news = () => elsewhere({ roles: [], hidden: false })
+    if (how === 'at once') await heldTwice(news)
+    else await news()
+    lost = REFUSES_NAME
+    await answerAll()
+    lost = null
+    assert.deepEqual([rolePuts(), inWindow(), has('channel-name'), lit('seers-everyone', 'role-red')], [[], 'name taken', true, [true, false]])
+  })
+
+const THREE_SAVES = [
+  ['a cooldown and back', () => nameAndSave('solo'), () => pickAndSave('channel-cooldown-15'), () => pickAndSave('channel-cooldown-0')],
+  ['another name and back', () => nameAndSave('solo'), () => nameAndSave('news'), () => nameAndSave('solo')]
+] as const
+for (const [over, starts] of [['a hidden channel', () => askedOverHidden()], ['a role in doubt', () => askedOverEveryone()]] as const)
+  for (const [which, first, second, third] of THREE_SAVES)
+    for (const taken of [false, true])
+      test(`a third save alike to a name that is out keeps the question about ${over} in the window, after ${which}${taken ? ', the name refused' : ''}`, async () => {
+        await starts()
+        slow = /^PUT /
+        await first()
+        await second()
+        await third()
+        if (taken) lost = REFUSES_NAME
+        await answerAll()
+        lost = null
+        assert.deepEqual([puts, has('channel-name')], [['one "solo"'], true])
+        const words = inWindow()
+        assert.match(words, /pick everyone or a role/)
+        assert.equal(words.includes('name taken'), taken)
+      })
+
+for (const how of ['in turn', 'at once'])
+  for (const when of ['before the press', 'while it is out'])
+    test(`a channel hidden ${when} of a name saved beside a role in doubt, ${how}, ends the question and the form closes`, async () => {
+      await askedOverEveryone()
+      const news = () => elsewhere({ roles: [], hidden: true })
+      if (when === 'before the press') await news()
+      slow = /^PUT /
+      await nameAndSave('solo')
+      const then = when === 'before the press' ? async () => {} : news
+      if (how === 'at once') await heldTwice(then)
+      else await then()
+      await answerAll()
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [['one "solo"'], false, ''])
+    })
 
 test('the answer pressed while a name saved alone is out is sent after it', async () => {
   await askedOverEveryone()
