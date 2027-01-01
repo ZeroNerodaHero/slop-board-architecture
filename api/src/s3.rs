@@ -32,6 +32,8 @@ const KNOWN_WITHIN: Duration = Duration::from_millis(500);
 const NEXT_FILES_AFTER: Duration = Duration::from_millis(300);
 const SMALL_FILE: usize = 1024 * 1024;
 const PIECE: u64 = 512 * 1024;
+const ASK_AGAIN_AFTER: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 500 });
+const ASK_AGAIN_FOR: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 const NO_FILE: &str = "health-reads-no-file";
 
 type HmacSha256 = Hmac<Sha256>;
@@ -455,7 +457,14 @@ pub(crate) async fn open(store: &Store, key: &str, range: Option<(u64, u64)>, le
             return Ok(None);
         }
         let next = until.min(from + PIECE);
-        let why = match part(&store, &key, from, next - 1).await {
+        let asked = Instant::now();
+        let got = loop {
+            match part(&store, &key, from, next - 1).await {
+                Err(_) if asked.elapsed() + ASK_AGAIN_AFTER < ASK_AGAIN_FOR => tokio::time::sleep(ASK_AGAIN_AFTER).await,
+                got => break got,
+            }
+        };
+        let why = match got {
             Ok(Some((piece, _))) if piece.len() as u64 == next - from => {
                 if next == until {
                     count(&store, &key, Ok(Some(until as usize)));
@@ -1321,6 +1330,67 @@ pub(crate) mod tests {
             assert!(String::from_utf8_lossy(&said[..head]).contains(&format!("content-length: {LEN}\r\n")), "{what}");
             assert_eq!(said.len() - head, 2 * PIECE as usize, "{what}");
         }
+    }
+
+    type Asks = Arc<Mutex<Vec<u64>>>;
+
+    async fn misses(file: Bytes, piece: u64, times: usize) -> (Store, Asks) {
+        use axum::http::{HeaderMap, StatusCode};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = local_store(listener.local_addr().unwrap().port());
+        let asks = Asks::default();
+        let seen = asks.clone();
+        let app = axum::Router::new().fallback(move |headers: HeaderMap| {
+            let (from, to) = headers["range"].to_str().unwrap().strip_prefix("bytes=").unwrap().split_once('-').unwrap();
+            let (from, to) = (from.parse::<usize>().unwrap(), to.parse::<usize>().unwrap().min(file.len() - 1));
+            let mut seen = seen.lock().unwrap();
+            seen.push(from as u64 / PIECE);
+            let missed = from as u64 / PIECE == piece && seen.iter().filter(|asked| **asked == piece).count() <= times;
+            std::future::ready(if missed {
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            } else {
+                (StatusCode::PARTIAL_CONTENT, [("content-range", format!("bytes {from}-{to}/{}", file.len()))], file.slice(from..=to)).into_response()
+            })
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (store, asks)
+    }
+
+    #[tokio::test]
+    async fn a_piece_storage_missed_is_asked_for_again() {
+        const LEN: usize = 5 * PIECE as usize + 5;
+        let file = Bytes::from((0..LEN).map(|n| (n * 31 + n / 251) as u8).collect::<Vec<_>>());
+        for range in [None, Some((0, LEN as u64 - 1))] {
+            let (store, asks) = misses(file.clone(), 2, 2).await;
+            let (told, got, whole) = read(&store, range, LEN).await;
+            assert_eq!((told, got.len(), whole), (LEN as u64, LEN, true));
+            assert!(got == file, "each piece is there once and in its place");
+            assert_eq!(*asks.lock().unwrap(), [0, 1, 2, 2, 2, 3, 4, 5]);
+            assert!(store.reads().bad.is_empty(), "health counts a piece that came after all");
+            assert_eq!(store.reads().last_fine.is_some(), range.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_piece_storage_never_has_is_given_up_in_time() {
+        const LEN: usize = 5 * PIECE as usize;
+        let (store, asks) = misses(Bytes::from(vec![7; LEN]), 2, usize::MAX).await;
+        let begun = Instant::now();
+        let (told, got, whole) = read(&store, None, LEN).await;
+        assert!(begun.elapsed() < ASK_AGAIN_FOR + ANSWER_WITHIN);
+        assert_eq!((told, got.len(), whole), (LEN as u64, 2 * PIECE as usize, false));
+        let reads = store.reads();
+        assert!(reads.last_fine.is_none() && reads.bad.iter().eq(["a.mp4"]));
+        let asks = asks.lock().unwrap();
+        assert!(asks.len() > 3 && asks[2..].iter().all(|piece| *piece == 2), "only the missed piece is asked for again");
+    }
+
+    #[tokio::test]
+    async fn a_first_piece_storage_missed_is_an_error_at_once() {
+        const LEN: usize = 5 * PIECE as usize;
+        let (store, asks) = misses(Bytes::from(vec![7; LEN]), 0, 1).await;
+        assert!(open(&store, "a.mp4", None, LEN as u64).await.is_err());
+        assert_eq!(asks.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
