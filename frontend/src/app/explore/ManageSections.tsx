@@ -1818,8 +1818,9 @@ function withoutWait(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   if (!isWaitOver(now, room, item)) {
     const here = (ids?: string[]) => ids?.filter(isHere);
     const roles = now.roles.filter(isHere);
+    const isSpent = (word: string) => idsIn(word).some((id) => !isHere(id) && now.roles.includes(id) && !now.was.roles.includes(id));
     const seers = now.tried.seers.flatMap((word) => {
-      const left = idsIn(word).filter(isHere);
+      const left = isSpent(word) ? [] : idsIn(word).filter(isHere);
       return idsIn(word).length === 0 ? [word] : left.length > 0 ? [seersWord(left)] : [];
     });
     return { ...now, roles, rests: roles, lent: here(now.lent), given: here(now.given), touched: here(now.touched), was: { ...now.was, roles: now.was.roles.filter(isHere) }, tried: { ...now.tried, seers: [...new Set(seers)] } };
