@@ -8902,6 +8902,12 @@ for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['
     await nothingLeft()
     await save()
     await pass(500)
+    const line = 'channel-edit-status: channel name not saved: changed somewhere else'
+    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], how === 'the keys', how === 'the keys' ? [line] : []])
+    if (how === 'the button') return
+    assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['garden', false])
+    await submit('channel-edit-name')
+    await pass(500)
     assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], false, []])
   })
 

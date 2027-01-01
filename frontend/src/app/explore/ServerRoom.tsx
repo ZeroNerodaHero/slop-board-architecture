@@ -1550,7 +1550,6 @@ function ChannelDialog({
     }
     const isRenamed = nameOwed();
     if (!isRenamed && !reworded) {
-      if (isTold) close();
       if (isTold || !own || own.name === clean) return true;
       settle(['name'], typed);
       setTold(true);
