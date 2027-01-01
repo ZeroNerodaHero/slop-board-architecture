@@ -15722,6 +15722,26 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         assert.ok(puts.some((put) => put.includes('"news"')))
       })
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const named of [true, false])
+      test(`settings: in a channel kept to another role, a role of the save before cancel that was refused is not told once the form opened again stored the list without it${named ? ', with a name' : ''}, ${how}, saved by ${by}`, async () => {
+        byOther({ roles: ['blue'] })
+        await openOne()
+        await savedLate(picksRole)
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await picksRole()
+        if (named) type('channel-name', 'news')
+        await save()
+        await letsGo(NOT_ALLOWED())
+        if (how === 'at once') await letsGo(BREAKS)
+        await answerAll()
+        assert.equal(puts[1], 'one/roles ["blue"]')
+        assert.deepEqual([inWindow(), stage.shown, has('channel-name')], ['', [], by === 'the keys'])
+        if (by === 'the keys') assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
+      })
+
 for (const [what, open, path, cooldown] of [
   ['channel', openTwo, /\/channels\/two$/, /\/channels\/two\/cooldown$/],
   ['role', openRole, /\/roles\/red$/, /\/roles\/red$/]

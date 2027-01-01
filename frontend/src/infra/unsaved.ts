@@ -71,7 +71,7 @@ export type SavesEnd = 'stored' | 'not stored' | 'given up';
 export interface Press {
   owes: (parts: Part[], keeps?: boolean) => void;
   done: (field: string) => void;
-  overRefused: (field: string) => void;
+  overRefused: (field: string, isOver: (value: string) => boolean) => void;
   overtaken: (field: string) => void;
   failed: (err: unknown, only?: string) => void;
   keeps: (field: string, err: unknown, asked: string) => void;
@@ -303,9 +303,9 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
       book.known.set(field, sent.value);
       book.refused.delete(field);
     },
-    overRefused: (field) => {
+    overRefused: (field, isOver) => {
       const one = book.owed.get(field);
-      if (!mine(one) || one.why === null || book.refused.get(field)?.value !== one.value) return;
+      if (!mine(one) || one.why === null || book.refused.get(field)?.value !== one.value || !isOver(one.value)) return;
       letGo(one);
       book.owed.delete(field);
       book.refused.delete(field);
