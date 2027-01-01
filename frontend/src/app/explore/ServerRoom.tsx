@@ -1456,12 +1456,12 @@ type Typing = { name: number; about: number };
 
 const shownOf = (item?: Channel) => {
   const words = { name: item?.name ?? '', about: item?.about ?? '' };
-  return { ...words, seen: { name: seenOf(item, 'name'), about: seenOf(item, 'about') }, seenIn: words };
+  return { ...words, seen: { name: seenOf(item, 'name'), about: seenOf(item, 'about') }, seenIn: words, opened: words as Partial<typeof words> };
 };
 
 const withSeen = ({ seen, seenIn }: ReturnType<typeof shownOf>, from: ReturnType<typeof shownOf>, field: keyof Typing) => ({ seen: { ...seen, [field]: from.seen[field] }, seenIn: { ...seenIn, [field]: from.seenIn[field] } });
 
-const withField = (now: ReturnType<typeof shownOf>, from: typeof now, field: keyof Typing) => ({ ...now, [field]: from[field], ...withSeen(now, from, field) });
+const withField = (now: ReturnType<typeof shownOf>, from: typeof now, field: keyof Typing) => ({ ...now, [field]: from[field], opened: { ...now.opened, [field]: from[field] }, ...withSeen(now, from, field) });
 
 function whatNotSaved(channel: string, sent: string[], err: unknown): string {
   const left = leftUnwritten(err) ? (leftOf(err) ?? sent) : [];
@@ -1498,12 +1498,15 @@ function ChannelDialog({
   const [typed, setTyped] = useState<Typing>({ name: 0, about: 0 });
   const [isTold, setTold] = useState(false);
   const [hasSentName, setSentName] = useState(false);
+  const [hasSentAbout, setSentAbout] = useState(false);
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
-  const nameOwed = () => editing !== undefined && (clean !== base.name || (typed.name > 0 && ((hasSentName && own !== undefined && own.name !== clean) || mayStillLand([server, editing.uid ?? base.name], 'name', clean))));
+  const isNameBack = !hasSentName && clean === base.opened.name;
+  const nameOwed = () => editing !== undefined && ((clean !== base.name && !isNameBack) || (typed.name > 0 && ((hasSentName && own !== undefined && own.name !== clean) || mayStillLand([server, editing.uid ?? base.name], 'name', clean))));
   const renamed = nameOwed();
-  const reworded = editing !== undefined && about.trim() !== base.about;
+  const isAboutBack = () => !hasSentAbout && about.trim() === base.opened.about && !mayStillLand([server, editing?.uid ?? base.name], 'about', about.trim());
+  const reworded = editing !== undefined && about.trim() !== base.about && !isAboutBack();
   const ok = clean !== '' && (!editing || renamed || reworded || isTold);
   const voice = editing ? isVoice(editing) : kind === 'voice';
   const id = editing ? 'channel-edit' : voice ? 'voice-make' : 'channel-make';
@@ -1534,22 +1537,26 @@ function ChannelDialog({
     const stored = shownOf(own);
     const fills = (['name', 'about'] as const).filter((field) => typed[field] === 0 || typed[field] === refused.typed[field]);
     settle(fills, typed);
-    setBase(fills.reduce((next, field) => withField(next, stored, field), { ...stored, seen: base.seen, seenIn: base.seenIn }));
+    setBase(fills.reduce((next, field) => withField(next, stored, field), { ...stored, seen: base.seen, seenIn: base.seenIn, opened: base.opened }));
     for (const field of fills) show(field, stored[field]);
     setRefused(null);
   } else if (own) {
     const stored = shownOf(own);
-    const isPutBack = typed.name > 0 && clean === base.name && !hasSentName;
-    const behind = (['name', 'about'] as const).filter((field) => (typed[field] === 0 || (field === 'name' && isPutBack)) && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]));
+    const mine = { name: clean, about: about.trim() };
+    const isPutBack = {
+      name: typed.name > 0 && ((clean === base.name && !hasSentName) || (!renamed && isNameBack)),
+      about: typed.about > 0 && mine.about !== base.about && !reworded
+    };
+    const behind = (['name', 'about'] as const).filter((field) => (typed[field] === 0 || isPutBack[field]) && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field] || (isPutBack[field] && mine[field] !== stored[field])));
     const same = (['name', 'about'] as const).filter((field) => typed[field] > 0 && stored[field] === base.seenIn[field] && stored.seen[field]! > (base.seen[field] ?? Infinity));
     if (behind.length + same.length > 0) setBase(same.reduce((next, field) => ({ ...next, ...withSeen(next, stored, field) }), behind.reduce((next, field) => withField(next, stored, field), base)));
-    const mine = { name: clean, about: about.trim() };
     const over = (['name', 'about'] as const).filter((field) => typed[field] > 0 && !sending && !refused && ![base[field], stored[field]].includes(mine[field]) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]) && !(stored.seen[field]! < base.seen[field]!));
-    if (over.length > 0) setBase((now) => over.reduce((next, field) => withField(next, stored, field), now));
-    for (const field of behind) if (base[field] !== stored[field]) show(field, stored[field]);
-    if (isPutBack && behind.includes('name') && base.name !== stored.name) {
-      settle(['name'], typed);
-      if (refused) setRefused({ ...refused, typed: { ...refused.typed, name: -1 } });
+    if (over.length > 0) setBase((now) => ({ ...over.reduce((next, field) => withField(next, stored, field), now), opened: now.opened }));
+    const putBack = behind.filter((field) => isPutBack[field] && mine[field] !== stored[field]);
+    for (const field of behind) if (base[field] !== stored[field] || putBack.includes(field)) show(field, stored[field]);
+    if (putBack.length > 0) {
+      settle(putBack, typed);
+      if (refused) setRefused({ ...refused, typed: putBack.reduce((next, field) => ({ ...next, [field]: -1 }), refused.typed) });
     }
   }
 
@@ -1582,6 +1589,7 @@ function ChannelDialog({
     setStatus('');
     setRefused(null);
     if (isRenamed) setSentName(true);
+    if (reworded) setSentAbout(true);
     const now = { uid: editing.uid, name: own?.name ?? base.name };
     const edit = { ...(isRenamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const hadWords = showsAny(server, now, edit);
@@ -1614,9 +1622,13 @@ function ChannelDialog({
     await Promise.race([sent, stored]);
     called.stop();
     const named = (err: unknown) => `${voice ? '' : '#'}${called.here() ?? nameBeside(err) ?? called.last()}`;
-    const isOut = mayStillLand([server, editing.uid ?? base.name], 'name', '');
-    if (isRenamed && (end.saved || end.errors.some(leftUnwritten) || (end.errors.every(refusedForSure) && !isOut))) setSentName(false);
-    if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
+    const isOver = (field: keyof Typing) => end.saved !== null || end.errors.some(leftUnwritten) || (end.errors.every(refusedForSure) && !mayStillLand([server, editing.uid ?? base.name], field, ''));
+    if (isRenamed && isOver('name')) setSentName(false);
+    if (reworded && isOver('about')) setSentAbout(false);
+    if (!end.saved && here.current && end.errors.some(leftUnwritten)) {
+      setBase((now) => ({ ...now, opened: { ...now.opened, ...(isRenamed && { name: undefined }), ...(reworded && { about: undefined }) } }));
+      showStored();
+    }
     if (end.saved) {
       const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });
       const fields = [...(isRenamed ? ['name' as const] : []), ...(reworded ? ['about' as const] : [])];
