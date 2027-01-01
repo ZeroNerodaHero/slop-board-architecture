@@ -12,6 +12,8 @@ export interface PressError {
   channel?: string;
   mayLand?: boolean;
   pressed?: number;
+  title?: string;
+  reason?: string;
 }
 
 export interface Refusal {
@@ -57,6 +59,7 @@ export interface Told {
   form?: InForm;
   errorInForm?: ErrorInForm;
   deletes?: readonly OpenDelete[];
+  errorAfter?: readonly string[];
   toldOver?: OpenForm;
   parts?: readonly Unsaved[];
 }
@@ -82,6 +85,15 @@ export const errorText = (error: PressError | null): string => {
   if (!error) return '';
   return error.what === null || NAMES_THE_PRESS.test(error.why) ? error.why : `${error.what}: ${error.why}`;
 };
+
+const deleteText = ({ title, reason }: PressError): string => `delete ${title}: ${reason}`;
+
+const withTitle = (error: PressError, title: string): PressError => {
+  const next = { ...error, title };
+  return error.what === null ? { ...next, why: deleteText(next) } : next;
+};
+
+export const byChannel = (error: PressError): PressError => (error.title === undefined ? error : { ...error, why: deleteText(error) });
 
 export const readable = (words: Edges, pane: Edges): boolean => words.top >= pane.top - ROUNDING && words.bottom <= pane.bottom + ROUNDING;
 
@@ -113,7 +125,7 @@ const isNoticed = ({ where, deletes = [] }: Told): boolean => [...Object.values(
 
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
   const noticed = !inSight || isNoticed(now);
-  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.errorInForm && { errorInForm: now.errorInForm }), ...(now.deletes && { deletes: now.deletes }), ...(now.parts && { parts: now.parts }), ...(now.toldOver && { toldOver: now.toldOver }), ...(kind === 'error' && now.unread && { unread: now.unread }), ...(kind === 'error' && now.over && { over: now.over }) };
+  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.errorInForm && { errorInForm: now.errorInForm }), ...(now.deletes && { deletes: now.deletes }), ...(now.errorAfter && { errorAfter: now.errorAfter }), ...(now.parts && { parts: now.parts }), ...(now.toldOver && { toldOver: now.toldOver }), ...(kind === 'error' && now.unread && { unread: now.unread }), ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
 const closedInPlace = (now: Told, open: OpenForm | null): Told => ([now.form, now.errorInForm].some((one) => one && one.opening !== open?.opening) ? inPlace(now, open) : now);
@@ -123,13 +135,18 @@ function withDeletes(now: Told, deletes: readonly OpenDelete[]): Told {
   return deletes.length > 0 ? { ...rest, deletes } : rest;
 }
 
+const channelsTold = (now: Told): readonly string[] => lineParts(now).flatMap(keysOf);
+
+const toldBefore = ({ channel = '' }: PressError, channels: readonly string[]): readonly string[] => (channels.includes(channel) ? channels.slice(0, channels.indexOf(channel)) : channels);
+
 const withoutDelete = (now: Told, channel: string | undefined): Told => (now.deletes ? withDeletes(now, now.deletes.filter(({ error }) => error.channel !== channel)) : now);
 
 function withDelete(now: Told, error: PressError, where: Place): Told {
   const { deletes = [] } = withoutDelete(now, error.channel);
   const next = deletes.findIndex((one) => (one.error.pressed ?? 0) > (error.pressed ?? 0));
   const at = next < 0 ? deletes.length : next;
-  const { after, channels } = deletes[next] ?? { after: now.line.error, channels: lineParts(now).flatMap(keysOf) };
+  const later = deletes[next];
+  const { after, channels } = later ? { after: later.after, channels: toldBefore(later.error, later.channels) } : { after: now.line.error, channels: channelsTold(now) };
   return withDeletes(now, [...deletes.slice(0, at), { error, where, after, channels }, ...deletes.slice(at)]);
 }
 
@@ -137,7 +154,7 @@ export function withError(now: Told, error: PressError, open: OpenForm | null, i
   const at = closedInPlace(now, open);
   if (error.mayLand) return { ...withDelete(at, error, !inSight || isNoticed(at) ? 'notice' : 'line'), quiet: !inSight };
   const left = error.channel === undefined ? at : withoutDelete(at, error.channel);
-  return told(left, { ...left.line, error }, 'error', inSight);
+  return told({ ...left, errorAfter: channelsTold(left) }, { ...left.line, error }, 'error', inSight);
 }
 
 export const withErrorInForm = (now: Told, error: PressError, open: OpenForm, inSight: boolean): Told => {
@@ -150,7 +167,7 @@ function errorInPlace(now: Told, open: OpenForm | null): Told {
   if (!errorInForm || errorInForm.opening === open?.opening) return now;
   const { error, where } = errorInForm;
   if (error.mayLand) return { ...withDelete(rest, error, where), quiet: true };
-  return { ...rest, quiet: true, ...(!now.line.error && { line: { ...now.line, error }, where: { ...now.where, error: where } }) };
+  return { ...rest, quiet: true, ...(!now.line.error && { errorAfter: channelsTold(now), line: { ...now.line, error }, where: { ...now.where, error: where } }) };
 }
 
 export function pressedAgain(told: Told, open: OpenForm | null): Told {
@@ -183,8 +200,9 @@ export const keysOf = ({ of = {} }: Unsaved): readonly string[] => (Object.keys(
 
 function withParts(now: Told, parts: readonly Unsaved[]): Told {
   const stand = parts.flatMap(keysOf);
-  const deletes = now.deletes?.map((one) => ({ ...one, channels: one.channels.filter((channel) => stand.includes(channel)) }));
-  return { ...now, parts, line: { ...now.line, unsaved: parts.reduce<Unsaved | null>(joined, null) }, ...(deletes && { deletes }) };
+  const standing = (channels: readonly string[]) => channels.filter((channel) => stand.includes(channel));
+  const deletes = now.deletes?.map((one) => ({ ...one, channels: standing(one.channels) }));
+  return { ...now, parts, line: { ...now.line, unsaved: parts.reduce<Unsaved | null>(joined, null) }, ...(deletes && { deletes }), ...(now.errorAfter && { errorAfter: standing(now.errorAfter) }) };
 }
 
 function withPart(parts: readonly Unsaved[], next: Unsaved): readonly Unsaved[] {
@@ -254,16 +272,24 @@ export function withoutLanded(now: Told, phone: boolean): Told {
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
   lineParts(now).some(({ of = {} }) => [was, open].some((one) => one && Object.hasOwn(of, one.key))) ? { ...now, quiet: true } : now;
 
+function placedErrors({ line: { error }, deletes = [], errorAfter = [] }: Told): readonly Omit<OpenDelete, 'where'>[] {
+  if (error?.channel === undefined) return deletes;
+  const next = deletes.findIndex(({ after }) => after === error);
+  const at = next < 0 ? deletes.length : next;
+  return [...deletes.slice(0, at), { error, after: null, channels: errorAfter }, ...deletes.slice(at)];
+}
+
 export function lineUnits(shown: Told): readonly LineUnit[] {
-  const { deletes = [] } = shown;
+  const placed = placedErrors(shown);
   const parts = lineParts(shown);
   const isOf = (part: Unsaved, channels: readonly (string | undefined)[]) => keysOf(part).some((key) => channels.includes(key));
-  let rest: LineUnit = { error: shown.line.error, parts: parts.filter((part) => !isOf(part, deletes.map((one) => one.error.channel))) };
+  let rest: LineUnit = { error: shown.line.error?.channel === undefined ? shown.line.error : null, parts: parts.filter((part) => !isOf(part, placed.map((one) => one.error.channel))) };
   const units: LineUnit[] = [];
-  for (const { error, after, channels } of deletes) {
+  for (const { error, after, channels } of placed) {
     const isFirst = after !== null && after === rest.error;
-    units.push({ error: isFirst ? after : null, parts: rest.parts.filter((part) => isOf(part, channels)) }, { error, parts: parts.filter((part) => isOf(part, [error.channel])) });
-    rest = { error: isFirst ? null : rest.error, parts: rest.parts.filter((part) => !isOf(part, channels)) };
+    const before = toldBefore(error, channels);
+    units.push({ error: isFirst ? after : null, parts: rest.parts.filter((part) => isOf(part, before)) }, { error, parts: parts.filter((part) => isOf(part, [error.channel])) });
+    rest = { error: isFirst ? null : rest.error, parts: rest.parts.filter((part) => !isOf(part, before)) };
   }
   return [...units, rest].filter((one) => one.error !== null || one.parts.length > 0);
 }
@@ -331,7 +357,21 @@ function retitled(unsaved: Unsaved, titles: Titles): Unsaved {
   return { ...unsaved, of: Object.fromEntries(Object.entries(of).map(([channel, title]) => [channel, titles[channel] ?? title])), ...(owners && { owners: owners.map((one) => retitled(one, titles)) }) };
 }
 
-export function toldNow(now: Told, titles: Titles): Told {
+export function withTitles(now: Told, titles: Titles): Told {
+  const { line, errorInForm, deletes = [] } = now;
+  const isOld = (error: PressError | null | undefined) => error?.channel !== undefined && error.title !== undefined && (titles[error.channel] ?? error.title) !== error.title;
+  if (![line.error, errorInForm?.error, ...deletes.map((one) => one.error)].some(isOld)) return now;
+  const renamed = <E extends PressError | null>(error: E): E | PressError => (error && isOld(error) ? withTitle(error, titles[error.channel ?? ''] ?? '') : error);
+  const error = renamed(line.error);
+  return {
+    ...withDeletes(now, deletes.map((one) => ({ ...one, error: renamed(one.error), after: one.after === line.error ? error : one.after }))),
+    line: { ...line, error },
+    ...(errorInForm && { errorInForm: { ...errorInForm, error: renamed(errorInForm.error) } })
+  };
+}
+
+export function toldNow(told: Told, titles: Titles): Told {
+  const now = withTitles(told, titles);
   const { line, form, parts } = now;
   return {
     ...now,
