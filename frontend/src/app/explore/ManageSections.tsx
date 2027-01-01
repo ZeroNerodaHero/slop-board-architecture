@@ -2836,8 +2836,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), numbers, room, item, stored));
     const { owed: shown = {}, at: { seers: from } = {} } = so.at(-1) ?? {};
     const lists = so.flatMap(({ owed: { seers } }) => (seers ? [withPart(kept, seers)] : []));
+    const words = so.flatMap(({ owed: { seers } }) => (seers ? [seersWord(withPart(kept, seers), !!seers.change && seers.roles.length > 0)] : []));
     const cooldowns = so.flatMap(({ owed: { cooldown } }) => cooldown ?? []);
-    return { shown, lists, opened: from === undefined ? undefined : held[from]?.opened, tried: { seers: lists.map((roles) => seersWord(roles)), cooldown: cooldowns } };
+    return { shown, lists, opened: from === undefined ? undefined : held[from]?.opened, tried: { seers: words, cooldown: cooldowns } };
   }
 
   function darkens(press: ChannelDraft) {

@@ -16521,6 +16521,34 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.deepEqual([parts.slice(n).at(-1), keptNow(), isHiddenNow(), inWindow()], [{ add: ['red'], remove: [] }, theirs === 'put green in its place' ? ['green', 'red'] : ['red'], false, ''])
       })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const at of ['in turn', 'at once'] as const)
+    for (const id of ['red', 'blue'] as const)
+      test(`settings: ${id} ticked and saved in the third opening of the form, while the take-off of the last role is on its way, is sent and opens the channel to it, ${at}, saved by ${by}`, async () => {
+        const again = async () => {
+          if (has('channel-name')) await press('channel-cancel')
+          await press('channel-open-one')
+        }
+        storing = true
+        byOther({ roles: ['red', 'blue'] })
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-blue')
+        await save()
+        await again()
+        await press('channel-role-red')
+        await save()
+        await goAll(waits.splice(0, 1), 300)
+        await again()
+        assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, false])
+        await press(`channel-role-${id}`)
+        await save()
+        if (at === 'at once') breaksOnce()
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts.at(-1)?.add, keptNow(), isHiddenNow(), inWindow()], [[id], [id], false, ''])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
