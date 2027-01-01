@@ -23200,13 +23200,24 @@ for (const how of ['in turn', 'at once'])
   for (const later of ['is left by the api', 'is stored'])
     for (const by of ['pressed by her', 'of another owner'])
       test(`a later list of hers that ${later} spends the role saved before cancel, and blue ${by} then closes the form, ${how}`, async () => {
+        const isLeft = later === 'is left by the api'
+        if (isLeft) room = counted()
         await redLostThenCancel()
-        await press('channel-role-blue')
-        if (later === 'is left by the api') {
-          lost = [ROLES_PUT, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
-          await submit('channel-name')
+        if (isLeft) {
+          slow = /^PUT /
+          await pickAndSave('channel-cooldown-30')
+          await pickAndSave('channel-role-blue')
+          room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, save_seq: 8 } : one)) }
+          await elsewhere({ roles: [], hidden: true })
+          lost = [ROLES_PUT, saveLeft]
+          await answerAll()
+          assert.deepEqual([rolePuts().at(-1), (turns.at(-1) as { seen?: number }).seen], ['one/roles ["blue"]', 7])
           lost = null
-        } else await submit('channel-name')
+          slow = null
+        } else {
+          await press('channel-role-blue')
+          await submit('channel-name')
+        }
         await pass(600)
         if (has('channel-name')) await press('channel-cancel')
         await press('channel-open-one')
