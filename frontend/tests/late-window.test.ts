@@ -16689,6 +16689,41 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.deepEqual([parts.at(-1)?.add, keptNow(), isHiddenNow(), inWindow()], [[id], [id], false, ''])
       })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const mode of ['in turn', 'at once'] as const)
+    for (const beside of ['nothing', 'a name', 'a name that is refused'] as const)
+      test(`settings: the last role taken off in the form opened again asks nothing when the answer leaves the channel to another owner's role, and the form settles on it, with ${beside} beside it, ${mode}, saved by ${by}`, async () => {
+        storing = true
+        withThree({ roles: ['red', 'blue'] })
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-blue')
+        await save()
+        if (has('channel-name')) await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-red')
+        if (beside !== 'nothing') type('channel-name', 'news')
+        if (mode === 'at once') await save()
+        else {
+          await goAll(waits.splice(0, 1), 300)
+          byOther({ roles: ['red', 'green'] })
+          await save()
+        }
+        if (mode === 'at once') {
+          breaksOnce()
+          byOther({ roles: ['red', 'blue', 'green'] })
+        }
+        if (beside === 'a name that is refused') lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
+        await answeredInOrder()
+        lost = null
+        await pass(1500)
+        const isRefused = beside === 'a name that is refused'
+        const stays = by === 'the keys' || isRefused
+        assert.deepEqual([isHiddenNow(), inWindow(), has('channel-name')], [false, isRefused ? 'channel name not saved: name taken' : '', stays])
+        if (stays) assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[false, false, false, true], isRefused])
+        if (beside !== 'a name') assert.deepEqual(keptNow(), ['green'])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
