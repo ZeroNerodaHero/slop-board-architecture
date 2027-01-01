@@ -6275,6 +6275,157 @@ test('settings: a name that waits in a form of a hidden channel is stored withou
   assert.deepEqual([puts.at(-1), has('channel-name'), stage.shown, inWindow()], ['one "news"', false, [], ''])
 })
 
+for (const [what, first, meanwhile] of [
+  ['everyone was saved before cancel', 'channel-seers-everyone', null],
+  ['another owner opened the channel meanwhile', 'channel-cooldown-15', { roles: [] }]
+] as const)
+  test(`settings: a role taken off while a name waits keeps the channel to the one left lit when ${what}`, async () => {
+    await openedBehind({ roles: ['red', 'blue'] }, [first])
+    await nameAndSave('news')
+    await press('channel-role-red')
+    if (meanwhile) await elsewhere({ roles: [...meanwhile.roles] })
+    await answeredInOrder()
+    keptAs('news')
+    await pass(100)
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+    puts.length = 0
+    parts.length = 0
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual([puts, parts], [['news/roles ["blue"]'], [{ add: ['blue'], remove: ['red'] }]])
+    assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  })
+
+test('settings: a role added while a name waits behind everyone saved before cancel does not bring back the one that was lit', async () => {
+  await openedBehind({ roles: ['blue'] }, ['channel-seers-everyone'])
+  await nameAndSave('news')
+  await press('channel-role-red')
+  await answeredInOrder()
+  keptAs('news')
+  await pass(100)
+  parts.length = 0
+  await submit('channel-name')
+  await pass(500)
+  assert.deepEqual(parts, [{ add: ['red'], remove: [] }])
+})
+
+for (const saved of [false, true])
+  test(`settings: everyone and then the role again, picked while a name waits behind everyone saved before cancel, keeps the channel to that role${saved ? ', also when saved while the name is out' : ''}`, async () => {
+    await openedBehind({ roles: ['red'] }, ['channel-seers-everyone'])
+    await nameAndSave('news')
+    await press('channel-seers-everyone')
+    await press('channel-role-red')
+    waits.splice(0)[0]!.go()
+    await pass(300)
+    byOther({ roles: [] })
+    await pass(100)
+    puts.length = 0
+    parts.length = 0
+    if (saved) {
+      await submit('channel-name')
+      await answeredInOrder()
+      await pass(500)
+    } else {
+      await answeredInOrder()
+      keptAs('news')
+      await pass(100)
+      assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red')], [true, [false, true]])
+      await submit('channel-name')
+      await pass(500)
+    }
+    assert.deepEqual(puts.filter((put) => put.includes('/roles')), ['news/roles ["red"]'])
+    assert.deepEqual([parts.at(-1)?.add ?? ['red'], has('channel-name'), stage.shown], [['red'], false, []])
+  })
+
+for (const stays of [false, true])
+  test(`settings: a role picked ${stays ? '' : 'and taken back '}after a name was saved leaves the role saved before cancel when both are sent at once`, async () => {
+    const held = await carriedAtOnce(() => pickAndSave('channel-role-red'), async () => {
+      await nameAndSave('news')
+      await press('channel-role-blue')
+      if (!stays) await press('channel-role-blue')
+    })
+    await goAll(held)
+    keptAs('news', 'red')
+    await pass(100)
+    puts.length = 0
+    parts.length = 0
+    if (!has('channel-name')) await press('channel-open-news')
+    if (stays) await submit('channel-name')
+    else await nameAndSave('second')
+    await pass(500)
+    if (stays) assert.deepEqual(parts, [{ add: ['blue'], remove: [] }])
+    else assert.deepEqual(puts, ['news "second"'])
+  })
+
+for (const stays of [false, true])
+  test(`settings: a role picked ${stays ? '' : 'and taken back '}after a name was saved leaves the role saved before cancel, also when that is stored beside a refused name`, async () => {
+    const held = await carriedAtOnce(() => pickAndSave('channel-role-red'), async () => {
+      await nameAndSave('news')
+      await press('channel-role-blue')
+      if (!stays) await press('channel-role-blue')
+    })
+    refused = PUT_ONE
+    await goAll(held)
+    refused = null
+    keptAs('one', 'red')
+    await pass(100)
+    assert.deepEqual(lit('role-red', 'role-blue'), stays ? [false, true] : [true, false])
+    puts.length = 0
+    parts.length = 0
+    await nameAndSave('second')
+    await pass(500)
+    assert.deepEqual([parts, puts.at(-1)], [stays ? [{ add: ['blue'], remove: [] }] : [], 'one "second"'])
+  })
+
+test('settings: everyone and then the role again, picked after a name was saved, keeps the channel to that role when everyone from before cancel is sent at once with the name', async () => {
+  byOther({ roles: ['red'] })
+  const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), async () => {
+    await nameAndSave('news')
+    await press('channel-seers-everyone')
+    await press('channel-role-red')
+  })
+  await goAll(held)
+  keptAs('news')
+  await pass(100)
+  assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red')], [true, [false, true]])
+  parts.length = 0
+  await submit('channel-name')
+  await pass(500)
+  assert.deepEqual([parts, has('channel-name')], [[{ add: ['red'], remove: [] }], false])
+})
+
+test('settings: a role pressed off and on while a name waits follows to the one another owner kept the channel to', async () => {
+  await openedBehind({ roles: ['red'] }, ['channel-cooldown-15'])
+  type('channel-name', 'news')
+  await saveKey()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await elsewhere({ roles: ['blue'] })
+  await answeredInOrder()
+  keptAs('news', 'blue')
+  await pass(100)
+  assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+  puts.length = 0
+  await nameAndSave('second')
+  await pass(500)
+  assert.deepEqual(puts, ['news "second"'])
+})
+
+test('settings: a role stored with a name follows to everyone when another owner opens the channel before the name is stored', async () => {
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  type('channel-name', 'news')
+  await saveKey()
+  waits.splice(0)[0]!.go()
+  await pass(300)
+  await elsewhere({ roles: [] })
+  await answeredInOrder()
+  keptAs('news')
+  await pass(100)
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+})
+
 for (const [what, first, second] of [
   ['a role taken back before cancel', ['role-red'], ['role-red']],
   ['a role picked and taken back after everyone was saved before cancel', ['seers-everyone'], ['role-red', 'role-red']]
