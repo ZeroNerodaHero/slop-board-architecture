@@ -16688,3 +16688,44 @@ for (const how of ['in turn', 'at once'])
     await pass(400)
     assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', []])
   })
+
+const askedWithNoWord = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await submit('channel-name')
+  await pass(600)
+  puts.length = 0
+}
+for (const [over, asks, answers] of [
+  ['the question about a role in doubt', () => askedOverEveryone(), false],
+  ['the question about a hidden channel', shownOverHidden, false],
+  ['the question about a role ticked on and off', askedWithNoWord, false],
+  ['everyone pressed as the answer', () => askedOverEveryone(), true]
+] as const)
+  test(`a form with ${over} stays open and follows when another owner renames the channel, and cancel takes its line`, async () => {
+    await asks()
+    if (answers) await press('channel-seers-everyone')
+    await renamedTo('theirs')
+    assert.deepEqual([has('channel-name') && propsAt('channel-name').value, inWindow()], ['theirs', 'channel visibility not saved: pick everyone or a role'])
+    await press('channel-cancel')
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [[], false, ''])
+  })
+test('a role in doubt heard after another owner renamed the channel ends the question', async () => {
+  await askedOverEveryone()
+  await renamedTo('theirs')
+  room = { ...room, roles: room.roles.map((one) => (one.id === 'red' ? { ...one, channels: ['theirs'] } : one)) as never }
+  heard({ what: 'seers' })
+  await pass(300)
+  assert.deepEqual([propsAt('channel-name').value, lit('seers-everyone', 'role-red'), inWindow()], ['theirs', [false, true], ''])
+})
+test('everyone pressed as the answer before another owner renamed the channel is sent by a save', async () => {
+  await askedOverEveryone()
+  await press('channel-seers-everyone')
+  await renamedTo('theirs')
+  await submit('channel-name')
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [['theirs/roles []'], false, ''])
+})
