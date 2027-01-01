@@ -3530,6 +3530,81 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([[...(parts.at(-1)?.add ?? [])].sort(), parts.at(-1)?.remove, isDone()], [['blue', 'red'], [], true])
   })
 
+  const PUT_BACK: [string, boolean, () => Promise<void>][] = [
+    ['was left for a newer one', false, async () => {
+      await elsewhere({ roles: ['blue', 'green'] })
+      await press('channel-role-blue')
+      lost = [/\/roles$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    }],
+    ['named a deleted role', false, async () => {
+      await elsewhere({ roles: ['blue'] })
+      await press('channel-role-blue')
+      room = { ...room, roles: room.roles.filter((one) => one.id !== 'red') }
+      lost = [/\/roles$/, () => says(404, { error: 'no such role', code: 'role_gone' })]
+    }],
+    ['asked who sees the channel', true, async () => {
+      await press('channel-role-red')
+      await elsewhere({ roles: ['red'], hidden: false })
+    }]
+  ]
+  for (const [what, hides, goes] of PUT_BACK)
+    for (const beside of ['cooldown', 'name'])
+      test(`roles pressed before a save that ${what} follow the page afterwards, and a ${beside} is saved alone, saved by ${by}`, async () => {
+        await repeatLost(['red', 'blue', 'green'], hides)
+        await goes()
+        await save()
+        await pass(1000)
+        lost = null
+        const before = rolePuts().length
+        await elsewhere({ roles: ['green'], hidden: false })
+        assert.deepEqual(lit('role-blue', 'role-green'), [false, true])
+        if (beside === 'cooldown') await press('channel-cooldown-15')
+        else type('channel-name', 'news')
+        await save()
+        await pass(1000)
+        assert.deepEqual([rolePuts().length - before, isDone()], [0, true])
+      })
+
+  for (const [what, hides, goes] of PUT_BACK.slice(0, 2))
+    for (const beside of ['', ' beside a cooldown that was stored'])
+      test(`a list that arrived is not told because of a role of an older one, after a save that ${what}${beside}, saved by ${by}`, async () => {
+        room = { ...room, roles: [...room.roles, role('yellow')] }
+        await repeatLost(['red', 'blue', 'green'], hides)
+        await goes()
+        if (beside) await press('channel-cooldown-60')
+        await save()
+        await pass(1000)
+        lost = null
+        await press('channel-role-yellow')
+        lost = [/^PUT /, noLink]
+        await save()
+        await pass(1000)
+        lost = null
+        slow = /^PUT /
+        const again = async (cooldown: number) => {
+          await press('channel-cancel')
+          await press('channel-open-one')
+          await press(`channel-cooldown-${cooldown}`)
+          await saveKey()
+        }
+        await again(15)
+        for (const { id } of room.roles) if (lit(`role-${id}`)[0]) await press(`channel-role-${id}`)
+        await elsewhere({ roles: [], hidden: true })
+        await saveKey()
+        await again(60)
+        waits.splice(0, 1)[0]!.go()
+        await pass(300)
+        await elsewhere({ roles: room.roles.map((one) => one.id), hidden: false })
+        await press('channel-cancel')
+        await press('channel-open-one')
+        for (let i = 0; i < 2; i += 1) await press('channel-role-green')
+        await nameAndSave('news')
+        byOther({ cooldown: 60 })
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([inWindow(), has('channel-name')], ['', false])
+      })
+
   test(`only roles the page holds are lit beside the waiting one when another was unticked while the repeat is out, saved by ${by}`, async () => {
     await repeatLost(['red', 'blue', 'green'], false, () => press('channel-role-green'))
     assert.deepEqual(shown(), [true, false, false])
