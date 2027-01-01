@@ -16143,6 +16143,44 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.deepEqual([parts.slice(n), inWindow()], [[{ add: ['green'], remove: [] }], ''])
       })
 
+const OUT_OF_RANGE = 'cooldown: 0 to 120 seconds'
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const [where, isCarried] of [['the name of that same save is still out', false], ['the name saved after it is sent at once with it', true]] as const)
+    for (const then of ['saves it again', 'picks another one'] as const)
+      test(`settings: a cooldown refused as out of range stays lit with its reason in the form opened again while ${where}, and she ${then}, saved by ${by}`, async () => {
+        await openOne()
+        slow = /^PUT /
+        await press('channel-cooldown-300')
+        if (isCarried) {
+          await save()
+          await press('channel-cancel')
+          await press('channel-open-one')
+        }
+        type('channel-name', 'news')
+        await save()
+        if (isCarried) {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+          await pass(300)
+        }
+        assert.match(waits[0]!.ask, /cooldown$/)
+        lost = [/cooldown$/, () => says(400, { error: OUT_OF_RANGE })]
+        await goAll(waits.splice(0, 1), 300)
+        lost = null
+        assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['one'])
+        await press('channel-cancel')
+        await press('channel-open-one')
+        assert.deepEqual(lit('cooldown-0', 'cooldown-300'), [false, true])
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([lit('cooldown-0', 'cooldown-300'), keys.save!.dirty, inWindow()], [[false, true], true, `channel cooldown not saved: ${OUT_OF_RANGE}`])
+        const n = puts.length
+        if (then === 'picks another one') await press('channel-cooldown-60')
+        await save()
+        await pass(1000)
+        assert.deepEqual([puts.slice(n), inWindow(), has('channel-name')], [[`news/cooldown ${then === 'picks another one' ? 60 : 300}`], '', by === 'the keys'])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
