@@ -21489,3 +21489,48 @@ for (const how of ['in one read', 'one after the other'])
     await pass(50)
     assert.equal(inWindow(), '')
   })
+
+const answersWhere = async (ask: RegExp, answer: () => Response) => {
+  lost = [ask, answer]
+  for (const { go } of waits.splice(0, 1)) go()
+  await pass(600)
+  lost = null
+}
+test('settings: a refusal that joins a notice that is up leaves the old name to the part that was up when another owner renamed its channel', async () => {
+  await openOne()
+  await savedLate(picksCooldown(30))
+  await press('channel-cancel')
+  await press('channel-open-two')
+  await picksCooldown(15)()
+  await submit('channel-name')
+  await press('channel-cancel')
+  scrolled = true
+  await answersWhere(COOLDOWN_PUT, () => says(403, { error: 'not allowed' }))
+  assert.deepEqual(namedNow(), [true, 'channel cooldown'])
+  await renamedTo('theirs')
+  slow = null
+  await answersWhere(COOLDOWN_PUT, () => says(403, { error: 'not allowed' }))
+  assert.deepEqual([...namedNow(), inWindow()], [true, '#one cooldown not saved and #two cooldown', '#theirs cooldown not saved: not allowed; #two cooldown not saved: not allowed'])
+})
+test('settings: two refusals that wait behind an error notice come up with the name another owner gave meanwhile', async () => {
+  await openOne()
+  await savedLate(picksCooldown(30))
+  await press('channel-cancel')
+  await press('channel-open-two')
+  await picksCooldown(15)()
+  await submit('channel-name')
+  await press('channel-cancel')
+  slow = /^(PUT|POST) /
+  await press('manage-channel-add')
+  scrolled = true
+  slow = null
+  lost = [/^POST /, () => says(500, { error: 'broke' })]
+  waits.splice(2, 1)[0]!.go()
+  await pass(600)
+  await refusedNow()
+  assert.deepEqual(stage.shown, ['group-manage-notice: not added: broke'])
+  await renamedTo('theirs')
+  closeNotice()
+  await pass(50)
+  assert.deepEqual([stage.shown.at(-1), whats.at(-1)], ['group-manage-notice: not saved: not allowed', '#theirs cooldown not saved and #two cooldown'])
+})
