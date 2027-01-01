@@ -64,6 +64,14 @@ export function boardPath(slug: string, thread?: string): string {
   return `/boards/${encodeURIComponent(slug)}${thread ? `/${encodeURIComponent(thread)}` : ''}`;
 }
 
+export function postPath(slug: string, thread: string, post: number): string {
+  return `${boardPath(slug, thread)}#${post}`;
+}
+
+export function postOf(hash: string): number | null {
+  return /^#\d{1,15}$/.test(hash) ? Number(hash.slice(1)) : null;
+}
+
 export function openThread(slug: string, thread: string, stay: boolean): void {
   const path = boardPath(slug, thread);
   if (window.location.pathname === path) return;

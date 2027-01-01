@@ -1,11 +1,9 @@
 import { type ReactNode, useState } from 'react';
 
-import { type BoardBan, type BoardUpload, deleteNews, liftBan, listBans, listNews, listUploads, type NewsItem, takeDownUpload } from './api';
+import { type BoardBan, deleteNews, liftBan, listBans, listNews, type NewsItem } from './api';
 import { exact } from './audit-words';
-import { Bar, byId, clip, FOCUS, List, More, ROW, Thumb, useAsk, usePaged, When } from './board-kit';
+import { Bar, byId, clip, List, More, ROW, useAsk, usePaged, When } from './board-kit';
 import { BanForm, NewsForm } from './BoardForms';
-import { cn } from './cn';
-import { boardPath, linkClick } from './nav';
 import { Button, Chip, Tooltip } from './ui';
 
 const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`);
@@ -105,50 +103,6 @@ export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
       )}
       {dialog}
       {news.notice}
-    </>
-  );
-}
-
-const uploadName = (u: BoardUpload) => (u.board !== null && u.post !== null ? `${u.kind} in /${u.board}/ >>${u.post}` : `unposted ${u.kind}`);
-
-export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const uploads = usePaged('uploads-note', listUploads, byId, onRefused);
-  const { ask, dialog } = useAsk(onRefused, 'upload-ask', uploads.refresh);
-  return (
-    <>
-      <Bar tabs={tabs} />
-      <List id="uploads" rows={uploads.rows} error={uploads.error} busy={uploads.busy} onRetry={uploads.refresh} empty="no uploads">
-        {uploads.rows?.map((u) => {
-          const at = u.board !== null && u.thread !== null && u.post !== null ? boardPath(u.board, u.thread) : null;
-          return (
-            <li key={u.id} className={ROW}>
-              <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center">
-                {u.kind === 'image' && at ? <Thumb id={u.id} removed={u.removed} /> : u.kind === 'video' && at && u.poster ? <Thumb id={u.poster} removed={u.removed} video /> : <Chip>{u.kind}</Chip>}
-              </span>
-              <When at={u.createdAt} />
-              <span className="ml-auto flex items-center gap-2">
-                {at ? (
-                  <a href={at} onClick={linkClick(at)} className={cn('font-code hover:text-primaryBlue', FOCUS)}>
-                    /{u.board}/ &gt;&gt;{u.post}
-                  </a>
-                ) : (
-                  <Chip>unposted</Chip>
-                )}
-                {u.removed ? (
-                  <Chip tone="red">taken down</Chip>
-                ) : (
-                  <Button id={`upload-take-down-${u.id}`} variant="outline-danger" onClick={() => ask({ heading: `take down ${uploadName(u)}?`, yes: 'take down', danger: true, run: () => takeDownUpload(u.id) })}>
-                    take down
-                  </Button>
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </List>
-      <More id="uploads-more" more={uploads.more} busy={uploads.busy} onMore={uploads.next} />
-      {dialog}
-      {uploads.notice}
     </>
   );
 }

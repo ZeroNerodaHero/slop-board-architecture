@@ -4,7 +4,8 @@ import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef, us
 import { ApiError, boardImageUrl, type Page } from './api';
 import { ago, exact } from './audit-words';
 import { cn } from './cn';
-import { Button, ConfirmDialog, ExternalLink, LoadFailed, Notice, Segmented, Tooltip } from './ui';
+import { linkClick } from './nav';
+import { Button, buttonClass, ConfirmDialog, ExternalLink, LoadFailed, Notice, Segmented, Tooltip } from './ui';
 
 function failWith(err: unknown, onRefused: () => void, show: (text: string) => void) {
   if (err instanceof ApiError && err.status === 403) onRefused();
@@ -88,7 +89,8 @@ export function IconAction({
   danger = false,
   disabled,
   className,
-  onClick
+  onClick,
+  href
 }: {
   id: string;
   word: string;
@@ -97,21 +99,26 @@ export function IconAction({
   danger?: boolean;
   disabled?: boolean;
   className?: string;
-  onClick: () => void;
-}) {
+} & ({ onClick: () => void; href?: undefined } | { onClick?: undefined; href: string })) {
+  const variant = danger ? 'outline-danger' : 'secondary';
+  const look = cn(alone ? 'h-7 w-7 px-0' : 'h-11 gap-1 px-2 text-xs', className);
+  const inside = (
+    <>
+      <Icon aria-hidden size={alone ? 15 : 13} className="shrink-0" />
+      {!alone && word}
+    </>
+  );
   return (
     <Tooltip content={alone ? word : null}>
-      <Button
-        id={id}
-        variant={danger ? 'outline-danger' : 'secondary'}
-        aria-label={word}
-        disabled={disabled}
-        onClick={onClick}
-        className={cn(alone ? 'h-7 w-7 px-0' : 'h-11 gap-1 px-2 text-xs', className)}
-      >
-        <Icon aria-hidden size={alone ? 15 : 13} className="shrink-0" />
-        {!alone && word}
-      </Button>
+      {href === undefined ? (
+        <Button id={id} variant={variant} aria-label={word} disabled={disabled} onClick={onClick} className={look}>
+          {inside}
+        </Button>
+      ) : (
+        <a id={id} href={href} aria-label={word} onClick={linkClick(href)} className={buttonClass(variant, 'sm', look)}>
+          {inside}
+        </a>
+      )}
     </Tooltip>
   );
 }

@@ -5600,15 +5600,16 @@
       "id": "admin-uploads",
       "group": "admin",
       "name": "uploads and take down",
-      "what": "See the newest board uploads and take a bad one down.",
+      "what": "See the newest board uploads as a grid of pictures and take a bad one down.",
       "where": "admin.nodentity.xyz, boards, uploads",
       "link": "https://admin.nodentity.xyz/",
       "date": "2026-12-18",
       "pr": 1071,
       "how": [
-        "Each one shows a small picture and a link to its post.",
-        "Press \"take down\" and it asks first.",
-        "After that it is gone from the site and shows as \"taken down\" in this list."
+        "Each card shows the picture, how long ago it came and its size.",
+        "The arrow, or a press on the picture, opens its post in the thread.",
+        "The red bin takes it down, and it asks first.",
+        "After that it is gone from the site and its card says \"taken down\"."
       ],
       "also": [
         "remove picture",

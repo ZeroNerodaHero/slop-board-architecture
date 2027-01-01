@@ -276,8 +276,8 @@ async fn write(s: &AppState, post: &Waiting, part: Part, card: &Embed, picture: 
     }
     if let Some(p) = picture {
         sqlx::query(
-            "INSERT INTO chat_images (id, mime, sha256, nsfw, graphic, moderated, width, height, intended_kind, posted_kind, posted_channel, posted_at)
-             VALUES ($1, $2, $3, false, false, $4, $5, $6, 'board', 'public', $7, now())",
+            "INSERT INTO chat_images (id, mime, sha256, nsfw, graphic, moderated, width, height, intended_kind, posted_kind, posted_channel, posted_at, bytes)
+             VALUES ($1, $2, $3, false, false, $4, $5, $6, 'board', 'public', $7, now(), $8)",
         )
         .bind(p.id)
         .bind(p.shrunk.mime)
@@ -286,6 +286,7 @@ async fn write(s: &AppState, post: &Waiting, part: Part, card: &Embed, picture: 
         .bind(p.shrunk.width as i32)
         .bind(p.shrunk.height as i32)
         .bind(&post.board)
+        .bind(chat_images::weight_of(p.shrunk.bytes.len()))
         .execute(&mut *tx)
         .await?;
     }

@@ -380,8 +380,8 @@ async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFil
         s3::put_file(&s.s3, &video_key, &video, ready.mime).await.map_err(|e| not_saved("video", e))?;
         let mut tx = s.db.begin().await?;
         sqlx::query(
-            "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height)
-             VALUES ($1, $2, NULL, $3, $4, false, false, $5, $6, $7)",
+            "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height, bytes)
+             VALUES ($1, $2, NULL, $3, $4, false, false, $5, $6, $7, $8)",
         )
         .bind(poster_id)
         .bind(WEBP)
@@ -390,6 +390,7 @@ async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFil
         .bind(passed.checked)
         .bind(poster_size.and_then(|(w, _)| positive(w)))
         .bind(poster_size.and_then(|(_, h)| positive(h)))
+        .bind(chat_images::weight_of(ready.poster.len()))
         .execute(&mut *tx)
         .await?;
         sqlx::query(

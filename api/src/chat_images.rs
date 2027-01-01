@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::{stream, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{watch, Semaphore};
@@ -143,7 +144,7 @@ pub(crate) async fn store(s: &AppState, me: &crate::auth::Account, kind: UploadK
 pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime: &str, body: &[u8], sha: &str, (ip, intended): (Option<&str>, Option<&str>), passed: moderate::Passed) -> Result<Uuid, ApiError> {
     let size = pictures::dimensions(body).and_then(stored_size);
     let id: Uuid = match sqlx::query_scalar(
-        "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height, intended_kind) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+        "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height, intended_kind, bytes) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
     )
     .bind(mime)
     .bind(me.id)
@@ -155,6 +156,7 @@ pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime:
     .bind(size.map(|(w, _)| w))
     .bind(size.map(|(_, h)| h))
     .bind(intended)
+    .bind(weight_of(body.len()))
     .fetch_one(&s.db)
     .await
     {
@@ -550,6 +552,46 @@ fn backfill_size(db: &sqlx::PgPool, id: Uuid, bytes: &[u8]) {
             log::warn!("chat picture {id}: size backfill: {e}");
         }
     });
+}
+
+const WEIGHTS_AT_ONCE: usize = 4;
+static WEIGHING: Semaphore = Semaphore::const_new(WEIGHTS_AT_ONCE);
+
+pub(crate) fn weight_of(len: usize) -> Option<i32> {
+    i32::try_from(len).ok().filter(|len| *len > 0)
+}
+
+pub(crate) async fn weigh(db: &sqlx::PgPool, store: &s3::Store, pictures: Vec<(Uuid, String)>, wait: Duration) -> HashMap<Uuid, i32> {
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let (db, store) = (db.clone(), store.clone());
+    tokio::spawn(async move {
+        stream::iter(pictures)
+            .for_each_concurrent(WEIGHTS_AT_ONCE, |(id, mime)| {
+                let (db, store, tell) = (&db, &store, &tell);
+                async move {
+                    let Ok(_turn) = WEIGHING.acquire().await else { return };
+                    let weight = match s3::length(store, &key_of(id, &mime)).await {
+                        Ok(len) => len.and_then(|len| weight_of(usize::try_from(len).ok()?)),
+                        Err(e) => {
+                            log::warn!("chat picture {id}: bytes: {e}");
+                            None
+                        }
+                    };
+                    let Some(weight) = weight else { return };
+                    if let Err(e) = sqlx::query("UPDATE chat_images SET bytes = $2 WHERE id = $1 AND bytes IS NULL").bind(id).bind(weight).execute(db).await {
+                        log::warn!("chat picture {id}: bytes: {e}");
+                    }
+                    let _ = tell.send((id, weight));
+                }
+            })
+            .await;
+    });
+    let mut known = HashMap::new();
+    let until = Instant::now() + wait;
+    while let Ok(Some((id, weight))) = tokio::time::timeout_at(until, told.recv()).await {
+        known.insert(id, weight);
+    }
+    known
 }
 
 pub(crate) async fn sizes(db: &sqlx::PgPool, ids: &[&str]) -> Sizes {

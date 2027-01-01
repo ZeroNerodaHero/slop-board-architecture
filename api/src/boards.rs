@@ -1840,8 +1840,8 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     let size = pictures::dimensions(&stored.bytes);
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let saved = sqlx::query(
-        "INSERT INTO chat_images (id, mime, created_by, sha256, nsfw, graphic, moderated, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at)
-         VALUES ($1, $2, $3, $4, false, false, $5, $6, $7, 'board', $8, $9, now() + make_interval(mins => $10))",
+        "INSERT INTO chat_images (id, mime, created_by, sha256, nsfw, graphic, moderated, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at, bytes)
+         VALUES ($1, $2, $3, $4, false, false, $5, $6, $7, 'board', $8, $9, now() + make_interval(mins => $10), $11)",
     )
     .bind(id)
     .bind(pictures::WEBP)
@@ -1853,6 +1853,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     .bind(&poster.hash)
     .bind(&net)
     .bind(CLAIM_MINUTES)
+    .bind(chat_images::weight_of(stored.bytes.len()))
     .execute(&s.db)
     .await;
     if let Err(e) = saved {
@@ -2979,6 +2980,7 @@ async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id
 }
 
 const ADMIN_PAGE: i64 = 100;
+const WEIGHT_WAIT: Duration = Duration::from_millis(400);
 
 #[derive(Deserialize)]
 struct PageQuery {
@@ -3050,13 +3052,13 @@ async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): 
     let _actor = actor(&s, &headers).await?;
     let (page, offset) = page_of(&q);
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(Uuid, String, DateTime<Utc>, Option<String>, Option<String>, Option<i64>, bool, Option<Uuid>)> = sqlx::query_as(
-        "SELECT f.id, f.kind, f.created_at, b.slug, t.slug, p.public_id, EXISTS (SELECT 1 FROM media_removed r WHERE r.id = f.id), f.poster FROM (
-             SELECT i.id, 'image' AS kind, i.created_at, COALESCE((SELECT pi.post_id FROM board_post_images pi WHERE pi.image_id = i.id), (SELECT c.post_id FROM board_post_cards c WHERE c.image_id = i.id LIMIT 1)) AS post_id, NULL::uuid AS poster FROM chat_images i WHERE i.intended_kind = 'board'
+    let rows: Vec<(Uuid, String, DateTime<Utc>, Option<String>, Option<String>, Option<i64>, bool, Option<Uuid>, Option<i32>, Option<String>, String)> = sqlx::query_as(
+        "SELECT f.id, f.kind, f.created_at, b.slug, t.slug, p.public_id, EXISTS (SELECT 1 FROM media_removed r WHERE r.id = f.id), f.poster, f.bytes, f.name, f.mime FROM (
+             SELECT i.id, 'image' AS kind, i.created_at, COALESCE((SELECT pi.post_id FROM board_post_images pi WHERE pi.image_id = i.id), (SELECT c.post_id FROM board_post_cards c WHERE c.image_id = i.id LIMIT 1)) AS post_id, NULL::uuid AS poster, i.bytes, NULL::text AS name, i.mime FROM chat_images i WHERE i.intended_kind = 'board'
              UNION ALL
-             SELECT a.id, 'audio', a.created_at, (SELECT bp.id FROM board_posts bp WHERE bp.audio_id = a.id), NULL::uuid FROM chat_audio a WHERE a.intended_kind = 'board'
+             SELECT a.id, 'audio', a.created_at, (SELECT bp.id FROM board_posts bp WHERE bp.audio_id = a.id), NULL::uuid, a.bytes, NULL::text, a.mime FROM chat_audio a WHERE a.intended_kind = 'board'
              UNION ALL
-             SELECT bf.id, bf.kind, bf.created_at, bf.post_id, bf.poster FROM board_post_files bf
+             SELECT bf.id, bf.kind, bf.created_at, bf.post_id, bf.poster, bf.bytes, bf.name, bf.mime FROM board_post_files bf
          ) f
          LEFT JOIN board_posts p ON p.id = f.post_id
          LEFT JOIN board_threads t ON t.id = p.thread_id
@@ -3067,8 +3069,11 @@ async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): 
     .bind(offset)
     .fetch_all(&s.db)
     .await?;
+    let unweighed: Vec<(Uuid, String)> = rows.iter().take(ADMIN_PAGE as usize).filter(|row| row.1 == "image" && row.8.is_none()).map(|row| (row.0, row.10.clone())).collect();
+    let weighed = if unweighed.is_empty() { HashMap::new() } else { chat_images::weigh(&s.db, &s.s3, unweighed, WEIGHT_WAIT).await };
     let uploads = rows.into_iter().map(|row| json!({
         "id": row.0, "kind": row.1, "createdAt": ms(row.2), "board": row.3, "thread": row.4, "post": row.5, "removed": row.6, "poster": row.7,
+        "bytes": row.8.or_else(|| weighed.get(&row.0).copied()), "name": row.9,
     })).collect();
     Ok(private_json(StatusCode::OK, paged(uploads, page), None))
 }
@@ -4945,6 +4950,65 @@ mod tests {
         sqlx::query("DELETE FROM board_anons WHERE thread_id = $1").bind(tid).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM board_threads WHERE id = $1").bind(tid).execute(&db).await.unwrap();
         sqlx::query("DELETE FROM boards WHERE id = $1").bind(board).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn uploads_tell_their_size_and_learn_the_old_ones() {
+        board_keys();
+        let mut s = admin_state().await;
+        let shared = s.db.clone();
+        let own = format!("upload_sizes_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        s.db = sqlx::postgres::PgPoolOptions::new().max_connections(5).connect_with(shared.connect_options().as_ref().clone().database(&own)).await.unwrap();
+        crate::schema::ensure(&s.db).await.unwrap();
+        let listed = |s: AppState| async move { body_of(admin_uploads(State(s), ops(), first()).await.unwrap()).await["rows"].as_array().unwrap().clone() };
+        let of = |rows: &[Value], id: Uuid| rows.iter().find(|u| u["id"] == json!(id)).expect("upload listed").clone();
+        let kept = |id: Uuid| sqlx::query_scalar::<_, Option<i32>>("SELECT bytes FROM chat_images WHERE id = $1").bind(id).fetch_one(&s.db);
+
+        let (_bucket, store) = crate::s3::tests::Bucket::open().await;
+        s.s3 = store;
+        let who = crate::auth::Account { id: crate::auth::tests::row(&s.db, "sizes", None).await, name: "sizes".into() };
+        let picture = board_cards::tests::drawn(9).bytes;
+        let sent = Request::builder().method("POST").uri("/api/board-images").body(axum::body::Body::from(picture.clone())).unwrap();
+        let made = body_of(upload_image(State(s.clone()), HeaderMap::new(), Me(Some(who.clone())), sent).await.unwrap()).await;
+        let fresh: Uuid = serde_json::from_value(made["id"].clone()).unwrap();
+        let weight = prepare(picture.into()).await.unwrap().bytes.len();
+        assert_eq!(kept(fresh).await.unwrap(), Some(weight as i32), "a new picture keeps its size at once");
+        assert_eq!(of(&listed(s.clone()).await, fresh)["bytes"], json!(weight));
+
+        let file: Uuid = sqlx::query_scalar("INSERT INTO board_post_files (kind, mime, name, bytes, s3_key) VALUES ('pdf', 'application/pdf', 'plans.pdf', 4321, 'x') RETURNING id").fetch_one(&s.db).await.unwrap();
+        let voice: Uuid = sqlx::query_scalar("INSERT INTO chat_audio (id, mime, bytes, duration_ms, intended_kind) VALUES (gen_random_uuid(), 'audio/webm', 777, 1000, 'board') RETURNING id").fetch_one(&s.db).await.unwrap();
+        let old: Vec<Uuid> = sqlx::query_scalar("INSERT INTO chat_images (id, mime, intended_kind) SELECT gen_random_uuid(), 'image/webp', 'board' FROM generate_series(1, 9) RETURNING id").fetch_all(&s.db).await.unwrap();
+
+        let quiet = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        s.s3 = crate::s3::tests::local_store(quiet.local_addr().unwrap().port());
+        let asked = Instant::now();
+        let rows = listed(s.clone()).await;
+        assert!(asked.elapsed() < WEIGHT_WAIT + Duration::from_secs(2), "the list waits for storage: {:?}", asked.elapsed());
+        assert!(old.iter().all(|id| of(&rows, *id)["bytes"].is_null()), "a size nobody knows is not made up");
+        assert_eq!((of(&rows, file)["bytes"].clone(), of(&rows, file)["name"].clone()), (json!(4321), json!("plans.pdf")));
+        assert_eq!((of(&rows, voice)["bytes"].clone(), of(&rows, voice)["name"].clone()), (json!(777), Value::Null));
+        drop(quiet);
+
+        let (store, serving) = crate::s3::tests::holds(vec![7; 250_000].into(), true).await;
+        s.s3 = store;
+        for _ in 0..50 {
+            if listed(s.clone()).await.iter().all(|u| !u["bytes"].is_null()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        serving.abort();
+        let _ = serving.await;
+        let rows = listed(s.clone()).await;
+        for id in old {
+            assert_eq!(of(&rows, id)["bytes"], json!(250_000));
+            assert_eq!(kept(id).await.unwrap(), Some(250_000), "an old picture is read once");
+        }
+        assert_eq!(kept(fresh).await.unwrap(), Some(weight as i32));
+        s.db.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
     }
 
     #[tokio::test]
@@ -8236,8 +8300,11 @@ mod tests {
         let (post, old, stays) = (at.say(tid, "p1", "one").await, at.say(tid, "p1", "two").await, at.say(tid, "p1", "three").await);
         let mut pictures = Vec::new();
         for post in [post, old, stays] {
-            let (kept, picture) = board_cards::tests::put_card(&at.s, post, Part::Card, Some(board_cards::tests::drawn(9))).await;
+            let card = board_cards::tests::drawn(9);
+            let weight = card.bytes.len() as i32;
+            let (kept, picture) = board_cards::tests::put_card(&at.s, post, Part::Card, Some(card)).await;
             assert!(kept && at.seen(picture.unwrap()).await && at.bucket.holds(picture.unwrap()));
+            assert_eq!(sqlx::query_scalar::<_, Option<i32>>("SELECT bytes FROM chat_images WHERE id = $1").bind(picture).fetch_one(&at.s.db).await.unwrap(), Some(weight));
             assert_eq!(at.card("kept", post).await["image"], json!({ "id": picture.unwrap(), "width": 60, "height": 40 }));
             pictures.push(picture.unwrap());
         }
