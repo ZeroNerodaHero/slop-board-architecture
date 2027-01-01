@@ -15974,6 +15974,28 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         assert.deepEqual(seen.find(([who]) => who === (notice ?? first))?.[1], notice !== null)
       })
 
+const isSpoken = (id: string) => propsAt(id)['aria-live'] !== 'off'
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const [where, formAt, pageAway, spoken] of [
+    ['the form is scrolled away', 900, false, [true, false]],
+    ['the top of the page is scrolled away', 200, true, [false, true]]
+  ] as const)
+    test(`settings: of two refused channels the one whose line is in sight is spoken there, also while the other one has a notice: ${where}, saved by ${by}`, async () => {
+      await openOne()
+      await savedLate(picksCooldown(30))
+      await press('channel-cancel')
+      await press('channel-open-two')
+      type('channel-name', 'news')
+      scrolled = pageAway
+      formLineAt = formAt
+      slow = null
+      lost = TWO_REFUSED
+      await save()
+      await refusedNow()
+      assert.deepEqual([inWindow(), inOpenForm()], ['#one cooldown not saved: not allowed', 'channel name not saved: name taken'])
+      assert.deepEqual([isSpoken('group-manage-error'), isSpoken('group-manage-form-error')], spoken)
+    })
+
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
   for (const how of ['in turn', 'at once'])
     for (const pageAway of [true, false])

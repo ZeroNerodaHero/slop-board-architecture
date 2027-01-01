@@ -2313,7 +2313,7 @@ function ManageDialog({
     setOpenForm(next);
   }, []);
   const lineIn = (longest: string) => (
-    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={told.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
+    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={shown.form?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
       {formText}
     </p>
   );
@@ -2485,7 +2485,7 @@ function ManageDialog({
                   >
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
-                  <p ref={line} id={isInFormAlone ? undefined : 'group-manage-error'} aria-live={told.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
+                  <p ref={line} id={isInFormAlone ? undefined : 'group-manage-error'} aria-live={shown.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
                     {lineText}
                   </p>
                 </>
