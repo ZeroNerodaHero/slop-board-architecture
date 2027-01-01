@@ -2063,7 +2063,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (before && timeNow() - at < DOUBLE_MS && sameOpening(before, open) && alikeChannel(before, open)) return;
     const out = saving?.draft.opening === open.opening ? wantedOf.current.get(open.opening) : undefined;
     const isMore = (cleanName(open.name) !== draftItem.name && cleanName(open.name) !== cleanName(out?.name ?? draftItem.name)) || (!isVoice(draftItem) && cooldownOwed(open, draftItem) && open.cooldown !== out?.cooldown);
-    const isAside = isResting(open) ? isMore : stillAsks(open) && seersOwed(open, room, draftItem) === null;
+    const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
     const isPick = (open.picked?.seers === 'shown' || isResting(open)) && !isAside && seersOwed(open, room, draftItem) === 'send';
     const shown: ChannelDraft = isPick ? { ...open, rests: undefined, picked: { ...open.picked, seers: true } } : open;
     if (isPick) setDraft(shown);
