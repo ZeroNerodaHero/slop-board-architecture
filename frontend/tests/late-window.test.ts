@@ -8628,6 +8628,51 @@ test('settings: an older rename that may still land is found after the group got
   assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name')], [['one'], false])
 })
 
+test('settings: an older rename without an answer leaves with a newer one the page shows, and a cooldown goes out alone', async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveLost('one', () => says(503, { error: 'database error' }))
+  await pass(12_000)
+  type('channel-name', 'second')
+  await saveLost('one', () => says(502, { error: 'no answer here' }))
+  await pass(12_000)
+  await heardRenamed('one', 'second')
+  if (!has('channel-name')) await press('channel-open-second')
+  assert.equal(propsAt('channel-name').value, 'second')
+  type('channel-name', 'secon')
+  type('channel-name', 'second')
+  assert.equal(keys.save!.dirty, false)
+  puts.length = 0
+  await pickAndSave('channel-cooldown-30')
+  await pass(1000)
+  assert.deepEqual([puts, inWindow(), has('channel-name')], [['second/cooldown 30'], '', false])
+})
+
+test('settings: a rename that is out stays a reason when the name the page shows was sent before it and after it', async () => {
+  await nameLate()
+  await pressAgain('name', 'second')
+  await pressAgain('name', 'news')
+  await shutOne(SHUT.edit)
+  const [first, second, third] = waits.splice(0)
+  slow = null
+  lost = [/^(PUT .*\/channels\/one|GET .*\/groups\/slop)$/, () => says(502, { error: 'no answer here' })]
+  third!.go()
+  await pass(12_000)
+  lost = null
+  first!.go()
+  await pass(500)
+  await heardRenamed('one', 'news')
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-news')
+  type('channel-name', 'news')
+  assert.equal(keys.save!.dirty, true)
+  second!.go()
+  await pass(1000)
+  await shut()
+})
+
 test('settings: a rename without an answer that the page showed since is no reason to send the next name somebody else gave', async () => {
   await openOne()
   type('channel-name', 'news')
