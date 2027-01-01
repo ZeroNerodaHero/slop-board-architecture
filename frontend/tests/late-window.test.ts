@@ -3658,6 +3658,52 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([puts, inWindow(), isDone()], [[], '', true])
     })
 
+  const OVER_HERS: [string, ByOther][] = [
+    ['keeps the channel to another role', { roles: ['green'] }],
+    ['keeps the channel to her role and another', { roles: ['blue', 'green'] }],
+    ['hides the channel', { roles: [], hidden: true }]
+  ]
+  for (const [how, change] of OVER_HERS)
+    for (const named of [false, true])
+      test(`everyone and then the role the channel had is her pick when another owner ${how}${named ? ' after a name of hers was stored' : ''}: it stays lit and exactly it is sent, saved by ${by}`, async () => {
+        withThree({ roles: ['blue'] })
+        await openOne()
+        if (named) {
+          await press('channel-cooldown-15')
+          await saveKey()
+          await pass(500)
+          byOther({ cooldown: 15 })
+        }
+        await press('channel-seers-everyone')
+        await press('channel-role-blue')
+        await elsewhere(change)
+        assert.deepEqual([lit('seers-everyone', 'role-blue', 'role-green'), keys.save!.dirty], [[false, true, false], true])
+        puts.length = 0
+        parts.length = 0
+        await save()
+        await pass(500)
+        assert.deepEqual([rolePuts(), parts.at(-1)?.add, parts.at(-1)?.remove, inWindow(), isDone()], [['one/roles ["blue"]'], ['blue'], change.roles!.includes('green') ? ['green'] : [], '', true])
+      })
+
+  for (const [how, change] of OVER_HERS)
+    test(`everyone and then the role the channel had is her pick when another owner ${how} while a name is out, saved by ${by}`, async () => {
+      withThree({ roles: ['blue'] })
+      await openOne()
+      await press('channel-seers-everyone')
+      await press('channel-role-blue')
+      slow = /^PUT /
+      type('channel-name', 'news')
+      await save()
+      await elsewhere(change)
+      await answerAll()
+      assert.equal(has('channel-name'), true)
+      assert.deepEqual(lit('seers-everyone', 'role-blue', 'role-green'), [false, true, false])
+      puts.length = 0
+      await save()
+      await pass(500)
+      assert.deepEqual([rolePuts().map((put) => put.split(' ')[1]), inWindow(), isDone()], [['["blue"]'], '', true])
+    })
+
   const ENDS: [string, () => Promise<void>][] = [
     ['another owner gives it', () => elsewhere({ roles: ['green', 'blue'] })],
     ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })]

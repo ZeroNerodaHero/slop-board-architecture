@@ -1508,6 +1508,7 @@ interface ChannelDraft {
   stillAdds?: string[];
   aside?: boolean;
   cleared?: number;
+  savedAll?: boolean;
   tapped?: boolean;
   sentOver?: string[];
   instead?: Instead;
@@ -1943,8 +1944,11 @@ function withEveryone(draft: ChannelDraft): ChannelDraft {
 const isOpenToAll = (room: GroupRoom, item: Channel): boolean => !item.hidden && keptIds(room, item).length === 0;
 
 function withRoleAfterAll(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
-  if (!draft.cleared || draft.picked?.seers !== true || draft.roles.length === 0 || seersChanged(draft) || !isOpenToAll(room, item)) return draft;
-  return { ...draft, was: { ...draft.was, roles: [], hidden: false } };
+  if (!draft.cleared || draft.picked?.seers !== true || draft.roles.length === 0 || seersChanged(draft)) return draft;
+  const kept = keptIds(room, item);
+  if (isOpenToAll(room, item)) return { ...draft, was: { ...draft.was, roles: [], hidden: false } };
+  if (draft.savedAll || draft.tried.seers.length > 0 || seersWord(kept, item.hidden) === seersPicked(draft)) return draft;
+  return { ...draft, was: { ...draft.was, roles: kept, hidden: item.hidden }, touched: draft.roles };
 }
 
 function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
@@ -2623,6 +2627,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const tellsGone = allHeld(lineOf(held)).length > 0 && seersOwed(held, room, draftItem) === null;
     if (open.gone && !tellsGone) setDraft((now) => now && { ...now, gone: undefined });
     if (!tellsGone) held.gone = undefined;
+    if (open.picked?.seers === true && seersPicked(open) === 'everyone') {
+      setDraft((now) => now && { ...now, savedAll: true });
+      held.savedAll = true;
+    }
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
@@ -3489,7 +3497,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                         aria-describedby={isHome ? 'channel-seers-everyone-why' : undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (!isHome) setDraft(pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined, unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) }));
+                          if (!isHome) setDraft(pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: false, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined, unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) }));
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />
