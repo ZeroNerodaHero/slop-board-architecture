@@ -1145,7 +1145,9 @@ bell's goes under), and then it is pushed back in from the edges whatever the si
 Words are on one line where that line is inside the window. Where it would leave it they go on
 in more lines from the left, at most as wide as the window less 4px on each side, and a word
 breaks inside only where it does not fit otherwise; the line comes back when there is room
-again. A label whose own classes wrap it, and a card placed `beside`, keep their own width.
+again. A label whose own classes wrap it keeps its own widest size where that is less than the
+window less 4px on each side, and takes that where it is more. A card placed `beside` keeps its
+own width.
 Escape hides it. The children are laid out as if it were not there. The box is drawn into
 the body, `fixed`, so no scrolling list clips it and it sits over every panel, and it follows
 the children through a scroll or a resize; inside a modal <dialog> it is drawn into the
