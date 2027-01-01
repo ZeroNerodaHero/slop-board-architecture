@@ -1655,6 +1655,11 @@ function hiddenSince(draft: ChannelDraft, room: GroupRoom, item: Channel): Chann
   return draft.hidSince && draft.tried.seers.length === 0 && keptIds(room, item).length === 0 ? { ...draft, closed: false, hidSince: false } : draft;
 }
 
+function followed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const item = channelOf(room.channels, draft);
+  return item ? hiddenSince(renewed(draft, room), room, item) : draft;
+}
+
 function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles: string[]; change?: SeersChange } {
   const roles = seersSent(open, room, item);
   const change = seersPart(open);
@@ -1864,7 +1869,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     );
   else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
-    const next = hiddenSince(saving?.draft.opening !== draft.opening ? renewed(draft, room) : draft, room, draftItem);
+    const next = saving?.draft.opening !== draft.opening ? followed(draft, room) : hiddenSince(draft, room, draftItem);
     if (next !== draft) setDraft(next);
   }
   const open = draftItem && draftItem.uid === draft?.uid ? draft : null;
@@ -2067,6 +2072,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const found = here ?? (leaving ? null : await api.groupInTime(server).catch(() => null));
     if (!same()) return;
     const live = found ?? room;
+    if (waited) inOpening(asked)((now) => ({ ...followed({ ...now, saved: false }, live), saved: now.saved }));
     const wanted = wantedOf.current.get(asked.opening) ?? asked;
     const known = { ...pressed, name: wanted.from };
     const item = found ? channelOf(found.channels, wanted) : known;

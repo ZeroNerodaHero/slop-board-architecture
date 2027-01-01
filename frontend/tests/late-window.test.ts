@@ -5326,6 +5326,77 @@ for (const known of [false, true] as const)
     assert.deepEqual(parts.flatMap((part) => part?.remove ?? []).filter((id) => id !== 'red'), [])
   })
 
+const answeredInOrder = async () => {
+  for (let held = waits.splice(0); held.length > 0; held = waits.splice(0)) for (const { go } of held) {
+    go()
+    await pass(300)
+  }
+  slow = null
+}
+const openedBehind = async (byOwner: ByOther, first: string[], ...then: string[]) => {
+  byOther(byOwner)
+  await openOne()
+  slow = /^PUT /
+  for (const id of first) await press(id)
+  await saveKey()
+  for (const id of then) {
+    await press(id)
+    await saveKey()
+  }
+  await press('channel-cancel')
+  await press('channel-open-one')
+}
+const EVERYONE_15 = ['channel-seers-everyone', 'channel-cooldown-15']
+
+for (const [how, first, then] of [
+  ['one save', EVERYONE_15, []],
+  ['two saves', ['channel-cooldown-15'], ['channel-seers-everyone']]
+] as [string, string[], string[]][]) {
+  test(`settings: a name saved in the form opened again behind ${how} of who sees it and the cooldown closes the form once all is stored`, async () => {
+    await openedBehind({ roles: ['red'] }, first, ...then)
+    await nameAndSave('news')
+    await answeredInOrder()
+    assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  })
+
+  test(`settings: a name saved by key in the form opened again behind ${how} leaves who sees it and the cooldown to another owner afterwards`, async () => {
+    await openedBehind({ roles: ['red'] }, first, ...then)
+    type('channel-name', 'news')
+    await saveKey()
+    await answeredInOrder()
+    assert.deepEqual([keys.save!.dirty, lit('seers-everyone', 'role-red', 'cooldown-15')], [false, [true, false, true]])
+    room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name: 'news' } : one)), roles: room.roles.map((one) => ({ ...one, channels: one.id === 'red' ? ['news'] : [] })) }
+    store.set(roomAtom, room)
+    await pass(100)
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
+    puts.length = 0
+    await nameAndSave('second')
+    await pass(500)
+    assert.deepEqual(puts, ['news "second"'])
+  })
+}
+
+test('settings: a role picked after the save behind an everyone that is stored is sent', async () => {
+  await openedBehind({ roles: ['red'] }, EVERYONE_15)
+  type('channel-name', 'news')
+  await saveKey()
+  await answeredInOrder()
+  await pickAndSave('channel-role-red')
+  await pass(500)
+  assert.deepEqual([seers.at(-1), has('channel-name')], [['red'], false])
+})
+
+test('settings: a role of a hidden channel stored before the save of the form opened again is asked about when it is taken back', async () => {
+  await openedBehind({ hidden: true }, ['channel-role-red', 'channel-cooldown-15'])
+  type('channel-name', 'news')
+  await saveKey()
+  await answeredInOrder()
+  assert.deepEqual(lit('role-red'), [true])
+  await pickAndSave('channel-role-red')
+  await pass(500)
+  assert.match(inWindow(), /pick everyone or a role$/)
+})
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
