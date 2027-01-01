@@ -314,7 +314,11 @@ test('a channel renamed between two saves that are not stored is named once, by 
   const save = (title: string, what: string) => undone('saved', what, new Error('no answer'), undefined, { u2: title })
   const unknown = (title: string) => undone('saved', 'u2', new Unknown('save u2', new Error('no answer')), undefined, { u2: title })
   for (const away of [false, true]) {
-    assert.equal(refusalWords(withMore(part('#music', 'cooldown'), part('#songs', 'visibility')), away).what, '#songs cooldown and visibility')
+    assert.equal(refusalWords(withMore(part('#music', 'cooldown'), part('#songs', 'visibility')), away).what, '#songs visibility and cooldown')
+    for (const [first, second, says] of [['cooldown', 'visibility', 'visibility and cooldown'], ['name', 'visibility', 'visibility and name'], ['name', 'cooldown', 'cooldown and name']] as const)
+      for (const both of [[first, second], [second, first]] as const) assert.equal(refusalWords(withMore(part('#music', both[0]), part('#music', both[1])), away).what, `#music ${says}`)
+    assert.equal(refusalWords(withMore(save('#music', 'u2 name'), save('#music', 'u2 about')), away).lead, '#music about and name not saved')
+    assert.equal(refusalWords(withMore(part('#music', 'name'), { ...part('#songs', 'cooldown'), of: { u3: '#songs' }, named: ['u3 cooldown'] }), away).what, '#music name not saved and #songs cooldown')
     assert.equal(refusalWords(withMore(part('#music', 'cooldown'), part('#songs', 'cooldown')), away).what, '#songs cooldown')
     assert.equal(refusalWords(withMore(save('#music', 'u2 about'), save('#songs', 'u2 name')), away).lead, '#songs about and name not saved')
     assert.equal(refusalWords(withMore(save('#music', 'u2'), save('#songs', 'u2 name')), away).lead, '#songs not saved')

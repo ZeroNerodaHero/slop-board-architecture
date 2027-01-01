@@ -1,8 +1,9 @@
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { Overtaken } from '@/infra/press';
+import type { Unsaved } from '@/infra/unsaved';
 import { useWindowUp } from '@/shared-components/window-hold';
 
-export type Run = (work: () => Promise<unknown>, doing?: string, what?: string, named?: boolean) => Promise<void>;
+export type Run = (work: () => Promise<unknown>, doing?: string, what?: string, afterClose?: (err: unknown) => Unsaved) => Promise<void>;
 
 export function useLateError(run: Run) {
   const here = useWindowUp();
