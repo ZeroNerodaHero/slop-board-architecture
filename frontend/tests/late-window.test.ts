@@ -4570,6 +4570,17 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([puts.length, puts[0]?.includes('[]'), parts[0]?.add, [...parts[0]!.remove].sort()], [1, false, [], ['blue', 'green', 'red']])
     })
 
+  test(`her save asks who sees the channel and sends no role when the page shows it hidden and still lists a role, in a form left dark after a lost repeat, saved by ${by}`, async () => {
+    await leftDark('her')
+    await elsewhere({ roles: ['blue'], hidden: true })
+    assert.deepEqual([rolesKept(), room.channels.find((one) => one.name === 'one')!.hidden], [['blue'], true])
+    parts.length = 0
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, parts, allLit(), inWindow()], [[], [], [false, false, false, false], 'channel visibility not saved: pick everyone or a role'])
+  })
+
   test(`everyone she presses after a role ticked and unticked in a form left dark after a lost repeat opens the channel, saved by ${by}`, async () => {
     await leftDark('her')
     await press('channel-role-green')
