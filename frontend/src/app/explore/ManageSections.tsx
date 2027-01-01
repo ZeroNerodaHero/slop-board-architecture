@@ -1964,7 +1964,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const cooldown = orders && !isVoice(item) ? owed.cooldown : undefined;
     const seers = orders ? owed.seers : undefined;
     const isSent = (field: ChannelField) => (field === 'seers' ? seers : cooldown) !== undefined;
-    const keptBack = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : field === 'seers' && unsure && !orders));
+    const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : field === 'seers' && unsure && !orders));
+    const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
+    const keptBack = unsent.filter((field) => !landed.includes(field));
+    const isLanded = (field: 'seers' | 'cooldown') => landed.includes(field) && !carried(field);
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
     last.current = null;
@@ -1975,6 +1978,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         owed: owed[part.field as keyof ChannelOwed] !== undefined || (unsure && part.field === 'seers')
       }))
     );
+    for (const field of landed) press.done(field);
     const done = (field: ChannelField) => () => press.done(field);
     const left: ChannelField[] = [];
     const orLeft = (field: ChannelField) => (err: unknown) => {
@@ -2020,14 +2024,16 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         const now = withEarlier(draft, (field) => field !== 'name' && carried(field) && isStored(field));
         const next =
           cooldown === undefined
-            ? now
+            ? isLanded('cooldown')
+              ? { ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }
+              : now
             : {
                 ...now,
                 was: cooldownEnd.status === 'fulfilled' ? { ...now.was, cooldown } : now.was,
                 tried: { ...now.tried, cooldown: triedSince(now.tried.cooldown, cooldown, cooldownEnd) }
               };
         if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
-        if (!seers) return next;
+        if (!seers) return isLanded('seers') ? withSeers(next, open.roles, open.roles) : next;
         if (seersEnd.status === 'fulfilled') return withSeers(next, seers.roles, open.roles, unlit);
         if (unlit && !carried('seers')) return next;
         return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(seers.roles), seersEnd) } };
@@ -2038,8 +2044,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     }
     const asStored = (draft: ChannelDraft): ChannelDraft => {
       const now = withEarlier(draft, (field) => field !== 'name' && isSent(field) && carried(field) && !left.includes(field));
-      const next = { ...now, was: { ...now.was, cooldown: cooldown ?? now.was.cooldown }, tried: { seers: keptBack.includes('seers') ? now.tried.seers : [], cooldown: keptBack.includes('cooldown') ? now.tried.cooldown : [] } };
+      const next = { ...now, was: { ...now.was, cooldown: cooldown ?? (isLanded('cooldown') ? open.cooldown : now.was.cooldown) }, tried: { seers: keptBack.includes('seers') ? now.tried.seers : [], cooldown: keptBack.includes('cooldown') ? now.tried.cooldown : [] } };
       if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
+      if (isLanded('seers')) return withSeers(next, open.roles, open.roles);
       return seers ? withSeers(next, seers.roles, open.roles, unlit) : next;
     };
     inOpen(asStored);
