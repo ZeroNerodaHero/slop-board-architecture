@@ -2229,7 +2229,7 @@ function ManageDialog({
   const line = useRef<HTMLParagraphElement | null>(null);
   const formLine = useRef<HTMLParagraphElement | null>(null);
   const form = useRef<OpenForm | null>(null);
-  const [opening, setOpening] = useState<number | null>(null);
+  const [openForm, setOpenForm] = useState<OpenForm | null>(null);
   const [picked, setPicked] = useState<ManageTab | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [roleHead, setRoleHead] = useState<HTMLDivElement | null>(null);
@@ -2307,7 +2307,7 @@ function ManageDialog({
     if (!heldBack) heardOf(kind)();
   };
 
-  const shown = inPlace(told, opening);
+  const shown = inPlace(told, openForm);
   const { error, unsaved } = shown.line;
   const inLine = wordsOf(unsaved, !error);
   const lineText = [error?.why, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ');
@@ -2316,7 +2316,7 @@ function ManageDialog({
   const isInFormAlone = formText !== '' && lineText === '';
   const keepForm = useCallback((next: OpenForm | null) => {
     form.current = next;
-    setOpening(next?.opening ?? null);
+    setOpenForm(next);
   }, []);
   const lineIn = (longest: string) => (
     <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={told.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
