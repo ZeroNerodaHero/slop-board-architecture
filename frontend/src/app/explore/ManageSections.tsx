@@ -1776,6 +1776,8 @@ function withoutGone(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const tried = { ...draft.tried, seers: draft.tried.seers.filter((word) => idsIn(word).every(isHere)) };
   if (roles.length > 0) return { ...draft, roles, tried };
   const before = was.hidden || was.theirs ? [] : was.roles.filter(isHere);
+  if (before.length === 0 && channelOf(room.channels, draft)?.hidden)
+    return { ...draft, roles: [], tried, forAll: false, unhides: false, opened: false, closed: true, hidSince: true, was: { ...was, roles: [], hidden: true, theirs: false }, picked: { ...draft.picked, seers: true } };
   return { ...draft, roles: before, tried, forAll: false, unhides: false, opened: draft.closed === true && !was.hidden && before.length === 0, was: { ...was, roles: before }, picked: { ...draft.picked, seers: undefined } };
 }
 
