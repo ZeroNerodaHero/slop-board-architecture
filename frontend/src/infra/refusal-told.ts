@@ -93,15 +93,22 @@ const named = (unsaved: Unsaved): Unsaved => (unsaved.named ? unsaved : namedByC
 
 const joined = (line: Unsaved | null, form: Unsaved): Unsaved => (!line ? form : isAbout(line, form) ? withMore(line, form) : withMore(named(line), named(form)));
 
-export function inPlace(now: Told, opening: number | null): Told {
+const isApart = ({ of }: Unsaved, open: OpenForm | null): boolean => open !== null && of !== undefined && !Object.hasOwn(of, open.key);
+
+const beside = (now: Told, open: OpenForm | null): Told => {
+  const { unsaved } = now.line;
+  return unsaved && !unsaved.named && isApart(unsaved, open) ? { ...now, line: { ...now.line, unsaved: named(unsaved) } } : now;
+};
+
+export function inPlace(now: Told, open: OpenForm | null): Told {
   const { form, ...rest } = now;
-  if (!form || form.opening === opening) return now;
+  if (!form || form.opening === open?.opening) return beside(now, open);
   const wheres = now.line.unsaved ? [now.where.unsaved, form.where] : [form.where];
-  return { ...rest, line: { ...now.line, unsaved: joined(now.line.unsaved, form.unsaved) }, where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } };
+  return beside({ ...rest, line: { ...now.line, unsaved: joined(now.line.unsaved, form.unsaved) }, where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
 }
 
 export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
-  const at = inPlace(now, open?.opening ?? null);
+  const at = inPlace(now, open);
   const left = at.over ? withoutOver(at, at.over) : at;
   const isOpen = open !== null && Object.hasOwn(next.of ?? {}, open.key);
   const line = left.line.unsaved;
