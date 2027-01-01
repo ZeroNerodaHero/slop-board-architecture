@@ -5496,6 +5496,22 @@ for (const where of ['in its window', 'on the page once it is closed', 'on anoth
     if (!open) assert.deepEqual([notice.group, notice.lead], where === 'on another page' ? ['slop', 'save #songs'] : [undefined, undefined])
   })
 
+for (const [kind, lead] of [['text', '#one not deleted'], ['voice', 'one not deleted']] as const)
+  for (const away of [false, true])
+    test(`a ${kind} channel not deleted, settings closed: the title names it${away ? ' behind its group on another page' : ''}`, async () => {
+      room = { ...room, channels: room.channels.map((one) => (one.name === 'general' ? one : { ...one, kind })) }
+      await inChannels()
+      await press('channel-open-one')
+      await press('channel-delete')
+      slow = /^DELETE /
+      say('manage-channel-delete-one')
+      await settle()
+      await shut()
+      if (away) await move('/home')
+      await fails()
+      assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not deleted: broke'], away ? 'slop' : undefined, lead])
+    })
+
 test('channel window: closed, a voice channel that is not saved is named as its window names it', async () => {
   room = ofOne({ kind: 'voice' })
   await arrive('/groups/slop')

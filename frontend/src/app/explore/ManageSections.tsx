@@ -64,7 +64,7 @@ import {
 import { AltChip } from '@/shared-components/FlagChip';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
-import { presses } from '@/infra/atoms/group-presses';
+import { channelTitle, presses } from '@/infra/atoms/group-presses';
 import { loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
@@ -2149,13 +2149,14 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   ];
   const sureVoice = sure !== null && isVoice(sure);
 
-  async function remove({ name, uid }: Channel) {
+  async function remove(item: Channel) {
+    const { name, uid } = item;
     const here = samePage();
     const same = sameAccount();
     await run(async () => {
       await presses.deleteChannel(server, name, uid);
       if (name === channel && same() && here()) navigate(groupPath(server));
-    }, 'deleted', `channel ${name}`);
+    }, 'deleted', channelTitle(name, item), true);
   }
 
   function row(name: string, reorder: ChannelReorder) {
