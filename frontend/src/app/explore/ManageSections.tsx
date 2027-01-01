@@ -2139,9 +2139,15 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     return stillAsks(form) || (!open.aside && seersPicked(form) === 'hidden');
   }
 
+  function askedAgain(open: ChannelDraft) {
+    const shown = openNow.current;
+    if (shown && asksNow(open)) asked.current = { shown, at: timeNow() };
+  }
+
   function tellQuestion(press: Press, open: ChannelDraft) {
     if (asksNow(open)) press.failed(new Error(PICK_WHO), 'seers');
     else press.overtaken('seers');
+    askedAgain(open);
   }
 
   function tellUnsent(press: Press, open: ChannelDraft, fields: readonly ChannelField[]) {
@@ -2346,6 +2352,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       return seers ? withSent(next, seers.roles) : notSent(next);
     };
     inOpen((now) => withName(asStored(now)));
+    if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 };
     if (!stay && turnedDown.length === 0) setDraft((now) => (now && sameOpening(now, open) && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)) ? null : now));
     if (left.length > 0) showStored(open, left);
@@ -2433,7 +2440,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && isOwed[field] && !hasLanded(open, field, live, item));
     const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
     const isMore = clean !== item.name || (!isVoice(item) && cooldownOwed(open, item));
-    const beside = orders && isMore && item.hidden === true && open.tried.seers.length === 0 && seersOwed(open, live, item) === 'pick';
+    const beside = orders && isMore && item.hidden === true && seersOwed(open, live, item) === 'pick';
     const aside = beside || (orders && open.aside === true && seersOwed(open, live, item) === null);
     const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !turnedDown.includes(field) && !(aside && field === 'seers')).forEach((field) => press.failed(err, field));
     last.current = { draft: open, saved: false, beside };

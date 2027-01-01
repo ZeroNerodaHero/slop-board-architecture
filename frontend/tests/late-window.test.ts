@@ -3232,6 +3232,34 @@ for (const how of ['in turn', 'at once'])
       assert.deepEqual([lit('seers-everyone', 'role-red'), propsAt('channel-name').value], [[true, false], what === 'name' ? 'solo' : 'one'])
     })
 
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves, sent] of [
+    ['name', () => nameAndSave('solo'), 'one "solo"'],
+    ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/cooldown 15']
+  ] as const)
+    test(`the second click of a double click that saves a ${what} beside the question does not answer it, ${how}`, async () => {
+      await askedOverEveryone()
+      slow = /^PUT /
+      await saves()
+      await pass(100)
+      if (how === 'at once') {
+        breaksOnce()
+        waits.splice(0, 1)[0]!.go()
+        for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(50)
+      }
+      assert.equal(waits.length, 1)
+      waits.splice(0, 1)[0]!.go()
+      await settle()
+      await settle()
+      assert.equal(propsAt('channel-save').disabled, false)
+      await submit('channel-name')
+      await answerAll()
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[sent], true, 'pick everyone or a role'])
+      puts.length = 0
+      await submit('channel-name')
+      assert.deepEqual([rolePuts().length, puts.length, has('channel-name')], [1, 1, false])
+    })
+
 for (const [answer, gives, sent] of [
   ['pressing save once more', async () => {}, 'solo/roles []'],
   ['everyone', () => press('channel-seers-everyone'), 'solo/roles []'],
@@ -3538,6 +3566,39 @@ for (const how of ['in turn', 'at once'])
       else await then()
       await answerAll()
       assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [['one "solo"'], false, ''])
+    })
+
+for (const how of ['in turn', 'at once', 'in the save that asks'])
+  for (const [what, saves, sent] of [
+    ['name', () => nameAndSave('solo'), 'one "solo"'],
+    ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/cooldown 15']
+  ] as const)
+    test(`a ${what} saved ${how} is sent when the form followed to a hidden channel and a role was ticked on and off, and the question and the doubt stay`, async () => {
+      await askedOverEveryone()
+      await elsewhere({ roles: [], hidden: true })
+      await press('channel-role-blue')
+      await press('channel-role-blue')
+      if (how !== 'in the save that asks') {
+        await submit('channel-name')
+        await pass(600)
+      }
+      assert.deepEqual(puts, [])
+      if (how === 'at once') slow = /^PUT /
+      await saves()
+      if (how === 'at once') {
+        breaksOnce()
+        await answerAll()
+      }
+      await pass(1000)
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], [[sent], true, [false, false, false]])
+      assert.match(inWindow(), /pick everyone or a role$/)
+      puts.length = 0
+      await submit('channel-name')
+      assert.deepEqual([puts, has('channel-name')], [[], true])
+      await press('channel-role-blue')
+      await pass(600)
+      await submit('channel-name')
+      assert.deepEqual([parts, has('channel-name')], [[{ add: ['blue'], remove: ['red'] }], false])
     })
 
 test('the answer pressed while a name saved alone is out is sent after it', async () => {
@@ -6716,8 +6777,15 @@ test('settings: a role whose first save got no answer stays in doubt when the sa
   lost = null
   await picksRole()
   puts.length = 0
+  parts.length = 0
   await nameKeyed('news')
-  assert.deepEqual([puts, inWindow()], [[], 'pick everyone or a role'])
+  assert.deepEqual([puts, inWindow(), lit('seers-everyone', 'role-red')], [['one "news"'], 'pick everyone or a role', [false, false]])
+  await pass(600)
+  await elsewhere({ roles: ['red', 'blue'], hidden: false })
+  puts.length = 0
+  await saveKey()
+  await pass(500)
+  assert.deepEqual([puts.length, parts], [1, [{ add: [], remove: ['red'] }]])
 })
 
 for (const [what, answers, words] of [
@@ -8276,7 +8344,7 @@ test('settings: a name saved after the question kept from before cancel is asked
   puts.length = 0
   await nameAndSave('second')
   await pass(500)
-  assert.deepEqual([puts, has('channel-name')], [[], true])
+  assert.deepEqual([puts.map((put) => put.split(' ').at(-1)), rolePuts(), has('channel-name')], [['"second"'], [], true])
   assert.match(inWindow(), /pick everyone or a role$/)
 })
 
