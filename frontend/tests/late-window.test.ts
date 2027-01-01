@@ -14248,6 +14248,20 @@ test('settings closed, the read before a waiting cooldown is out, and news names
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#tunes cooldown'])
 })
 
+test('settings closed, a delete broken off reads the group, the page hears a new name, and an early rename without a number comes on a page that has no group yet: the notice keeps the name the page heard', async () => {
+  const reads = await deleteReads()
+  heard({ what: 'channel_renamed', channel: 'one', name: 'songs', uid: 'one' })
+  await pass(100)
+  await move('/home')
+  await move('/groups/slop')
+  heard({ what: 'channel_renamed', channel: 'one', name: 'tunes', uid: 'one' })
+  await pass(100)
+  await move('/home')
+  waits.length = 0
+  await readSays(reads, 'one')
+  assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not deleted: no answer here'], 'slop', '#songs not deleted'])
+})
+
 test('a read that began while a channel was followed before does not name it once it is followed again', async () => {
   await arrive('/groups/slop')
   const before = followChannelName('slop', 'one', 'one')
