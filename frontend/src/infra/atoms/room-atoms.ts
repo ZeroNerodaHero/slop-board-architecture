@@ -958,7 +958,7 @@ async function reloadRoster(): Promise<void> {
 function hearEarly(change: GroupChange): void {
   switch (change.what) {
     case 'channel_renamed':
-      hearChannelName(open, change.uid ?? change.channel, change.name, change.seq);
+      if (change.seq !== undefined) hearChannelName(open, change.uid ?? change.channel, change.name, change.seq);
       hearRenameEarly(change.channel, change.name);
       return;
     case 'unchannel':
