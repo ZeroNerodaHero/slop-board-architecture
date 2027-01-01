@@ -165,6 +165,7 @@ const sentOnce = async (it, place) => {
   same(it.at.asked.length, 1, 'what was sent');
 };
 const closesIt = async (it) => {
+  await wait(NEXT_TAP_MS);
   await it.press('#group-action-error-ok');
   await it.page.locator('#group-action-error').waitFor({ state: 'detached' });
 };
@@ -551,6 +552,7 @@ CASES.push(['a leave without an answer and a mute that was not done, less than 3
   for (const [name, why] of [['garden · leave', 'no answer'], ['garden · #general not muted', 'server trouble']]) {
     await it.told(`${name} ${why}`);
     same([await HEARD(it), await it.notices()], [[`${name} ${why}`, 1, `${name} / ${why}`], 1], 'the notice, its mark, its name and how many');
+    await wait(NEXT_TAP_MS);
     await it.press(`${NOTICE}-ok`);
   }
   await it.told('');

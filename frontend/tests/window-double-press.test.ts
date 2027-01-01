@@ -168,3 +168,78 @@ test('a click made by a key is heard after a press that was not', () => {
   assert.equal(press(under), false)
   assert.equal(send('click', under, { clientX: 0, clientY: 0 }, '', 0), true)
 })
+
+const okOf = (notice: Part) => new Part(['[data-ok]', 'button'], notice)
+const key = (target: Part, repeat = false, name = 'Enter') => {
+  let stopped = false
+  const event = Object.assign(new Event('keydown', { cancelable: true }), { key: name, repeat, stopPropagation: () => void (stopped = true) })
+  Object.defineProperty(event, 'timeStamp', { value: at })
+  Object.defineProperty(event, 'target', { value: target })
+  heard.dispatchEvent(event)
+  assert.equal(event.defaultPrevented, stopped)
+  return !stopped
+}
+
+for (const [by, pushes] of [['a click', press], ['enter', (one: Part) => key(one)], ['space', (one: Part) => key(one, false, ' ')]] as const) {
+  test(`${by} on ok closes a notice: a second one within half a second does not reach the notice under it, a later one does`, () => {
+    for (const gap of [10, 125, 410, 490]) {
+      const first = new Dialog()
+      const second = new Dialog()
+      assert.equal(pushes(okOf(first)), true)
+      first.open = false
+      at += gap
+      assert.equal(pushes(okOf(second)), false, `${gap} ms`)
+      at += 500
+      assert.equal(pushes(okOf(second)), true, 'half a second after')
+      at += 2_000
+    }
+  })
+  test(`${by} on ok twice while the notice stays is heard both times`, () => {
+    const notice = new Dialog()
+    for (const gap of [100, 2_000]) {
+      assert.equal(pushes(okOf(notice)), true)
+      at += gap
+    }
+  })
+}
+
+test('a quick press on ok in another place, or on ok after the press on another button, is heard', () => {
+  const first = new Dialog()
+  assert.equal(press(okOf(first)), true)
+  first.open = false
+  at += 100
+  assert.equal(press(okOf(new Dialog()), FAR), true)
+  at += 2_000
+  closed()
+  at += 100
+  assert.equal(press(okOf(new Dialog())), true)
+})
+
+test('enter held on ok closes one notice, however long it is held', () => {
+  const first = new Dialog()
+  assert.equal(key(okOf(first)), true)
+  first.open = false
+  at += 1_500
+  assert.equal(key(new Part([]), true), true)
+  for (let n = 0; n < 40; n++) {
+    at += 40
+    assert.equal(key(okOf(new Dialog()), true), false)
+  }
+  at += 600
+  assert.equal(key(okOf(new Dialog())), true)
+})
+
+test('another key between two enters, and a click and then enter, are heard', () => {
+  const first = new Dialog()
+  key(okOf(first))
+  first.open = false
+  at += 100
+  key(okOf(new Dialog()), false, 'Tab')
+  assert.equal(key(okOf(new Dialog())), true)
+  at += 2_000
+  const next = new Dialog()
+  press(okOf(next))
+  next.open = false
+  at += 100
+  assert.equal(key(okOf(new Dialog())), true)
+})

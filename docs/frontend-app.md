@@ -193,6 +193,11 @@ half a second apart close two things. A finger that scrolled (`pointercancel`) o
 (`SLIP_PX`) with no click was no tap: the next tap is heard, also when that swipe opened or closed the sheet. A
 finger that slips further and still gives a click was a tap.
 
+Where notices come in turn, the next one opens with its ok under the pointer and with the focus. So a second press on
+ok within half a second, by mouse, finger, enter or space, does not reach the notice that opened under it, and a key
+held down closes one notice, however long it is held. This hangs on the ok of `ConfirmDialog` (`data-ok`), so it goes for
+every notice of the app. A click in another place, another key in between, and any press after half a second are heard.
+
 A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
 entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag
 with the sheets, so a sheet that closes with the press, or a second press, never adds a step. When the shown

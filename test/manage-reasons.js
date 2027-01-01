@@ -847,6 +847,7 @@ const listTold = async (it, when, reason = 'no list') => {
   same(await it.page.locator('#emote-error-dialog').evaluate((one) => [one.querySelector('#emote-error-dialog-icon') === null, one.querySelectorAll('h2 svg').length]), [true, 1], 'no large sign and the small one beside the heading');
   same(await it.page.locator('#emote-error-dialog').evaluate((one) => one.contains(document.activeElement)), true, 'the notice has the focus');
   same(await readersLine(it), [reason, null], 'the line for readers is not heard beside it');
+  await wait(NEXT_TAP_MS);
   await okay(it);
   await it.until(() => told(it), [], 'the notice of the list after ok');
   await wait(300);
@@ -2087,6 +2088,70 @@ add('emote notices in turn: a phone, a rename and then a delete of one emote wai
     [[CHANGE_FAILED, 'delete emote wave_0 third reason ok']]
   )
 );
+const twoNotices = {
+  emote: async (it) => {
+    if (!(await it.page.locator(PLUS).count())) await gridStands(it);
+    await toTop(it);
+    const wants = [await sendsRename(it, 'wave_0', 'sun'), await sendsDelete(it, 'wave_1')];
+    for (const [i, why] of ['first reason', 'second reason'].entries()) await refuses(it, wants[i], why);
+    return [EMOTE_NOTICE.rename, EMOTE_NOTICE.delete];
+  },
+  timeout: async (it) => {
+    it.at.sent.length = 0;
+    await liftsFail(it);
+    return LIFT_NOTICES;
+  }
+};
+const NO_DOUBLE_MS = 480;
+const PUSHES = {
+  'a click': ['pointerdown', (it, spot) => it.page.mouse.click(...spot)],
+  enter: ['keydown', (it) => it.page.keyboard.press('Enter')],
+  space: ['keydown', (it) => it.page.keyboard.press('Space')]
+};
+const pushTwice = async (it, [heard, push], ms) => {
+  await wait(NEXT_TAP_MS);
+  const { x, y, width, height } = await it.page.locator('dialog[open][id$=error-dialog] [id$=-ok]').boundingBox();
+  await it.page.evaluate((type) => {
+    window.pushedAt = [];
+    window.addEventListener(type, (e) => window.pushedAt.push(e.timeStamp), true);
+  }, heard);
+  const spot = [x + width / 2, y + height / 2];
+  await push(it, spot);
+  await it.page.waitForFunction((after) => performance.now() - window.pushedAt[0] >= after, ms, { polling: 5 });
+  await push(it, spot);
+  await wait(NEXT_TAP_MS);
+  return it.page.evaluate(() => window.pushedAt[1] - window.pushedAt[0]);
+};
+for (const [what, size] of [['emote', { ...LOW_PHONE, touch: false }], ['timeout', { owner: true, touch: false }]]) {
+  for (const [by, push] of Object.entries(PUSHES))
+    add(`${what} notices in turn: a computer, ${by} on ok and another 10, 125 and 410 ms later leave the second notice open, 710 ms later closes it`, size, async (it) => {
+      for (const ms of [10, 125, 410, 710])
+        for (let tries = 1; ; tries += 1) {
+          const [, second] = await twoNotices[what](it);
+          const gap = await pushTwice(it, push, ms);
+          const left = await notices(it);
+          if (left.length) await it.press('dialog[open][id$=error-dialog] [id$=-ok]');
+          await it.until(() => notices(it), [], 'no notice is left');
+          if (ms < NO_DOUBLE_MS && gap >= NO_DOUBLE_MS && tries < 6) continue;
+          same(left, ms < NO_DOUBLE_MS ? [second] : [], `the notices after two presses ${Math.round(gap)} ms apart`);
+          break;
+        }
+    });
+  add(`${what} notices in turn: a computer, enter held on ok closes one notice`, size, async (it) => {
+    const [, second] = await twoNotices[what](it);
+    await wait(NEXT_TAP_MS);
+    for (let i = 0; i < 20; i += 1) {
+      await it.page.keyboard.down('Enter');
+      await wait(40);
+    }
+    await it.page.keyboard.up('Enter');
+    await wait(300);
+    same(await notices(it), [second], 'the notices after enter was held');
+    await wait(NEXT_TAP_MS);
+    await it.page.keyboard.press('Enter');
+    await it.until(() => notices(it), [], 'the notices after another enter');
+  });
+}
 add('emote notices in turn: a phone, the open words fail again while a delete of that emote waits, the delete is told after ok', LOW_PHONE, async (it) => {
   await gridStands(it);
   const [one, gone, two] = [await sendsRename(it, 'wave_0', 'sun'), await sendsDelete(it, 'wave_0'), await sendsRename(it, 'wave_0', 'moon')];
