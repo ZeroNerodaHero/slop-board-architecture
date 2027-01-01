@@ -2068,8 +2068,8 @@ function rested(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDra
 
 function withTouched(draft: ChannelDraft, id: string): ChannelDraft {
   const { roles, lent, given = [], touched = [], emptied } = draft;
-  if (!lent) return draft;
   const others = (ids: string[]) => ids.filter((one) => one !== id);
+  if (!lent) return draft.cleared && draft.touched ? { ...draft, touched: [...others(touched), id] } : draft;
   return { ...draft, lent: others(lent), given: others(given), touched: [...others(touched), id], emptied: emptied && given.includes(id) && roles.includes(id) ? true : emptied };
 }
 

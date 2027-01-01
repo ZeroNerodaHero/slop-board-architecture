@@ -3315,6 +3315,25 @@ for (const by of ['the keys', 'the button']) {
   })
 }
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const [what, then, lights] of [['opens the channel', [], [true, true, false]], ['keeps it to another role', ['blue'], [true, true, false]]] as [string, string[], boolean[]][])
+    test(`a role another owner gave and took back is sent when it is ticked after everyone, and that owner ${what}, saved by ${by}`, async () => {
+      withThree({ roles: [] })
+      await openOne()
+      await press('channel-seers-everyone')
+      await press('channel-role-red')
+      await elsewhere({ roles: ['green'] })
+      await elsewhere({ roles: then })
+      await press('channel-role-green')
+      assert.deepEqual(lit('role-red', 'role-green', 'role-blue'), lights)
+      await save()
+      await pass(1000)
+      assert.deepEqual([...parts.at(-1)!.add].sort(), ['green', 'red'])
+      assert.deepEqual([[...seers.at(-1)!].sort(), inWindow()], [['green', 'red'], ''])
+    })
+}
+
 const LOST_REPEATS = [
   ['a role put in the place of the one she left', { roles: ['blue', 'red'] }, 2, 'blue', 'green'],
   ['a role beside hers in a hidden channel', { hidden: true }, 3, 'red', 'blue']
