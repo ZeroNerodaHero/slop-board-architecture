@@ -695,6 +695,15 @@ Every body is drawn by `NewsBody` (`news-text.tsx`, copied to the admin preview,
 each stretch between blank lines (`newsParts`), so only a blank line makes a gap. The parser gives `#` and `##` the same tag, so `newsParts`
 hands `##` on as `###`, which keeps the small mono heading apart from the big one.
 
+The pictures of a news stand under its words in rows of two, an odd last one alone over the full width
+(`NewsGallery`, its boxes from `galleryBoxes` in `gallery-boxes.ts`). Two in a row share the width by their shapes, so both are
+equally high. A row stops at `--gallery-tall` (40rem, 30rem on a phone, 13rem in the home preview) and then stays at the left.
+A box has the shape of its picture, except for extremes: beside another from 0.4 to 3 and never under a sixth of the row, alone
+from 0.15 to 8. Such a picture is shown whole in its box. The boxes come from the stored width and height, so nothing moves when the
+pictures load and a jump lands right. `news-pictures.tsx` adds the press that opens `MediaView`; the page
+loads the 816 copies, the home preview the 320 ones. The kept copy of the news (`last-news.ts`) holds fewer pictures when they do
+not fit.
+
 ## `frontend/src/app/home/news-jump.ts`
 
 One news has no page of its own. Its link is `/news#<slug>` (`newsPath`): all news, scrolled to that one. An older

@@ -217,6 +217,7 @@ export function Modal({
   busy = false,
   wide = false,
   size = wide ? 'w-[min(30rem,calc(100vw-2rem))]' : 'w-[min(24rem,calc(100vw-2rem))]',
+  pinned = false,
   onClose,
   footer,
   children
@@ -227,6 +228,7 @@ export function Modal({
   busy?: boolean;
   wide?: boolean;
   size?: string;
+  pinned?: boolean;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
@@ -242,17 +244,17 @@ export function Modal({
         e.preventDefault();
         if (!busy) onClose();
       }}
-      className={cn('focus-visible:outline-none', size, SHEET)}
+      className={cn('focus-visible:outline-none', size, SHEET, pinned && 'overflow-hidden')}
     >
-      <div className="relative flex flex-col gap-4 p-4 max-md:gap-5 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]">
+      <div className={cn('relative flex flex-col gap-4 p-4 max-md:gap-5 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]', pinned && 'max-h-[calc(100dvh-2.5rem)] max-md:gap-3')}>
         <h2 id={`${id}-title`} className="border-l-2 border-primaryBlue pl-2 pr-12 text-sm font-semibold leading-5 max-md:pt-3">
           {heading}
         </h2>
         <button id={`${id}-close`} type="button" aria-label="close" disabled={busy} onClick={onClose} className={CLOSE}>
           <RiCloseLine aria-hidden size={16} />
         </button>
-        <div className={MODAL_BODY}>{children}</div>
-        {footer && <div className="flex justify-end gap-2 max-md:[&>*]:flex-1">{footer}</div>}
+        <div className={cn(MODAL_BODY, pinned && '-mx-4 block min-h-0 flex-1 overflow-y-auto overscroll-contain px-4')}>{children}</div>
+        {footer && <div className={cn('flex justify-end gap-2', pinned ? 'flex-wrap items-center max-md:[&>button]:flex-1' : 'max-md:[&>*]:flex-1')}>{footer}</div>}
       </div>
     </dialog>
   );

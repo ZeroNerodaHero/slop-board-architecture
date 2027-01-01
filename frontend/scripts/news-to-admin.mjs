@@ -3,6 +3,8 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SHARED = [
+  'app/home/gallery-boxes.ts',
+  'app/home/news-gallery.tsx',
   'app/home/news-text.tsx',
   'infra/about-letters.ts',
   'infra/font-arrivals.ts',

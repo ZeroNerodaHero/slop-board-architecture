@@ -34,12 +34,13 @@ export const NewsBody = memo(function NewsBody({ body }: { body: string }) {
   )
 })
 
-export function NewsCard({ heading, age, body }: { heading: ReactNode; age: ReactNode; body: string }) {
+export function NewsCard({ heading, age, body, children }: { heading: ReactNode; age: ReactNode; body: string; children?: ReactNode }) {
   return (
     <article className="relative px-4 pb-4 pt-3 text-left">
       <div className="font-code text-xs leading-5 text-textTertiary">{age}</div>
       <h2 className="truncate text-[1.0625rem] font-semibold leading-[44px] text-textPrimary">{heading}</h2>
       <NewsBody body={body} />
+      {children}
     </article>
   )
 }

@@ -82,6 +82,7 @@ pub(crate) async fn sweep(s: AppState) {
         if !lease(&s).await {
             continue;
         }
+        crate::news_pictures::sweep(&s).await;
         let store = &s.s3;
         match sweep_once(&s.db, UNPOSTED_SECS, |key: String| async move { s3::delete(store, &key).await }).await {
             Ok(swept) if swept.total() == 0 => {}

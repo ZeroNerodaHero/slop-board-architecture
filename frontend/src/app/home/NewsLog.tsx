@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 
 import { useNewsJump } from '@/app/home/news-jump'
 import { byMonth, newsAgo, newsDay, newsMoment } from '@/app/home/news-log'
+import { NewsPictures } from '@/app/home/news-pictures'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
 import type { SiteNewsPost } from '@/contracts/get-site-news'
@@ -69,6 +70,7 @@ export function NewsRow({ post, first, now }: { post: SiteNewsPost; first: boole
         </Link>
       </h2>
       <NewsBody body={post.body} />
+      {!!post.images?.length && <NewsPictures pictures={post.images} className={post.body.trim() ? 'mt-3' : 'mt-1'} />}
     </NewsEntry>
   )
 }

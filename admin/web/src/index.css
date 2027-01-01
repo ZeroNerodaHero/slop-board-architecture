@@ -65,6 +65,7 @@
   --primary-color-hover: 110 160 255;
   --primary-stroke: 42 47 58;
   --secondary-stroke: 58 64 78;
+  --r-card: 12px;
 }
 
 body {

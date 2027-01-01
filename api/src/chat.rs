@@ -7370,7 +7370,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 found,
-                ["board_post_files.poster", "board_post_files.video_id", "board_post_images.image_id", "board_posts.audio_id", "board_posts.image_id", "chat_videos.poster"],
+                ["board_post_files.poster", "board_post_files.video_id", "board_post_images.image_id", "board_posts.audio_id", "board_posts.image_id", "chat_videos.poster", "site_news_images.image_id"],
                 "let_go.rs asks each of these before it deletes a file: add a new one there too"
             );
         }

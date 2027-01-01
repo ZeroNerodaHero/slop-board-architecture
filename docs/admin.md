@@ -83,7 +83,7 @@ api did not need a roll; it goes when the main api next changes for OAuth.
 badge, tag or owner name), 25 a page, exact name first, newest next. Rows carry `avatar` / `icon`
 (the epoch the picture changed, or null); the page loads them from the main site's
 `/api/users/<name>/avatar?v=` and `/api/groups/<name>/icon?v=` (the admin CSP allows
-`img-src https://nodentity.xyz`). A user with no picture gets the same generated face the main site
+`img-src https://nodentity.xyz`; `blob:` is for a news picture that is still going up). A user with no picture gets the same generated face the main site
 draws (`admin/web/src/generated-face.ts` and `avatar-data.ts`, copied from `frontend/`); a group with no
 icon gets its badge on its color. The user page shows a face in the header and group icons on each group row.
 
@@ -225,10 +225,23 @@ visitor through it. `admin/web/src/site/` holds exact copies of the files both n
 are admin's own. After a change to one of the copied files run
 `node frontend/scripts/news-to-admin.mjs`; `frontend/tests/news-markdown.test.ts` fails until then.
 
+Under both stands `images` (`NewsImages.tsx`): the pictures of the news as tiles in the arrangement of the site, with a `+`
+at the end. They come by the `+`, by dropping files anywhere on the window or by pasting, 10 at most, and go up at
+once, three at a time. A tile is dragged by its handle, or moved with space and the arrow keys. `save` is off while one goes up or
+has failed; a failed one says why and is tried again or removed. Leaving the window without saving leaves its new
+pictures to the clean-up of the main api. The arrangement is `galleryBoxes` (`gallery-boxes.ts`) and the preview draws the same
+`NewsGallery` as the site, both copied like `news-text.tsx`.
+
+The news window is `pinned` (`Modal` in `ui.tsx`): the title and the bottom row stay, the middle scrolls. `publish`, the error
+and the buttons share the bottom row, so an error takes no room of its own.
+
 The browser calls `/api/boards-admin/<tail>` on admin-api, which forwards to
 `${API_URL}/api/admin/<tail>` with `Authorization: Bearer ${OPS_TOKEN}` and `x-admin-actor`
 (`admin/api/src/boards.rs`). The main api lets that bearer in when it equals its own `OPS_TOKEN`
 (`api/src/debug.rs` `is_admin`). Writes go to the admin log as `boards.<method>` before they are sent.
+A body may have 64 KB. Only `POST /api/boards-admin/news-images` takes more: the raw bytes of one picture, 10 MB, from
+an editor (`add_picture`). Its line in the log has the size and the type, never the picture. `GET
+/api/boards-admin/news-images/<id>` shows an editor a picture that is not public yet, and the browser keeps it for 10 minutes.
 
 Wiring, in the `.env` that `./scripts/deploy.sh admin` reads:
 

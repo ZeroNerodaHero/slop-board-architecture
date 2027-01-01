@@ -2,16 +2,22 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::audit::{line, OUTCOME};
 use crate::cap::unlogged;
+use crate::github::Editor;
 use crate::{private, App, Refusal};
 
-const ROOTS: &[&str] = &["boards", "board-bans", "board-order", "board-uploads", "news"];
+const ROOTS: &[&str] = &["boards", "board-bans", "board-order", "board-uploads", "news", NEWS_IMAGES];
+const NEWS_IMAGES: &str = "news-images";
+const BODY_MOST: usize = 64 * 1024;
+const PICTURE_MOST: usize = 10 * 1024 * 1024;
+const PICTURE_TIME: Duration = Duration::from_secs(60);
+const KEPT_BY_THE_BROWSER: HeaderValue = HeaderValue::from_static("private, max-age=600");
 
 #[derive(Clone)]
 pub(crate) struct Client {
@@ -97,53 +103,95 @@ pub(crate) fn outcome(actor: &str, headers: &HeaderMap, attempt: Uuid, status: O
 }
 
 pub(crate) async fn proxy(State(app): State<App>, headers: HeaderMap, Path(tail): Path<String>, req: Request) -> Result<Response, Refusal> {
-    let editor = crate::github::editor(&app, &headers).await?;
-    if app.boards.missing().is_some() {
-        return Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, "boards are not wired", "retry"));
-    }
+    let editor = wired_editor(&app, &headers).await?;
     let (parts, body) = req.into_parts();
     let query = parts.uri.query().unwrap_or("");
     if !path_ok(&tail) || !query_ok(query) {
         return Err(Refusal(StatusCode::NOT_FOUND, "no such route", "route"));
     }
-    let bytes = axum::body::to_bytes(body, 64 * 1024).await.map_err(|_| Refusal(StatusCode::BAD_REQUEST, "body too big", "smaller"))?;
+    let bytes = axum::body::to_bytes(body, BODY_MOST).await.map_err(|_| Refusal(StatusCode::BAD_REQUEST, "body too big", "smaller"))?;
     let mut forward = app.boards.http.request(parts.method.clone(), format!("{}/api/admin/{tail}{}{query}", app.boards.base, if query.is_empty() { "" } else { "?" })).bearer_auth(&app.boards.token).header("x-admin-actor", editor.actor());
     if !bytes.is_empty() {
         forward = forward.header(header::CONTENT_TYPE, "application/json").body(bytes.clone());
     }
+    if parts.method == Method::GET {
+        let picture = tail.split('/').next() == Some(NEWS_IMAGES);
+        return answered(forward.send().await, picture).await;
+    }
+    let said = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+    audited(&app, &headers, &editor, &parts.method, &tail, said, forward).await
+}
+
+pub(crate) async fn add_picture(State(app): State<App>, headers: HeaderMap, body: Body) -> Result<Response, Refusal> {
+    let editor = wired_editor(&app, &headers).await?;
+    let bytes = axum::body::to_bytes(body, PICTURE_MOST).await.map_err(|_| Refusal(StatusCode::PAYLOAD_TOO_LARGE, "picture too big. 10 mb at most", "smaller"))?;
+    let said = json!({ "bytes": bytes.len(), "type": picture_type(&bytes) });
+    let forward = app
+        .boards
+        .http
+        .post(format!("{}/api/admin/{NEWS_IMAGES}", app.boards.base))
+        .timeout(PICTURE_TIME)
+        .bearer_auth(&app.boards.token)
+        .header("x-admin-actor", editor.actor())
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(bytes);
+    audited(&app, &headers, &editor, &Method::POST, NEWS_IMAGES, said, forward).await
+}
+
+fn picture_type(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xff, 0xd8, 0xff, ..] => "jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        _ => "unknown",
+    }
+}
+
+async fn wired_editor(app: &App, headers: &HeaderMap) -> Result<Editor, Refusal> {
+    let editor = crate::github::editor(app, headers).await?;
+    if app.boards.missing().is_some() {
+        return Err(Refusal(StatusCode::SERVICE_UNAVAILABLE, "boards are not wired", "retry"));
+    }
+    Ok(editor)
+}
+
+async fn audited(app: &App, headers: &HeaderMap, editor: &Editor, method: &Method, tail: &str, said: Value, forward: reqwest::RequestBuilder) -> Result<Response, Refusal> {
     let attempt = Uuid::from_u128(rand::random());
-    if parts.method != Method::GET {
-        let mut entry = line(&editor.actor(), &headers, &format!("boards.{}", parts.method.as_str().to_ascii_lowercase()));
-        editor.stamp(&mut entry);
-        entry["path"] = json!(tail);
-        entry["body"] = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
-        entry["ref"] = json!(attempt);
-        if let Err(e) = app.audit.write(&entry).await {
-            log::error!("audit: could not write {entry}, so the board change stays undone: {e}");
-            return Err(unlogged());
-        }
+    let mut entry = line(&editor.actor(), headers, &format!("boards.{}", method.as_str().to_ascii_lowercase()));
+    editor.stamp(&mut entry);
+    entry["path"] = json!(tail);
+    entry["body"] = said;
+    entry["ref"] = json!(attempt);
+    if let Err(e) = app.audit.write(&entry).await {
+        log::error!("audit: could not write {entry}, so the board change stays undone: {e}");
+        return Err(unlogged());
     }
     let answer = forward.send().await;
-    if parts.method != Method::GET {
-        let status = answer.as_ref().ok().map(|res| res.status());
-        app.audit.try_write(&outcome(&editor.actor(), &headers, attempt, status)).await;
-    }
-    let res = answer.map_err(|e| {
+    let status = answer.as_ref().ok().map(|res| res.status());
+    app.audit.try_write(&outcome(&editor.actor(), headers, attempt, status)).await;
+    answered(answer, false).await
+}
+
+async fn answered(answer: reqwest::Result<reqwest::Response>, kept: bool) -> Result<Response, Refusal> {
+    let lost = |e: reqwest::Error| {
         log::warn!("boards proxy: {e}");
         Refusal(StatusCode::BAD_GATEWAY, "api did not answer", "retry")
-    })?;
+    };
+    let res = answer.map_err(lost)?;
     let status = passed(res.status())?;
     let content_type = res.headers().get(header::CONTENT_TYPE).cloned();
-    let bytes = res.bytes().await.map_err(|e| {
-        log::warn!("boards proxy: {e}");
-        Refusal(StatusCode::BAD_GATEWAY, "api did not answer", "retry")
-    })?;
+    let bytes = res.bytes().await.map_err(lost)?;
     let mut out = Response::new(Body::from(bytes));
     *out.status_mut() = status;
     if let Some(ct) = content_type {
         out.headers_mut().insert(header::CONTENT_TYPE, ct);
     }
-    Ok(private(out))
+    let mut out = private(out);
+    if kept && status == StatusCode::OK {
+        out.headers_mut().insert(header::CACHE_CONTROL, KEPT_BY_THE_BROWSER);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -183,6 +231,78 @@ mod tests {
         assert_eq!(row["failed"], true);
     }
 
+    #[tokio::test]
+    async fn a_news_picture_has_a_route_of_its_own() {
+        use axum::routing::{any, get, post};
+        let took = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(usize, String)>::new()));
+        let seen = took.clone();
+        let api = axum::Router::new()
+            .route(
+                "/api/admin/news-images",
+                post(|h: HeaderMap, body: axum::body::Bytes| async move {
+                    seen.lock().unwrap().push((body.len(), h["x-admin-actor"].to_str().unwrap().to_owned()));
+                    if body.ends_with(b"bad") {
+                        (StatusCode::UNPROCESSABLE_ENTITY, r#"{"error":"image was refused"}"#)
+                    } else {
+                        (StatusCode::CREATED, r#"{"id":"one"}"#)
+                    }
+                })
+                .layer(axum::extract::DefaultBodyLimit::disable()),
+            )
+            .route("/api/admin/news-images/{id}", get(|| async { ([(header::CONTENT_TYPE, "image/webp")], "picture") }))
+            .route("/api/admin/news", get(|| async { "{}" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+
+        let (mut app, dir) = crate::test_app();
+        app.boards = Client { base: to, token: "t".repeat(16), http: reqwest::Client::new() };
+        let billy = owner(&app).await;
+        add(&app, &billy, "pl-viewer", Some("pl-viewer-password-1"), Level::View, Level::View).await.unwrap();
+        add(&app, &billy, "pl-editor", Some("pl-editor-password-1"), Level::Edit, Level::View).await.unwrap();
+        let viewer = account_session(&app, "pl-viewer", "pl-viewer-password-1").await.unwrap();
+        let editor = account_session(&app, "pl-editor", "pl-editor-password-1").await.unwrap();
+
+        let routes = axum::Router::new().route("/api/boards-admin/news-images", post(add_picture)).route("/api/boards-admin/{*rest}", any(proxy)).with_state(app);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/boards-admin", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let http = reqwest::Client::new();
+        let sends = |h: &HeaderMap, path: &str, bytes: Vec<u8>| http.post(format!("{base}/{path}")).headers(h.clone()).body(bytes).send();
+        let png = |len: usize, end: &[u8]| [b"\x89PNG\r\n\x1a\n".to_vec(), vec![7; len - 8 - end.len()], end.to_vec()].concat();
+        let audit = || std::fs::read_to_string(dir.join("actions.jsonl")).unwrap_or_default();
+
+        for stranger in [&HeaderMap::new(), &viewer] {
+            assert_eq!(sends(stranger, "news-images", png(64, b"")).await.unwrap().status(), StatusCode::FORBIDDEN);
+        }
+        let big = sends(&editor, "news-images", png(PICTURE_MOST + 1, b"")).await.unwrap();
+        assert_eq!((big.status(), big.json::<Value>().await.unwrap()["error"].as_str()), (StatusCode::PAYLOAD_TOO_LARGE, Some("picture too big. 10 mb at most")));
+        assert!(took.lock().unwrap().is_empty() && !audit().contains("boards.post"), "nothing of a refused one goes on");
+
+        assert_eq!(sends(&editor, "news-images", png(PICTURE_MOST, b"")).await.unwrap().status(), StatusCode::CREATED);
+        assert_eq!(*took.lock().unwrap(), [(PICTURE_MOST, "pl-editor".to_owned())]);
+        let lines: Vec<Value> = audit().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let entry = lines.iter().find(|l| l["action"] == "boards.post").unwrap();
+        assert_eq!((&entry["path"], &entry["body"]), (&json!("news-images"), &json!({ "bytes": PICTURE_MOST, "type": "png" })));
+        assert!(audit().len() < 16 * 1024, "the audit list never holds the picture");
+
+        let refused = sends(&editor, "news-images", png(64, b"bad")).await.unwrap();
+        assert_eq!((refused.status(), refused.json::<Value>().await.unwrap()["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("image was refused")));
+        assert_eq!(sends(&editor, "news", vec![b' '; BODY_MOST + 1]).await.unwrap().status(), StatusCode::BAD_REQUEST, "the small limit stays for the rest");
+
+        let reads = |path: &str| http.get(format!("{base}/{path}")).headers(editor.clone()).send();
+        let picture = reads("news-images/one").await.unwrap();
+        assert_eq!((&picture.headers()[header::CACHE_CONTROL], &picture.headers()[header::CONTENT_TYPE]), (&KEPT_BY_THE_BROWSER, &HeaderValue::from_static("image/webp")));
+        assert_eq!(reads("news").await.unwrap().headers()[header::CACHE_CONTROL], "private, no-store");
+    }
+
+    #[test]
+    fn a_picture_type_is_read_from_its_bytes() {
+        for (bytes, kind) in [(&b"\x89PNG\r\n"[..], "png"), (b"\xff\xd8\xff\xe0", "jpeg"), (b"GIF89a", "gif"), (b"RIFF1234WEBPVP8 ", "webp"), (b"RIFF1234WAVE", "unknown"), (b"", "unknown")] {
+            assert_eq!(picture_type(bytes), kind);
+        }
+    }
+
     #[test]
     fn an_outcome_names_its_attempt_and_the_api_answer() {
         let attempt = Uuid::from_u128(rand::random());
@@ -193,7 +313,7 @@ mod tests {
 
     #[test]
     fn only_board_admin_paths_pass() {
-        for ok in ["boards", "boards/tech/threads", "boards/tech/threads/linux-fan-k3x9q2/posts", "board-bans/5f0c-11", "board-order", "board-uploads", "news/0b9e"] {
+        for ok in ["boards", "boards/tech/threads", "boards/tech/threads/linux-fan-k3x9q2/posts", "board-bans/5f0c-11", "board-order", "board-uploads", "news/0b9e", "news-images/0b9e-11"] {
             assert!(path_ok(ok), "{ok}");
         }
         for bad in ["", "debug", "boards/../debug", "boards/./x", "boards//x", "boards/", "news/a.b", "boardsx", "users/1", "boards/%2e%2e"] {

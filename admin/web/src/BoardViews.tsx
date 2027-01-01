@@ -4,6 +4,7 @@ import { type BoardBan, deleteNews, liftBan, listBans, listNews, type NewsItem }
 import { exact } from './audit-words';
 import { Bar, byId, clip, List, More, ROW, useAsk, usePaged, When } from './board-kit';
 import { BanForm, NewsForm } from './BoardForms';
+import { NewsImageCount } from './NewsImages';
 import { Button, Chip, Tooltip } from './ui';
 
 const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`);
@@ -72,7 +73,10 @@ export function NewsView({ onRefused }: { onRefused: () => void }) {
         {news.rows?.map((n) => (
           <li key={n.id} className={ROW}>
             <span className="flex min-w-0 flex-col">
-              <span className="truncate font-semibold">{n.title}</span>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-semibold">{n.title}</span>
+                <NewsImageCount images={n.images} />
+              </span>
               <code className="truncate font-code text-xs text-textTertiary">{n.slug}</code>
             </span>
             <span className="flex h-6 shrink-0 items-center whitespace-nowrap max-md:basis-full md:w-24">{n.publishedAt === null ? <Chip>draft</Chip> : <Chip tone="green">published</Chip>}</span>

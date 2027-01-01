@@ -52,6 +52,7 @@ pub(crate) enum UploadKind {
     BoardVideo,
     BoardPdf,
     BoardText,
+    NewsImage,
 }
 
 impl UploadKind {
@@ -72,6 +73,7 @@ impl UploadKind {
             UploadKind::BoardVideo => "board_video",
             UploadKind::BoardPdf => "board_pdf",
             UploadKind::BoardText => "board_text",
+            UploadKind::NewsImage => "news_image",
         }
     }
 
@@ -100,7 +102,8 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
         | UploadKind::BoardCard
         | UploadKind::BoardVideo
         | UploadKind::BoardPdf
-        | UploadKind::BoardText => PUBLIC,
+        | UploadKind::BoardText
+        | UploadKind::NewsImage => PUBLIC,
         UploadKind::ChatImage | UploadKind::VideoPoster | UploadKind::ShieldImage | UploadKind::ShieldPoster | UploadKind::ShieldPreview => CHAT,
     }
 }
@@ -816,7 +819,7 @@ pub(crate) mod tests {
     #[test]
     fn every_public_kind_blocks_both() {
         use UploadKind::*;
-        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardCard, BoardVideo, BoardPdf, BoardText] {
+        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardCard, BoardVideo, BoardPdf, BoardText, NewsImage] {
             assert_eq!(policy(kind), Policy { block_sexual: true, block_graphic: true }, "{kind:?}");
         }
     }

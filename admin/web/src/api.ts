@@ -405,12 +405,20 @@ export interface NewsItem {
   publishedAt: number | null;
   actor: string;
   createdAt: number;
+  images?: NewsImage[];
+}
+
+export interface NewsImage {
+  id: string;
+  width: number;
+  height: number;
 }
 
 export interface NewsFields {
   title: string;
   body: string;
   publish: boolean;
+  images?: string[];
 }
 
 export interface BoardUpload {
@@ -452,6 +460,28 @@ export const listNews = (page: number) => boards<Page<NewsItem>>(`news?page=${pa
 export const addNews = (n: NewsFields & { slug: string }) => boardWrite<{ id: string }>('POST', 'news', n);
 export const patchNews = (id: string, n: Partial<NewsFields>) => boardWrite('PATCH', `news/${encodeURIComponent(id)}`, n);
 export const deleteNews = (id: string) => boardWrite('DELETE', `news/${encodeURIComponent(id)}`);
+export const newsImageUrl = (id: string) => `/api/boards-admin/news-images/${encodeURIComponent(id)}`;
+
+const sendPicture = (file: Blob, onProgress: (share: number) => void, signal: AbortSignal) =>
+  new Promise<NewsImage>((done, fail) => {
+    const ask = new XMLHttpRequest();
+    const lost = () => fail(new ApiError('upload failed', ask.status, null));
+    ask.open('POST', '/api/boards-admin/news-images');
+    ask.responseType = 'json';
+    ask.setRequestHeader('content-type', file.type || 'application/octet-stream');
+    ask.upload.onprogress = (e) => onProgress(e.lengthComputable ? e.loaded / e.total : 0);
+    ask.onload = () => {
+      const said = ask.response as (Partial<NewsImage> & { error?: string; need?: ApiError['need'] }) | null;
+      if (ask.status === 201 && said?.id && said.width && said.height) done({ id: said.id, width: said.width, height: said.height });
+      else fail(new ApiError(said?.error ?? fallbackError(ask.status), ask.status, said?.need ?? null));
+    };
+    ask.onerror = lost;
+    ask.onabort = lost;
+    signal.addEventListener('abort', () => ask.abort(), { once: true });
+    ask.send(file);
+  });
+
+export const addNewsImage = (file: Blob, onProgress: (share: number) => void, signal: AbortSignal) => audited(sendPicture(file, onProgress, signal));
 export const listUploads = (page: number) => boards<Page<BoardUpload>>(`board-uploads?page=${page}`);
 export const takeDownUpload = (id: string) => boardWrite('POST', `board-uploads/${encodeURIComponent(id)}/take-down`);
 export const boardImageUrl = (id: string) => `${MAIN_SITE}/api/chat-images/${encodeURIComponent(id)}?show=1`;

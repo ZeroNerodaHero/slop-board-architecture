@@ -81,6 +81,21 @@ test('the copy keeps what the first screen needs and no more', () => {
   for (const copy of [boardsCopy, threadsCopy, feedCopy, newsCopy, groupsCopy]) assert.ok(copy.read() !== null)
 })
 
+test('the copy of the news keeps its pictures, fewer when there are many, and never costs the words', () => {
+  const picture = (i: number) => ({ id: `0193c5a2-7c1e-7d10-9f2e-00000000000${i}`, src: `/api/chat-images/0193c5a2-7c1e-7d10-9f2e-00000000000${i}`, width: 1600, height: 900 })
+  const news = (count: number, body: string) => Array.from({ length: 8 }, (_, i) => ({ id: `n${i}`, slug: `n${i}`, title: 'news', body, publishedAt: NOW, ...(i % 2 ? { images: Array.from({ length: count }, (_, at) => picture(at)) } : {}) }))
+  const pictures = () => kept('news').posts.map((one: { images?: unknown[] }) => one.images?.length)
+  queryClient.setQueryData(['site-news'], { posts: news(3, 'short') })
+  hide()
+  assert.deepEqual(pictures(), [undefined, 3, undefined, 3, undefined, 3, undefined, 3])
+  queryClient.setQueryData(['site-news'], { posts: news(10, LONG) })
+  hide()
+  const [none, some] = pictures()
+  assert.ok(none === undefined && some > 0 && some < 10, `${some} pictures`)
+  assert.equal(kept('news').posts.length, 8)
+  assert.ok(kept('news').posts.every((one: { body: string }) => one.body.length === 300))
+})
+
 test('every board keeps its newest thread, its last spoken one and pictures, also a quiet board', () => {
   const quiet = [card('quiet', 5), card('quiet', 1)].map((one) => ({ ...one, replies: 0 }))
   const picked = pickCards({ tech: lists.tech, quiet } as unknown as Parameters<typeof pickCards>[0], 20)

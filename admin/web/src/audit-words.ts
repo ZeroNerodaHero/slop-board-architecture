@@ -21,6 +21,7 @@ const BOARD_WORDS: [string, RegExp, (slug: string, on: boolean) => string][] = [
   ['post', /^board-bans$/, () => 'banned'],
   ['delete', /^board-bans\/[^/]+$/, () => 'lifted ban'],
   ['post', /^news$/, () => 'added news'],
+  ['post', /^news-images$/, () => 'added news image'],
   ['patch', /^news\/[^/]+$/, () => 'edited news'],
   ['delete', /^news\/[^/]+$/, () => 'deleted news'],
   ['post', /^board-uploads\/[^/]+\/take-down$/, () => 'took down upload']

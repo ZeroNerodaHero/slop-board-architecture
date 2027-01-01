@@ -294,6 +294,7 @@ pub(crate) fn router(app: App) -> Router {
                 .route_layer(axum::middleware::from_fn(ipmod::bind_call)),
         )
         .route("/api/blog/{*rest}", any(blog::proxy))
+        .route("/api/boards-admin/news-images", post(boards::add_picture))
         .route("/api/boards-admin/{*rest}", any(boards::proxy))
         .with_state(app)
 }
