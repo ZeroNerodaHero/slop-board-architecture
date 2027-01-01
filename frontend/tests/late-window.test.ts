@@ -4639,6 +4639,7 @@ test('channel window: a press of both that is itself the last one stored tells i
   if (has(SHUT.edit)) await shutOne(SHUT.edit)
 })
 
+const GROUP_READ = /^GET \/api\/groups\/slop(\?|$)/
 const COOLDOWN_PUT = /^PUT .*\/cooldown$/
 const ROLES_PUT = /^PUT .*\/roles$/
 const pickAndSave = async (...ids: string[]) => {
@@ -4795,8 +4796,134 @@ for (const [what, first, second, next, sent] of [
     assert.deepEqual([puts, stage.shown, inWindow()], [sent, [], ''])
   })
 
+const overtakenBy = async (mine: string, theirs: ByOther, path: RegExp) => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave(mine)
+  byOther(theirs)
+  slow = GROUP_READ
+  lost = [path, () => {
+    lost = null
+    return says(409, { error: 'changed somewhere else', code: 'save_left' })
+  }]
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  puts.length = 0
+  parts.length = 0
+  return async () => {
+    const held = waits.splice(0)
+    assert.ok(held.length > 0, 'the group is read again')
+    slow = null
+    await goAll(held)
+  }
+}
+
+for (const hidden of [false, true])
+  test(`settings: a role another owner gave${hidden ? ' a hidden channel' : ''} is lit after changed somewhere else, and the next save leaves it`, async () => {
+    if (hidden) byOther({ hidden: true })
+    const read = await overtakenBy('channel-role-red', { roles: ['blue'], hidden: false }, ROLES_PUT)
+    await read()
+    assert.match(inWindow(), /changed somewhere else$/)
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+    await pickAndSave('channel-cooldown-30')
+    await pass(500)
+    assert.deepEqual([puts, seers], [['one/cooldown 30'], []])
+  })
+
+test('settings: a cooldown another owner gave is shown after changed somewhere else, and the next save leaves it', async () => {
+  const read = await overtakenBy('channel-cooldown-30', { cooldown: 60 }, COOLDOWN_PUT)
+  await read()
+  assert.deepEqual(lit('cooldown-0', 'cooldown-30', 'cooldown-60'), [false, false, true])
+  await pickAndSave('channel-role-red')
+  await pass(500)
+  assert.deepEqual(puts, ['one/roles ["red"]'])
+})
+
+for (const [what, id, sent, change, shown] of [
+  ['the same role picked again', 'channel-role-red', ['red'], { add: ['red'], remove: [] }, [false, true, false]],
+  ['everyone pressed', 'channel-seers-everyone', [], undefined, [true, false, false]]
+] as const)
+  test(`settings: ${what} after changed somewhere else, before the group is read, stays and is sent`, async () => {
+    const read = await overtakenBy('channel-role-red', { roles: ['blue'] }, ROLES_PUT)
+    await press(id)
+    await read()
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), shown)
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual([seers.at(-1), parts], [sent, [change]])
+  })
+
+test('settings: a cooldown sent at once and left for the one another owner gave shows that one, and a later save of the name leaves it', async () => {
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await pickAndSave('channel-cooldown-30')
+  lost = [/^PUT /, () => {
+    throw new TypeError('Failed to fetch')
+  }]
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  byOther({ cooldown: 60 })
+  slow = GROUP_READ
+  lost = [COOLDOWN_PUT, () => {
+    lost = null
+    return says(409, { error: 'changed somewhere else', code: 'save_left' })
+  }]
+  await goAll(waits.splice(0))
+  const read = waits.splice(0)
+  assert.ok(read.length > 0, 'the group is read again')
+  slow = null
+  room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name: 'news' } : one)) }
+  await goAll(read)
+  assert.deepEqual(lit('cooldown-0', 'cooldown-30', 'cooldown-60'), [false, false, true])
+  puts.length = 0
+  await nameAndSave('second')
+  await pass(500)
+  assert.deepEqual(puts, ['news "second"'])
+})
+
+test('settings: a cooldown saved before cancel and stored by the save sent at once does not overwrite a later one of another owner when the refused name is corrected', async () => {
+  const held = await carriedAtOnce(() => pickAndSave('channel-cooldown-30'), () => nameAndSave('second'))
+  lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
+  await goAll(held)
+  lost = null
+  await elsewhere({ cooldown: 60 })
+  puts.length = 0
+  await nameAndSave('third')
+  await pass(500)
+  assert.deepEqual([puts, stage.shown], [['one "third"'], []])
+})
+
+for (const known of [false, true] as const)
+  test(`settings: a role another owner adds while your own is taken away beside theirs stays after changed somewhere else${known ? ', once it is heard too' : ''}`, async () => {
+    room = { ...room, roles: [...room.roles, role('green')] }
+    const ends = await redTwice('answered')
+    await elsewhere({ roles: ['blue'], hidden: false })
+    await press('channel-role-red')
+    await submit('channel-name')
+    let asked = 0
+    lost = [/\/roles$/, () => {
+      asked += 1
+      if (asked === 1) {
+        byOther({ roles: ['red', 'blue'] })
+        return says(200, { channel: 'one', roles: ['blue', 'red'] })
+      }
+      byOther({ roles: ['red', 'blue', 'green'] })
+      return saveLeft()
+    }]
+    await ends()
+    lost = null
+    if (known) await elsewhere({ roles: ['red', 'blue', 'green'] })
+    assert.deepEqual([asked, lit('role-blue', 'role-green')], [2, [true, true]])
+    parts.length = 0
+    await pass(600)
+    await press('channel-role-red')
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual(parts.flatMap((part) => part?.remove ?? []).filter((id) => id !== 'red'), [])
+  })
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
-const GROUP_READ = /^GET \/api\/groups\/slop(\?|$)/
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
 test('channel window: a rename left unwritten is not told when nobody can say how a newer one of the window ended', async () => {
