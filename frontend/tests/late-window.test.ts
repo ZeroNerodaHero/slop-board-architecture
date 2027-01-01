@@ -10086,6 +10086,31 @@ test('settings: the old cooldown picked in the form opened again is sent althoug
   assert.deepEqual([puts.filter((one) => one.startsWith('one/cooldown')), stage.shown, inWindow()], [['one/cooldown 30', 'one/cooldown 0'], [], ''])
 })
 
+for (const atOnce of [false, true])
+  for (const [what, first] of [['everyone', 'channel-seers-everyone'], ['the last role taken off', 'channel-role-red']] as const)
+    for (const heardFirst of [false, true])
+      test(`settings: ${what} saved before cancel asks nothing of a form opened again and only renamed when another owner hides the channel${heardFirst ? ' before the answer' : ''}${atOnce ? ', sent at once' : ''}`, async () => {
+        const off = { roles: [], hidden: true }
+        byOther({ roles: ['red'] })
+        await openOne()
+        slow = /^PUT /
+        await pickAndSave(first)
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await nameAndSave('news')
+        if (heardFirst) await elsewhere(off)
+        if (atOnce) breaksOnce()
+        waits.splice(0)[0]!.go()
+        await pass(500)
+        byOther(off)
+        lost = [/\/roles$/, () => says(200, { channel: 'one', roles: [], hidden: true })]
+        await answeredInOrder()
+        await pass(500)
+        lost = null
+        await elsewhere(off)
+        assert.deepEqual([puts.at(-1), has('channel-name'), stage.shown, inWindow()], ['one "news"', false, [], ''])
+      })
+
 test('settings: everyone picked in the form opened again is sent although a role saved before cancel was sent at once', async () => {
   const held = await carriedAtOnce(() => pickAndSave('channel-role-red'), () => pickAndSave('channel-cooldown-30'))
   await pickAndSave('channel-role-blue')
