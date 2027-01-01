@@ -17882,7 +17882,7 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
     scrolled = true
     whats.length = 0
     await refusedNow()
-    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], 'channel cooldown', '#two name not saved: name taken; #one cooldown not saved: not allowed'])
+    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], '#one cooldown', '#two name not saved: name taken; #one cooldown not saved: not allowed'])
   })
 
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)

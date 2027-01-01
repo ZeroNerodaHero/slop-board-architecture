@@ -153,7 +153,7 @@ export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sig
     const more = withParts(left, withPart(parts, next));
     const after = told(more, { ...at.line, unsaved: more.line.unsaved }, 'unsaved', sights.line);
     const hasMoved = at !== now && left.where.unsaved !== 'notice';
-    return after.where.unsaved === 'notice' && (hasMoved || left.unread) ? { ...after, unread: joined(left.unread ?? null, next) } : after;
+    return after.where.unsaved === 'notice' && (hasMoved || at.unread) ? { ...after, unread: joined(left.unread ?? null, next) } : after;
   }
   const noticed = !sights.form || at.form?.where === 'notice';
   return { ...withParts(left, parts), where: at.where, quiet: at.quiet, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line', quiet: !sights.form } };
@@ -214,7 +214,8 @@ export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {
 
 export function noticeOf({ line, where, form, errorInForm, unread }: Told, phone: boolean): Refusal {
   const isUp = (at: Place | undefined) => at === 'notice' || (phone && at === 'line');
-  const unsaved = isUp(where.unsaved) ? ((!phone && unread) || line.unsaved) : null;
+  const news = !phone && unread && (line.unsaved?.named ? named(unread) : unread);
+  const unsaved = isUp(where.unsaved) ? news || line.unsaved : null;
   const error = isUp(where.error) ? line.error : null;
   return { error: error ?? (errorInForm && isUp(errorInForm.where) ? errorInForm.error : null), unsaved: form && isUp(form.where) ? joined(unsaved, form.unsaved) : unsaved };
 }
