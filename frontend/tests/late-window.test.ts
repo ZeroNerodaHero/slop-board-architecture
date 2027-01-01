@@ -1746,6 +1746,27 @@ for (const answer of ['everyone', 'role-blue'])
     assert.deepEqual([puts, has('channel-name')], [[answer === 'everyone' ? 'one/roles []' : 'one/roles ["red","blue"]'], false])
   })
 
+for (const by of ['the keys', 'the button'])
+  for (const answer of ['everyone', 'role-blue'])
+    test(`a channel another owner hid after a role was stored and taken back asks at the next save by ${by}, and ${answer} picked then is sent`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      await openOne()
+      await press('channel-role-red')
+      await saveKey()
+      await elsewhere({ roles: ['red'] })
+      await press('channel-role-red')
+      await elsewhere({ roles: [], hidden: true })
+      puts.length = 0
+      assert.equal(keys.save!.dirty, true)
+      await save()
+      assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], [[], true, [false, false, false]])
+      assert.match(inWindow(), /pick everyone or a role$/)
+      await pass(600)
+      await press(answer === 'everyone' ? 'channel-seers-everyone' : 'channel-role-blue')
+      await save()
+      assert.deepEqual([puts, by === 'the keys' ? keys.save!.dirty : has('channel-name')], [[answer === 'everyone' ? 'one/roles []' : 'one/roles ["blue"]'], false])
+    })
+
 test('a channel another owner hid after a role was saved and taken back is not opened when both saves are sent at once, nor by a name saved after them', async () => {
   await openOne()
   slow = /^PUT /

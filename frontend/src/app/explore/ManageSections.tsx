@@ -1576,7 +1576,7 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' |
   const isAnswer = open.picked?.seers === true || (open.picked?.seers === 'shown' && cleanName(open.name) === item.name && (isVoice(item) || !cooldownOwed(open, item)));
   if (wanted !== 'hidden') return seersChanged(open) || (isAnswer && (mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted) || takenBackIds(open, roles).length > 0)) ? 'send' : null;
   if (!open.picked?.seers) return null;
-  if (item.hidden) return open.tried.seers.length > 0 ? 'pick' : null;
+  if (item.hidden) return open.tried.seers.length > 0 || (open.hidSince && open.was.roles.length > 0) ? 'pick' : null;
   if (roles.length === 0) return !open.was.hidden || open.tried.seers.length > 0 ? 'pick' : null;
   if (open.was.theirs && roles.some((id) => open.was.roles.includes(id))) return 'pick';
   const others = seersSent(open, room, item).length;
