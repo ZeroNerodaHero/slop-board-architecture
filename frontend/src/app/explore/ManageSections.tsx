@@ -1657,7 +1657,7 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
 }
 
 function hiddenSince(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
-  if (item.hidden) return draft.picked?.seers && draft.roles.length > 0 && !draft.closed ? { ...draft, closed: true, hidSince: true } : draft;
+  if (item.hidden) return draft.picked?.seers && !draft.opened && !draft.closed ? { ...draft, closed: true, hidSince: true } : draft;
   return draft.hidSince && draft.tried.seers.length === 0 && keptIds(room, item).length === 0 ? { ...draft, closed: false, hidSince: false } : draft;
 }
 
@@ -1982,7 +1982,15 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
     const keptBack = unsent.filter((field) => !landed.includes(field));
     const isLanded = (field: 'seers' | 'cooldown') => landed.includes(field) && !carried(field);
-    const formRoles = (roles: string[]) => (carried('seers') ? roles : open.roles);
+    const takenOff = open.roles.filter((id) => keptIds(live, item).length > 0 && !keptIds(live, item).includes(id));
+    const formRoles = (roles: string[]) => {
+      if (carried('seers')) return roles;
+      if (open.roles.length === 0 || (at.seers === before.length && owed.seers?.change)) return open.roles;
+      if (at.seers === before.length) return [...new Set([...roles, ...takenOff])];
+      const stored = channelOf(roomNow(room).channels, open);
+      const kept = stored ? keptIds(roomNow(room), stored) : roles;
+      return open.roles.some((id) => kept.includes(id)) ? roles : roles.filter((id) => kept.includes(id));
+    };
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
     last.current = null;
@@ -2051,7 +2059,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (!seers) return isLanded('seers') ? withSeers(next, open.roles, open.roles) : next;
         if (seersEnd.status === 'fulfilled') return withSeers(next, formRoles(seers.roles), open.roles, unlit);
         if (unlit && !carried('seers')) return next;
-        return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(formRoles(seers.roles)), seersEnd) } };
+        return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
       });
       if (asks) showKept(open);
       if (left.length > 0) showStored(open, left);

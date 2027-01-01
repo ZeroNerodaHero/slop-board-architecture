@@ -1725,6 +1725,45 @@ for (const [when, at] of Object.entries(HID))
     assert.match(inWindow(), /pick everyone or a role$/)
   })
 
+for (const answer of ['everyone', 'role-blue'])
+  test(`a channel another owner hid after a role was saved and taken back is not opened by the next save, which asks, and ${answer} picked then is sent`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-role-red')
+    await press('channel-role-red')
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+    await elsewhere({ roles: [], hidden: true })
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [false, false])
+    await submit('channel-name')
+    byOther({ roles: ['red'], hidden: false })
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red')], [['one/roles ["red"]'], true, [false, true]])
+    assert.match(inWindow(), /pick everyone or a role$/)
+    await pass(600)
+    puts.length = 0
+    await press(answer === 'everyone' ? 'channel-seers-everyone' : 'channel-role-blue')
+    await submit('channel-name')
+    assert.deepEqual([puts, has('channel-name')], [[answer === 'everyone' ? 'one/roles []' : 'one/roles ["red","blue"]'], false])
+  })
+
+test('a channel another owner hid after a role was saved and taken back is not opened when both saves are sent at once, nor by a name saved after them', async () => {
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await saveKey()
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  await saveKey()
+  breaksOnce()
+  await answerAll()
+  await pass(600)
+  type('channel-name', 'news')
+  await saveKey()
+  await pass(600)
+  assert.deepEqual([puts.filter((put) => put.endsWith('roles []')), lit('seers-everyone', 'role-red')], [[], [false, false]])
+  assert.match(inWindow(), /pick everyone or a role$/)
+})
+
 for (const saves of [false, true])
   test(`a channel hidden while its form was open and opened to everyone again is not asked about when a role is ${saves ? 'saved, and another' : ''} picked and taken back`, async () => {
     await openOne()
@@ -2334,6 +2373,142 @@ for (const [heardRole, roles] of [['not heard', ['blue', 'green']], ['heard too'
       }
       assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name'), inWindow()], ['one/roles ["blue","green"]', { add: [], remove: ['red'] }, false, ''])
     })
+
+const LEFT_BEHIND: [string, ByOther, () => Promise<void>, (role: { roles: string[]; add?: string[]; remove?: string[] }) => boolean][] = [
+  ['everyone saved and replaced by the role that was there', { roles: ['blue'] }, async () => {
+    await press('channel-seers-everyone')
+    await elsewhere({ roles: ['blue', 'green'] })
+    slow = /^PUT /
+    await saveKey()
+    await press('channel-role-blue')
+    await saveKey()
+  }, ({ roles }) => roles.includes('blue')],
+  ['a role saved and taken back after another owner opened the channel', { hidden: true }, async () => {
+    await elsewhere({ roles: ['blue'], hidden: false })
+    slow = /^PUT /
+    await press('channel-role-red')
+    await saveKey()
+    await elsewhere({ roles: [] })
+    await press('channel-role-red')
+    await saveKey()
+  }, ({ add, remove }) => remove?.includes('red') === true && add?.includes('blue') === true],
+  ['a role taken away, saved and given back beside a new one of another owner', { roles: ['blue', 'red'] }, async () => {
+    slow = /^PUT /
+    await press('channel-role-blue')
+    await saveKey()
+    await elsewhere({ roles: ['blue', 'red', 'green'] })
+    await press('channel-role-blue')
+    await saveKey()
+  }, ({ add }) => add?.includes('blue') === true],
+  ["a role swapped behind an everyone from before cancel, beside another owner's", { roles: ['red', 'green'] }, async () => {
+    slow = /^PUT /
+    await pickAndSave('channel-seers-everyone')
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await press('channel-role-red')
+    await press('channel-role-blue')
+    await saveKey()
+  }, ({ roles }) => roles.includes('green') && roles.includes('blue')]
+]
+for (const [what, starts, goes, isRight] of LEFT_BEHIND)
+  test(`what is lit counts as stored only when it was sent: ${what}, the connection breaks, and one more save puts right what an older one left`, async () => {
+    room = { ...room, roles: [...room.roles, role('green')] }
+    byOther(starts)
+    await openOne()
+    await goes()
+    breaksOnce()
+    await answerAll()
+    if (keys.save!.dirty) await saveKey()
+    await pass(1000)
+    const sent = puts.filter((put) => put.includes('/roles'))
+    assert.equal(isRight({ roles: JSON.parse(sent.at(-1)!.split(' ')[1]!), ...parts.at(-1) }), true, sent.join(', '))
+  })
+
+test('a name saved after two roles taken back while the connection broke does not open the channel another owner kept to one of them', async () => {
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['red'] })
+  await saveKey()
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await saveKey()
+  breaksOnce()
+  await answerAll()
+  slow = null
+  puts.length = 0
+  await nameAndSave('news')
+  await pass(1000)
+  assert.deepEqual(puts, ['one "news"'])
+})
+
+test('a role another owner took off while an everyone from before cancel was on its way does not come back with a name', async () => {
+  room = { ...room, roles: [...room.roles, role('green')] }
+  byOther({ roles: ['red', 'green'] })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-seers-everyone')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['red'] })
+  await saveKey()
+  breaksOnce()
+  await answerAll()
+  slow = null
+  await elsewhere({ roles: ['blue'] })
+  puts.length = 0
+  await nameAndSave('news')
+  await pass(1000)
+  assert.deepEqual(puts, ['one "news"'])
+})
+
+test('a role another owner took off is not given back with the role an older save took away', async () => {
+  room = { ...room, roles: [...room.roles, role('green')] }
+  byOther({ roles: ['blue', 'red', 'green'] })
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-blue')
+  await saveKey()
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['blue', 'red'] })
+  await saveKey()
+  breaksOnce()
+  await answerAll()
+  slow = null
+  parts.length = 0
+  await nameAndSave('news')
+  await pass(1000)
+  assert.deepEqual(parts.map((part) => part?.add), [['blue']])
+})
+
+test('a role another owner took off after two saves got no answer does not come back with the next save', async () => {
+  room = { ...room, roles: [...room.roles, role('green')] }
+  byOther({ roles: ['red', 'green'] })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-seers-everyone')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await saveKey()
+  lost = [/^PUT /, noLink]
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  for (const { go } of waits.splice(0)) go()
+  await pass(1000)
+  lost = null
+  slow = null
+  await elsewhere({ roles: ['red'] })
+  puts.length = 0
+  parts.length = 0
+  await saveKey()
+  await pass(1000)
+  assert.deepEqual([puts.length, parts[0]?.add?.includes('green')], [1, false])
+})
 
 test("another owner's only role is not taken away when it is one of two that were saved without an answer and taken back", async () => {
   await openOne()
