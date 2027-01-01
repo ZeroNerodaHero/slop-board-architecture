@@ -21933,6 +21933,44 @@ for (const by of ['the keys', 'the button']) {
 }
 
 
+for (const [what, hidden, reopened, opens] of [
+  ['a hidden channel another owner opened before her first save', true, false, true],
+  ['a hidden channel another owner opened before her first save, in the form opened again', true, true, true],
+  ["a channel that is everyone's, in the form opened again", false, true, false],
+  ["a channel another owner opened once more, in the form opened again", false, true, true]
+] as const)
+  test(`everyone the page holds when its save goes out at once follows another owner's role after that save gets no answer either: ${what}`, async () => {
+    withThree({ roles: [], hidden })
+    await openOne()
+    if (hidden) await elsewhere({ roles: [], hidden: false })
+    slow = /^PUT /
+    if (!hidden) await press('channel-role-red')
+    await press('channel-seers-everyone')
+    type('channel-name', 'news')
+    await saveKey()
+    if (reopened) {
+      await press('channel-cancel')
+      await press('channel-open-one')
+    }
+    if (opens) await elsewhere({ roles: [], hidden: false })
+    await pickAndSave('channel-role-green', 'channel-seers-everyone')
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    assert.deepEqual(lit('seers-everyone', 'role-blue'), [true, false])
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual(lit('seers-everyone', 'role-blue'), [false, true])
+    parts.length = 0
+    await press('channel-role-green')
+    await saveKey()
+    await pass(1000)
+    assert.deepEqual(parts, [{ add: ['green'], remove: [] }])
+  })
+
+
 const UNSAVED_PICKS: [string, () => Promise<unknown>, boolean][] = [
   ['settings ask who sees it', () => askedOverEveryone(), true],
   ['a role waits', () => roleWaits(), true],
