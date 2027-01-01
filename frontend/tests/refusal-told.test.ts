@@ -212,3 +212,26 @@ test('a line about the open channel and another one names only the other one', (
   assert.deepEqual(names({ opening: 1, key: 'music' }), [['channel name'], ['garden cooldown']])
   assert.deepEqual(names(null), [['garden cooldown'], ['music name']])
 })
+
+for (const [where, inSight] of [['in sight', true], ['out of sight', false]] as const)
+  test(`an error of the open channel stands in its form beside the refusal there, and at the top once the form closes: ${where}`, () => {
+    const refused = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: inSight })
+    const both = told.withErrorInForm(refused, BROKE, MUSIC, inSight)
+    assert.deepEqual([both.line, both.errorInForm?.error, both.form?.unsaved.whats, both.form?.quiet], [NONE, BROKE, ['channel name'], !inSight])
+    assert.deepEqual(noticeOf(both, false), inSight ? NONE : { error: BROKE, unsaved: inForm })
+    const moved = told.inPlace(both, null)
+    assert.deepEqual([moved.line.error, moved.line.unsaved?.whats, moved.errorInForm, moved.quiet], [BROKE, ['channel name'], undefined, true])
+    assert.deepEqual([noticeOf(noticeClosed(both, 'error', false), false).error, noticeClosed(both, 'error', false).errorInForm?.error], [null, BROKE])
+    assert.deepEqual([noticeOf(both, true).error, noticeClosed(both, 'error', true).errorInForm], [BROKE, undefined])
+  })
+
+test('a later refusal elsewhere leaves the error that stands in the form', () => {
+  const now = told.withUnsaved(told.withErrorInForm(NOTHING_TOLD, BROKE, MUSIC, true), ofNews, MUSIC, { line: true, form: true })
+  assert.deepEqual([now.errorInForm?.error, now.line.unsaved?.whats], [BROKE, ['channel cooldown']])
+})
+
+test('a save with nothing to send takes the error out of its form and leaves the refusal of another channel', () => {
+  const both = told.withErrorInForm(told.withUnsaved(NOTHING_TOLD, ofNews, null, { line: true, form: true }), BROKE, MUSIC, true)
+  const now = told.withoutOwn(both, { music: '#music' }, MUSIC)
+  assert.deepEqual([now.errorInForm, now.line.error, now.line.unsaved?.whats], [undefined, null, ['channel cooldown']])
+})
