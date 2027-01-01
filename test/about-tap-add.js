@@ -394,11 +394,67 @@ const worked = async (at) => {
   expect(typed.row === rows, `the keyboard made ${boxOf(typed)}, not in row ${rows}`);
 };
 
+const HANDLES = ['w', 'h', 'left', 'top', 'wh', 'ne', 'sw', 'nw'].map((one) => `#about-resize-${one}`);
+const wholeFrame = async (at) => {
+  const { page, api } = at;
+  await page.locator('#about-resize-left').waitFor();
+  const wrong = await page.evaluate((handles) => {
+    const ring = document.querySelector('#about-canvas [aria-pressed=true]');
+    const scale = ring.getBoundingClientRect().width / ring.offsetWidth;
+    const { outlineWidth, outlineOffset } = getComputedStyle(ring);
+    const line = (parseFloat(outlineWidth) + parseFloat(outlineOffset)) * scale;
+    return [['the frame', ring, line], ...handles.map((id) => [id, document.querySelector(id), 0])].flatMap(([name, el, more]) => {
+      const box = el.getBoundingClientRect();
+      const cuts = [];
+      for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+        if (getComputedStyle(up).overflowX === 'visible') continue;
+        const edge = up.getBoundingClientRect();
+        const cut = Math.max(edge.left - (box.left - more), box.right + more - edge.right);
+        if (cut > 0.1) cuts.push(`${name} is cut by ${cut.toFixed(1)} px`);
+      }
+      if (more) return cuts;
+      const middle = box.top + box.height / 2;
+      for (const x of [box.left + 1, box.right - 1]) if (document.elementFromPoint(x, middle) !== el) cuts.push(`${name} cannot be grabbed at ${Math.round(x)}`);
+      return cuts;
+    });
+  }, HANDLES);
+  expect(wrong.length === 0, wrong.join(', '));
+  await at.shot(`${at.name.replace(/\W+/g, '-')}`);
+  const still = async (what) => {
+    const now = await page.evaluate(() => [document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollX, document.querySelector('#profile-page').scrollLeft]);
+    expect(now.every((n) => n === 0), `${what}: the page moves sideways, ${now}`);
+  };
+  await still('at rest');
+  const right = at.blocks[0].col > 1;
+  const handle = await page.locator(right ? '#about-resize-w' : '#about-resize-left').boundingBox();
+  const { step } = await at.grid();
+  const x = right ? handle.x + handle.width - 1 : handle.x + 1;
+  const y = handle.y + handle.height / 2;
+  const out = right ? 1 : -1;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + out * 60, y, { steps: 4 });
+  await still('pulled past the edge');
+  await page.mouse.move(x - out * 2 * step, y, { steps: 6 });
+  await page.mouse.up();
+  await until(() => api.draft?.blocks[0].w === at.blocks[0].w - 2, 'the outer half of the handle sizes the block');
+  const [bx, by] = await at.cell(right ? 12 : 4, 2);
+  await page.mouse.move(bx, by);
+  await page.mouse.down();
+  await page.mouse.move(right ? at.width - 4 : 100, by, { steps: 8 });
+  await still('carried past the edge');
+  await page.mouse.up();
+};
+
 const DESKS = [[1440, 900], [1440, 1400]];
 const PHONE = [[390, 844]];
-const EVERY = [...SIZES, ...DESKS];
+const SIDES = [DESKS[0], [1000, 800], [768, 800]];
+const EVERY = [...SIZES, ...DESKS, ...SIDES.slice(1)];
 const FEW = [block(1, 1, 1, 8, 3), block(2, 9, 1, 8, 3), block(3, 1, 4, 16, 2)];
 const CASES = {
+  ...Object.fromEntries(
+    ['bubble', 'block', 'soft'].flatMap((shape) => [['first', 1], ['last', 9]].map(([where, col]) => [`frame: a block in the ${where} column, ${shape}`, { blocks: [block(1, col, 1, 8, 5)], shape, sizes: SIDES, run: wholeFrame }]))
+  ),
   'full: an empty page': { blocks: [], sizes: EVERY, run: filled },
   'full: a page of three blocks': { blocks: FEW, sizes: EVERY, run: filled },
   'full: squares': { blocks: [], shape: 'block', sizes: [...PHONE, DESKS[0]], run: filled },
@@ -436,7 +492,7 @@ const CASES = {
         const shape = one.shape || 'bubble';
         let at;
         try {
-          at = Object.assign(await open(browsers[engine], engine, size, { ...one, shape }), { shape, engine, blocks: one.blocks });
+          at = Object.assign(await open(browsers[engine], engine, size, { ...one, shape }), { shape, engine, name, blocks: one.blocks });
           await one.run(at);
           expect(at.errors.length === 0, `the page threw: ${at.errors[0]}`);
           console.log(`ok   ${engine} ${size.join('x')} ${name}`);
