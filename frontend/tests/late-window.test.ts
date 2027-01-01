@@ -3894,6 +3894,33 @@ for (const how of ['in turn', 'at once', 'in the save that asks'])
       await submit('channel-name')
       assert.deepEqual([parts, has('channel-name')], [[{ add: ['blue'], remove: ['red'] }], false])
     })
+for (const [what, change, sent] of [
+  ['name', () => type('channel-name', 'solo'), 'one "solo"'],
+  ['cooldown', () => press('channel-cooldown-15'), 'one/cooldown 15']
+] as const)
+  for (const heard of ['while it is out', 'after it is stored'])
+    test(`a ${what} in the save that first asks is not left unsaved and untold when her own late role is heard ${heard}`, async () => {
+      byOther({ hidden: true })
+      await openOne()
+      await press('channel-seers-everyone')
+      await saveKey()
+      await press('channel-role-red')
+      await saveLost('roles', NO_ANSWER[0]![1])
+      await press('channel-role-red')
+      puts.length = 0
+      await change()
+      slow = /^PUT /
+      await submit('channel-name')
+      if (heard === 'while it is out') await elsewhere({ roles: ['red'], hidden: false })
+      await answerAll()
+      if (heard === 'after it is stored') {
+        assert.match(inWindow(), /pick everyone or a role$/)
+        await elsewhere({ roles: ['red'], hidden: false })
+      }
+      assert.deepEqual([puts, inWindow()], [[sent], ''])
+      if (has('channel-name')) assert.deepEqual([keys.save!.dirty, lit('role-red')], [false, [true]])
+    })
+
 const askedAboutHidden = async () => {
   await askedOverHidden()
   await submit('channel-name')
