@@ -16512,6 +16512,34 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       assert.deepEqual([stage.shown, inWindow()], end.endsWith('stored') ? [[], `channel cooldown not saved: ${OUT_OF_RANGE}`] : [[`group-manage-notice: not saved: ${OUT_OF_RANGE}, name taken`], `channel cooldown and name not saved: ${OUT_OF_RANGE}, name taken`])
     })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const then of ['does nothing more', 'saves red there'] as const)
+    test(`settings: the form opened a third time, when the save of a cooldown out of range is over and the name saved after it is out, shows the stored cooldown with no reason, which stands at the top with the channel's name, and she ${then}, saved by ${by}`, async () => {
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-300')
+      await save()
+      if (has('channel-name')) await press('channel-cancel')
+      await press('channel-open-one')
+      type('channel-name', 'news')
+      await save()
+      lost = [/cooldown$/, () => says(400, { error: OUT_OF_RANGE })]
+      await goAll(waits.splice(0, 1), 300)
+      lost = null
+      assert.deepEqual([lit('cooldown-0', 'cooldown-300'), inWindow()], [[false, true], `channel cooldown not saved: ${OUT_OF_RANGE}`])
+      await press('channel-cancel')
+      await press('channel-open-one')
+      assert.deepEqual([lit('cooldown-0', 'cooldown-300'), keys.save!.dirty, inOpenForm(), inWindow()], [[true, false], false, '', `#one cooldown not saved: ${OUT_OF_RANGE}`])
+      if (then === 'saves red there') {
+        await press('channel-role-red')
+        await save()
+      }
+      puts.length = 0
+      await answeredInOrder()
+      await pass(1500)
+      assert.deepEqual([puts.filter((put) => put.includes('cooldown')), inWindow()], [[], `#news cooldown not saved: ${OUT_OF_RANGE}`])
+    })
+
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
   const settingsAgain = async () => {
     await shut()
