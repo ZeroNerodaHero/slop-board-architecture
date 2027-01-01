@@ -9171,6 +9171,26 @@ for (const [whose, heardName] of [["another owner's", 'garden'], ['her own lost'
       assert.deepEqual([puts, inWindow(), has('channel-name')], [[`${heardName}/cooldown 30`], '', byKey])
     })
 
+for (const byKey of [false, true])
+  test(`settings: a name touched and put back follows another owner's rename heard while a cooldown save is out that ends with a 503, and the next save does not send it${byKey ? ', by key' : ''}`, async () => {
+    await touchedAfterLost()
+    slow = /\/cooldown$/
+    await (byKey ? saveKey() : submit('channel-name'))
+    await heardRenamed('one', 'garden')
+    const heardName = propsAt('channel-name').value
+    lost = [/\/cooldown$/, () => says(503, { error: 'database error' })]
+    slow = null
+    waits.splice(0).forEach((one) => one.go())
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([heardName, propsAt('channel-name').value], ['garden', 'garden'])
+    puts.length = 0
+    windowSent()
+    await (byKey ? saveKey() : submit('channel-name'))
+    await pass(1000)
+    assert.deepEqual([puts, windowSent()], [['garden/cooldown 30'], []])
+  })
+
 for (const touched of ['before', 'while'] as const)
   for (const byKey of [false, true])
     test(`settings: a name touched and put back ${touched} a cooldown save is out follows another owner's rename, and the next save does not send it${byKey ? ', by key' : ''}`, async () => {
