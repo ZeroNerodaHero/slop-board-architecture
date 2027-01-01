@@ -272,6 +272,7 @@ stage.answer = (path) => {
   if (path === '/api/explore') return says(200, { yours: owned, discover: [groupOf('open', false)], groups_per_owner: cap })
   if (path === '/api/groups') return says(200, { ...groupOf('new', true) })
   if (path === '/api/me') return says(200, { id: 'ann', name: myName })
+  if (path === '/api/shield/config') return says(200, { enabled: { keys: false, dms: false, groups: false }, allowed: false })
   if (path.startsWith('/api/groups/join/')) return says(200, { group: 'club', title: 'club', members: 2, color: '#112233', pending: false })
   if (/^\/api\/groups\/\w+$/.test(path)) return says(200, room)
   if (/\/roles\/\w+$/.test(path)) return says(200, role(path.split('/').at(-1)!))
