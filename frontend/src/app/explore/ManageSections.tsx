@@ -1778,7 +1778,17 @@ function withKept(now: ChannelDraft, room: GroupRoom): ChannelDraft {
 
 function withoutWait(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
-  if (!item || !isWaitOver(now, room, item)) return now;
+  const isHere = (id: string) => room.roles.some((role) => role.id === id);
+  if (!item || !isResting(now) || now.roles.every(isHere)) return now;
+  if (!isWaitOver(now, room, item)) {
+    const here = (ids?: string[]) => ids?.filter(isHere);
+    const roles = now.roles.filter(isHere);
+    const seers = now.tried.seers.flatMap((word) => {
+      const left = idsIn(word).filter(isHere);
+      return idsIn(word).length === 0 ? [word] : left.length > 0 ? [seersWord(left)] : [];
+    });
+    return { ...now, roles, rests: roles, lent: here(now.lent), given: here(now.given), touched: here(now.touched), was: { ...now.was, roles: now.was.roles.filter(isHere) }, tried: { ...now.tried, seers: [...new Set(seers)] } };
+  }
   const roles = keptIds(room, item);
   return {
     ...now,
@@ -2652,7 +2662,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const item = channelOf(now.channels, open);
     const isOver = fields.includes('seers') && item !== undefined && isWaitOver(waiting, now, item);
     for (const field of fields) press.unsent(field, isOver && field === 'seers' ? NO_ROLE : NO_POWER);
-    if (isOver) inOpening(waiting)((one) => withoutWait(one, now));
+    if (fields.includes('seers')) inOpening(waiting)((one) => withoutWait(one, now));
     const here = roomFollowed(server);
     if (fields.length > 0 && here && !channelOf(here.channels, open)) endsGone(press, open);
   }

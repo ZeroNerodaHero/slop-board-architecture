@@ -3646,6 +3646,52 @@ for (const by of ['the keys', 'the button']) {
   }
   for (const how of ['in turn', 'at once'])
     for (const when of ['before the name is saved', 'while the name is out'])
+      test(`one of two waiting roles deleted from the group ${when} ${how} after the power is gone leaves the form, and the other is told as not allowed, saved by ${by}`, async () => {
+        withThree({ roles: ['blue', 'red'] })
+        await openOne()
+        slow = /^PUT /
+        for (const id of ['blue', 'red']) await press(`channel-role-${id}`)
+        await save()
+        await elsewhere({ roles: ['green'] })
+        for (const id of ['blue', 'red']) await press(`channel-role-${id}`)
+        await save()
+        breaksOnce()
+        const held = waits.splice(0)
+        for (const { go } of held) go()
+        await pass(300)
+        await loses()
+        await elsewhere({ roles: ['green'] })
+        assert.deepEqual(shown(), [true, true, true])
+        await mayOrder(false)
+        if (when.startsWith('before')) await blueDeleted()
+        slow = /^PUT /
+        puts.length = 0
+        type('channel-name', 'news')
+        await save()
+        if (how === 'at once') {
+          breaksOnce()
+          const out = waits.splice(0)
+          for (const { go } of out) go()
+          await pass(300)
+        }
+        if (when.startsWith('while')) await blueDeleted()
+        await answerAll()
+        await pass(1000)
+        assert.equal(inWindow(), 'channel visibility not saved: not allowed')
+        if (by === 'the keys') {
+          room = { ...room, perms: { ...room.perms, channels: true } }
+          await pageNamed('news', ['green'])
+          assert.deepEqual([lit('role-red', 'role-green'), keys.save!.dirty], [[true, true], true])
+          puts.length = 0
+          parts.length = 0
+          await save()
+          await pass(1000)
+          assert.deepEqual([puts.length, seers.at(-1)?.slice().sort(), parts, inWindow(), isDone()], [1, ['green', 'red'], [{ add: ['red'], remove: [] }], '', true])
+        }
+      })
+
+  for (const how of ['in turn', 'at once'])
+    for (const when of ['before the name is saved', 'while the name is out'])
       test(`a waiting role deleted from the group ${when} ${how} after the power is gone is told once as no such role and leaves the form, saved by ${by}`, async () => {
         await roleWaits()
         await mayOrder(false)
