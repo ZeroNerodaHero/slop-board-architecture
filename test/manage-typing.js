@@ -509,7 +509,7 @@ for (const closes of [false, true]) {
       await again(it, ['refused']);
       await settles(it, closes, 2);
       same([STORED[what](it.at.room), cooldown(it.at.room)], [before, 30], 'what is stored');
-      await heard(it, named(toldAs(what, closes), 'refused'));
+      await heard(it, named(toldAs(what, true), 'refused'));
     };
     const atOnce = form === 'channel' ? 2 : 1;
     for (const twice of [false, true])
@@ -556,7 +556,7 @@ for (const [what, { into, again, cancel, save, now }] of Object.entries(FORMS))
       await it.press(save);
       await settles(it, closes, 3);
       same([now(it.at.room), it.at.sent.length], [{ ...start, name: 'three' }, 3], 'what is stored');
-      await heard(it, new RegExp(`${named(`${closes && what === 'channel' ? '#three' : what} cooldown`, 'refused').source}$`));
+      await heard(it, new RegExp(`${named(`${what === 'channel' ? '#three' : what} cooldown`, 'refused').source}$`));
     };
 const openedAs = async (it, word) => {
   await it.press('#manage-tab-channels');
@@ -714,7 +714,7 @@ CASES['channel: a name is saved, the form is opened again and saved, the line br
   await it.press('#channel-cooldown-60');
   await it.press('#channel-save');
   await endsAs(it, { name: 'music', cooldown: 60, seers: '' }, ['news', 30, 'news', 60]);
-  await heard(it, named('channel name', 'refused'));
+  await heard(it, named('#music name', 'refused'));
 };
 CASES['about and tab title: both refused after settings is closed: both are told, one after the other, and the open notice keeps its words'] = async (it) => {
   await starts(it, 'about', ['refused', 'refused']);
