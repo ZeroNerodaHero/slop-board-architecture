@@ -179,3 +179,49 @@ for (const [browser, userAgent, waits] of [
     assert.deepEqual([space(), paid.map(({ top }) => top)], [0, [-40]]);
     if (waits) assert.equal(paid[0]!.lifts, true);
   });
+
+const stepOf = (source: string) => {
+  const own = ['told', 'firmly', 'lifted'].map((name) => new RegExp(`^function ${name}\\(.*?^}$`, 'ms').exec(source)![0]);
+  const step = /i\.current\.steps\?\.\(\);.*?told\(i\.current\);/s.exec(source)![0];
+  return new Function('i', 'h', `${own.join('\n')}\n${step}`) as (i: { current: object }, h: object) => void;
+};
+
+const stepped = (h: { top: number }) => {
+  const MOST = 600;
+  const rows = { style: { marginTop: '0px' } };
+  const heard: { scrolled: number; counted: number }[] = [];
+  let top = 500;
+  const el = {
+    style: { overflowY: 'auto' },
+    offsetHeight: 400,
+    corrected: 7,
+    get scrollTop() {
+      return top;
+    },
+    set scrollTop(to: number) {
+      top = Math.max(0, Math.min(to, MOST));
+    },
+    scrollBy(by: number | { top: number }, down = 0) {
+      this.scrollTop += typeof by === 'number' ? down : by.top;
+    },
+    querySelector: () => rows,
+    dispatchEvent: () => heard.push({ scrolled: top - 500, counted: el.corrected - 7 })
+  };
+  stepOf(repairVirtuoso(list))({ current: el }, h);
+  return { heard, scrolled: top - 500, counted: el.corrected - 7 };
+};
+
+for (const [way, how, events] of [
+  ['plain', {}, 0],
+  ['firm', { firm: true }, 1],
+  ['lifted', { lifts: true }, 1],
+  ['for a cut', { cut: true }, 1],
+  ['for a page', { page: true }, 1]
+] as const)
+  for (const [by, goes] of [[60, 60], [-60, -60], [243, 100]] as const)
+    test(`a step of the list, ${way}, by ${by} px is counted once, as far as it went, before anybody hears of it`, () => {
+      const { heard, scrolled, counted } = stepped({ top: by, ...how });
+      assert.equal(scrolled, goes);
+      assert.equal(counted, goes);
+      assert.deepEqual(heard, Array.from({ length: events }, () => ({ scrolled: goes, counted: goes })));
+    });

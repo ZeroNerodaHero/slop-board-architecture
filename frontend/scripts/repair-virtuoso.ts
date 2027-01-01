@@ -87,12 +87,10 @@ function told(el) {
 function firmly(el, by) {
   const { overflowY } = el.style;
   el.style.overflowY = "hidden", el.scrollTop += by, void el.offsetHeight, el.style.overflowY = overflowY;
-  told(el);
 }
 function lifted(el, by) {
   const { style } = el.querySelector("[data-testid=virtuoso-item-list]");
   by < 0 && el.scrollBy(0, by), style.marginTop = "0px", by > 0 && el.scrollBy(0, by);
-  told(el);
 }
 function calm(t, held = () => !1) {
   return (e) => {
@@ -138,7 +136,7 @@ function xn(t) {`
     'S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0)) : (N(t, 0), N(n, { behavior: "auto", top: -S }));',
     'S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits, lifts: et(t) !== 0 }), N(t, 0)) : (N(n, { behavior: "auto", top: -S, lifts: et(t) !== 0 }), N(t, 0));'
   ],
-  ['      }), i.current.scrollBy(h);', '      });\n      i.current.steps?.();\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from, (h.cut || h.page) && told(i.current);'],
+  ['      }), i.current.scrollBy(h);', '      });\n      i.current.steps?.();\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from, (h.cut || h.page || h.firm || h.lifts) && told(i.current);'],
   ['      const m = h.lastElementChild?.dataset.viewportType === "window";\n', '      h.steps?.();\n      const m = h.lastElementChild?.dataset.viewportType === "window";\n'],
   ['        Mt(1)\n      ),\n      x\n', `        Mt(1)
       ),
