@@ -968,7 +968,7 @@ const CASES = {
   ...Object.fromEntries([[700, 450], [450], [450, 1280]].map((widths) => [`focus: nothing has it, a window made ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: leftAlone(widths) }])),
   ...Object.fromEntries([[1280, 700, 450], [1280, 450], [1280, 450, 1280], [450, 1280]].map((widths) => [`held: a delete key in the friends search, a window of ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: heldKey(...widths) }])),
   ...backCases(),
-  'steady: a heading in a window as high as its scrollbar needs': { desktop: true, narrow: 390, blocks: [{ ...block('hhhhhhhhhh1', 1, '', 'heading'), w: 16, h: 4, title: 'my page', sub: 'made up' }], run: steady },
+  'steady: a heading in a window as high as its scrollbar needs': { desktop: true, narrow: 390, blocks: [{ ...block('hhhhhhhhhh1', 1, '', 'heading'), w: 16, h: 4, title: 'my page', sub: 'made up' }, block(THIRD, 60, 'LOW')], run: steady },
   'held: cells drawn for a new block': {
     desktop: true,
     run: async (at) => {

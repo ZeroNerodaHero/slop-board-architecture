@@ -52,6 +52,7 @@ import {
   starterBlock,
   startRows,
   unitPx,
+  rowsToFill,
   rowWithin,
   sideOf,
   solidRows,
@@ -92,6 +93,7 @@ import { BlockModal } from './BlockModal';
 import { caretToEnd } from './text-room';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { useSteadyWidth } from './useBarShift';
+import { useScreenRoom } from './useScreenRoom';
 import { TYPING, useFocusAcross } from './useFocusAcross';
 import { usePressGuard } from './usePressGuard';
 import { useUnreadSheet } from './useUnreadSheet';
@@ -263,6 +265,7 @@ export function AboutEditor({
   }, []);
   const width = useSteadyWidth(frame);
   const gridWidth = useWidth(gridEl);
+  const screen = useScreenRoom(gridEl);
   const svgRef = useRef<HTMLDivElement | null>(null);
   const footRef = useRef<HTMLDivElement | null>(null);
   const hoverRef = useRef<HTMLDivElement | null>(null);
@@ -915,9 +918,19 @@ export function AboutEditor({
     return cellAtPoint((x - g.left) / s, (y - g.top) / s, pitchOf(g.width / s), at, rowsRef.current);
   };
 
-  const rows = editRows(blocks, cols);
+  const drawnWidth = scaled ? DESIGN_WIDTH : gridWidth;
+  const gapSeen = gapFor(cols) * scale;
+  const pitchSeen = cellPx(drawnWidth, cols) * scale + gapSeen;
+  const fillNow = drawnWidth > 0 ? rowsToFill(screen.room, pitchSeen, gapSeen) : 0;
+  const hintHeight = Math.max(1, Math.round((screen.seen + gapSeen) / 2 / pitchSeen)) * pitchSeen * 2 - gapSeen;
+  const still = Boolean(moving || paint || pick || resizing || lifted || modal);
+  const [filled, setFilled] = useState({ cols, rows: fillNow });
+  if (filled.cols !== cols || (!still && filled.rows !== fillNow)) setFilled({ cols, rows: fillNow });
+  const fill = filled.rows;
+  const rows = editRows(blocks, cols, fill);
+  const fills = fill >= rows && !(scaled && blocks.length > 0);
   const rowsRef = useRef(rows);
-  const base = solidRows(blocks);
+  const base = solidRows(blocks, fill);
   const pickRect = pick ? (pick.rect ?? freeRun(blocks, pick.col, pick.row, cols, pickKind ? startRows(pickKind, cols) : 1)) : null;
   const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
   const skip = moving && !moving.keys ? moving.id : undefined;
@@ -1760,7 +1773,7 @@ export function AboutEditor({
   const canvas = (
     <div className="relative" {...pictureDrop}>
       {scaled ? (
-        <div id="about-fit" data-zoom={zoom || undefined} className={cn(zoom && '-mx-4 -mb-3 overflow-x-auto overscroll-x-contain px-4 pb-3')}>
+        <div id="about-fit" data-zoom={zoom || undefined} className={cn(zoom && '-mx-4 overflow-x-auto overscroll-x-contain px-4', zoom && !fills && '-mb-3 pb-3')}>
           <div style={{ width: DESIGN_WIDTH * scale, height: (rows * cellPx(DESIGN_WIDTH, cols) + (rows - 1) * gapFor(cols)) * scale }}>
             <div style={{ width: DESIGN_WIDTH, transform: `scale(${scale})`, '--about-unzoom': 1 / scale } as CSSProperties} className="origin-top-left">
               {grid}
@@ -1768,15 +1781,20 @@ export function AboutEditor({
           </div>
         </div>
       ) : (
-        <div className="[@media(pointer:coarse)]:-mx-4 [@media(pointer:coarse)]:-mb-3 [@media(pointer:coarse)]:overflow-x-auto [@media(pointer:coarse)]:overscroll-x-contain [@media(pointer:coarse)]:px-4 [@media(pointer:coarse)]:pb-3">
+        <div
+          className={cn(
+            '[@media(pointer:coarse)]:-mx-4 [@media(pointer:coarse)]:overflow-x-auto [@media(pointer:coarse)]:overscroll-x-contain [@media(pointer:coarse)]:px-4',
+            !fills && '[@media(pointer:coarse)]:-mb-3 [@media(pointer:coarse)]:pb-3'
+          )}
+        >
           <div style={touchMin} className="[@media(pointer:coarse)]:min-w-[var(--grid-min)]">
             {grid}
           </div>
         </div>
       )}
       {scaled && blocks.length === 0 && !foot && (
-        <p id="about-first-tap" className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="rounded-control bg-background px-3 py-1.5 text-[13px] text-textSecondary">{shape === 'bubble' ? 'tap a dot to add' : 'tap a square to add'}</span>
+        <p id="about-first-tap" style={{ height: hintHeight }} className="pointer-events-none absolute inset-x-0 top-0 flex max-h-full items-center justify-center">
+          <span className="rounded-control bg-background px-2 py-1.5 text-[13px] text-textSecondary">{shape === 'bubble' ? 'tap a dot to add' : 'tap a square to add'}</span>
         </p>
       )}
       <span role="status" aria-live="polite" className="sr-only">
@@ -2116,7 +2134,7 @@ export function AboutEditor({
   );
 
   return (
-    <div ref={setFrame} id="about-editor" className={cn('flex flex-col gap-3', scaled && 'pb-16')}>
+    <div ref={setFrame} id="about-editor" data-fills={fills || undefined} className={cn('flex flex-col gap-3', scaled && !fills && 'pb-16')}>
       {bar ? (
         <>
           {bar.start && createPortal(barStart, bar.start)}

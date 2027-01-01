@@ -48,6 +48,7 @@ import {
   startRows,
   rowsFor,
   rowsMax,
+  rowsToFill,
   starterBlock,
   unitPx,
   withCols,
@@ -1191,6 +1192,21 @@ test('placing a block in the spare rows grows the grid, and removing it shrinks 
   assert.equal(editRows(list, GRID_PRESETS.normal), rows);
   assert.equal(editRows([at('a', 1, 1, 3, 2)], GRID_PRESETS.normal), 12);
   assert.equal(editRows([], GRID_PRESETS.normal), 10);
+});
+
+test('the rows fill the screen, and a page longer than the screen keeps its ten spare rows', () => {
+  const { normal, small } = GRID_PRESETS;
+  assert.equal(rowsToFill(0, 50, 8), 0);
+  assert.equal(rowsToFill(492, 50, 8), 10);
+  assert.equal(rowsToFill(493, 50, 8), 11);
+  assert.equal(editRows([], normal, 34), 34);
+  assert.equal(editRows([], small, 7), 7);
+  assert.equal(editRows([at('a', 1, 1, 2, 2)], normal, 34), 34);
+  assert.equal(editRows([at('a', 1, 39, 2, 2)], normal, 34), 50);
+  assert.equal(editRows([], small, 500), rowsMax(small));
+  assert.equal(solidRows([], 34), 34);
+  assert.equal(solidRows([at('a', 1, 1, 2, 2)], 34), 34);
+  assert.equal(solidRows([at('a', 1, 39, 2, 2)], 34), 40);
 });
 
 test('a drag cannot reach past the current last row', () => {

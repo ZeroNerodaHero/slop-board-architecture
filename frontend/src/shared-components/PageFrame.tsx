@@ -371,7 +371,7 @@ export function PageFrame({
 
   if (deskBar) {
     return (
-      <main ref={mainRef} className={cn('mx-auto px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,4.5rem)+0.75rem)]', width)}>
+      <main ref={mainRef} className={cn('mx-auto px-5 pb-10 has-[[data-fills]]:pb-0 bubble:px-2 [--page-top:calc(var(--title-row,4.5rem)+0.75rem)]', width)}>
         <header ref={headerRef} className="sticky top-[var(--banner-h,0px)] z-30 -mx-3 mb-3 bg-background pt-2 bubble:mx-0">
           {deskBar}
         </header>
