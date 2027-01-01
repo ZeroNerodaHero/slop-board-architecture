@@ -5,8 +5,6 @@ import './alias.ts'
 
 const { errorText, lineInSight, NOTHING_TOLD, noticeClosed, noticeOf, readable, withError, withoutUnsaved, ...told } = await import('../src/infra/refusal-told.ts')
 
-const { refusalWords } = await import('../src/infra/unsaved.ts')
-
 const withUnsaved = (now: Parameters<typeof told.withUnsaved>[0], next: Parameters<typeof told.withUnsaved>[1], inSight: boolean) => told.withUnsaved(now, next, null, { line: inSight, form: false })
 
 const about = { whats: ['about'], whys: ['not allowed'], alone: true }
@@ -291,7 +289,6 @@ test('two questions of two channels that end while their notice is up both go af
   assert.deepEqual([next.line.unsaved?.whats, next.line.unsaved?.of], [refused.whats, refused.of])
 })
 
-<<<<<<< HEAD
 const SONGS = { what: null, why: 'delete #songs: no answer here', channel: 'songs', mayLand: true }
 const order = (now: told.Told) => told.lineUnits(now).map(({ error }) => error?.why)
 
@@ -327,17 +324,4 @@ test('a delete goes when its channel goes, and nothing else does', () => {
   assert.equal(told.withoutGone(both, () => true), both)
   const left = told.withoutGone(both, (channel) => channel !== 'songs')
   assert.deepEqual([order(left), left.quiet, left.deletes], [[BROKE.why], true, undefined])
-=======
-test('a part that joins a notice carries the new name of its channel, and the part that was up keeps the old one', () => {
-  const visibility = { whats: ['channel visibility'], whys: ['not allowed'], alone: false, of: { music: '#music' } }
-  const cooldown = { whats: ['channel cooldown'], whys: ['no answer'], alone: false, of: { music: '#songs' } }
-  const up = withUnsaved(NOTHING_TOLD, visibility, false)
-  const first = told.namesUp(told.NO_NAMES, noticeOf(up, false).unsaved, { music: '#music' })
-  assert.equal(told.namesUp(first, noticeOf(up, false).unsaved, { music: '#songs' }), first)
-  const both = noticeOf(withUnsaved(up, cooldown, false), false).unsaved!
-  const names = told.namesUp(first, both, { music: '#songs' })
-  const words = refusalWords(told.withNames({ ...both, named: both.whats.map((what) => what.replace('channel', 'music')) }, names), true)
-  assert.equal(words.what, '#music visibility not saved and #songs cooldown')
-  assert.equal(told.namesUp(names, null, { music: '#songs' }), told.NO_NAMES)
->>>>>>> 2774bb2ff (groups: each part of a notice keeps the channel name it came up with)
 })
