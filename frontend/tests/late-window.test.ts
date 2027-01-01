@@ -15134,7 +15134,12 @@ for (const by of ['the keys', 'the button'] as const) {
         await press('channel-role-yellow')
         await save()
         const n = parts.length
+        lost = [ROLES_PUT, () => {
+          lost = null
+          return says(409, { error: 'changed somewhere else', code: 'save_left' })
+        }]
         await answeredInOrder()
+        assert.equal(lost, null)
         await pass(1000)
         const last = parts.slice(n)
         assert.deepEqual([last.some((one) => one?.[mirror ? 'remove' : 'add'].includes(mirror ? 'blue' : 'red')), inWindow()], [false, ''])
@@ -15316,6 +15321,42 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await answeredInOrder()
         await pass(1000)
         assert.deepEqual([parts.slice(n).some((one) => one?.[mirror ? 'remove' : 'add'].includes(mirror ? 'blue' : 'red')), keptNow(), inWindow()], [false, mirror ? ['blue', 'green', 'red', 'yellow'] : ['blue', 'green', 'yellow'], ''])
+      })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const mirror of [false, true])
+    for (const when of ['the connection broke', 'the page was left'] as const)
+      test(`settings: a second save pressed once the list is stored, while the name of the first is still out after ${when}, does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since when the form is opened again, saved by ${by}`, async () => {
+        storing = true
+        withThree(mirror ? { roles: ['red', 'blue'] } : {})
+        room = { ...room, roles: [...room.roles, role('yellow')] }
+        await openOne()
+        slow = /^PUT /
+        await press(mirror ? 'channel-role-blue' : 'channel-role-red')
+        type('channel-name', 'news')
+        await save()
+        if (when === 'the page was left') globalThis.dispatchEvent(new Event('pagehide'))
+        else breaksOnce()
+        waits.splice(0, 1)[0]!.go()
+        await pass(1500)
+        const isList = ({ ask }: (typeof waits)[number]) => ask.endsWith('/roles')
+        assert.equal(waits.filter(isList).length, 1)
+        const list = waits.filter(isList)
+        waits = waits.filter((one) => !isList(one))
+        assert.ok(waits.length > 0)
+        await goAll(list, 300)
+        await press('channel-role-green')
+        await save()
+        await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+        await press('channel-cancel')
+        await press('channel-open-one')
+        assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), mirror ? [true, true, true] : [false, true, true])
+        await press('channel-role-yellow')
+        await save()
+        const n = parts.length
+        await answeredInOrder()
+        await pass(1000)
+        assert.deepEqual([parts.slice(n).some((one) => one?.[mirror ? 'remove' : 'add'].includes(mirror ? 'blue' : 'red')), inWindow()], [false, ''])
       })
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [

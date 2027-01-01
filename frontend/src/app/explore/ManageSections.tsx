@@ -2323,8 +2323,10 @@ interface StoredPart {
 type StoredParts = Partial<Record<'seers' | 'cooldown', StoredPart>>;
 
 function afterStored(draft: ChannelDraft, n: number, stored: StoredPart | undefined): ChannelDraft {
-  if (!stored || n <= stored.n || n > stored.last || !sameOpening(stored.press, draft)) return draft;
-  const { roles, was } = stored.press;
+  return !stored || n <= stored.n || n > stored.last || !sameOpening(stored.press, draft) ? draft : withStart(draft, stored.press);
+}
+
+function withStart(draft: ChannelDraft, { roles, was }: ChannelDraft): ChannelDraft {
   const left = draft.was.roles.filter((id) => roles.includes(id) || !was.roles.includes(id));
   return { ...draft, was: { ...draft.was, roles: [...new Set([...left, ...roles])], hidden: false, theirs: false }, tried: { ...draft.tried, seers: [] }, lent: undefined, given: undefined, touched: undefined };
 }
@@ -3268,7 +3270,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           setChannelRoles(server, item.name, listSent(from('seers'), seers.change && seers.roles.length === 0 && (open.picked?.seers || !carried('seers')) ? open.roles : seers.roles, live, item), item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => (noteStands(from('seers'), hidden === true), { what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
-        )).then((end) => (noteStored('seers', from('seers'), turnOf('seers').pressed.n), dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
+        )).then((end) => (noteStored('seers', from('seers'), turnOf('seers').pressed.n), dropOlderDoubts(from('seers')), end)).then(() => {
+          if (!unsure && !carried('seers') && same()) inOpen((now) => withStart(now, open));
+          return asks || done('seers')();
+        }, orLeft('seers')),
       cooldown !== undefined &&
         savedInRoom(
           server,
