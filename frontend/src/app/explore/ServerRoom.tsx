@@ -1533,8 +1533,9 @@ function ChannelDialog({
     const behind = (['name', 'about'] as const).filter((field) => typed[field] === 0 && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]));
     const same = (['name', 'about'] as const).filter((field) => typed[field] > 0 && stored[field] === base.seenIn[field] && stored.seen[field]! > (base.seen[field] ?? Infinity));
     if (behind.length + same.length > 0) setBase(same.reduce((next, field) => ({ ...next, ...withSeen(next, stored, field) }), behind.reduce((next, field) => withField(next, stored, field), base)));
-    const isOver = typed.name > 0 && !sending && !refused && ![base.name, stored.name].includes(clean) && (base.name !== stored.name || base.seen.name !== stored.seen.name) && !(stored.seen.name! < base.seen.name!);
-    if (isOver) setBase((now) => withField(now, stored, 'name'));
+    const mine = { name: clean, about: about.trim() };
+    const over = (['name', 'about'] as const).filter((field) => typed[field] > 0 && !sending && !refused && ![base[field], stored[field]].includes(mine[field]) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]) && !(stored.seen[field]! < base.seen[field]!));
+    if (over.length > 0) setBase((now) => over.reduce((next, field) => withField(next, stored, field), now));
     for (const field of behind) if (base[field] !== stored[field]) show(field, stored[field]);
   }
 
