@@ -255,6 +255,7 @@ export function PhoneBoard({
     here.current = spot
     spots.set(place, spot)
   }
+  useLayoutEffect(() => spots.stays(place, () => here.current), [place])
   const stand = () => {
     const box = scroller.current
     if (loading || !box) return
