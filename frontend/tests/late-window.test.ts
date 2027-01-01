@@ -5307,6 +5307,65 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual(stage.shown, [])
       })
 
+  const pickedAfterEveryone = async (save_seq?: number) => {
+    withThree({ roles: ['red'] })
+    if (save_seq) numbered(save_seq)
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await save()
+    await press('channel-role-blue')
+    await save()
+    globalThis.dispatchEvent(new Event('pagehide'))
+    await pass(300)
+    assert.equal(waits.length, 2)
+    parts.length = 0
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    slow = null
+    await pass(1000)
+    assert.deepEqual([rolePuts().at(-1), parts, inWindow()], ['one/roles ["blue"]', [], lostBefore])
+    if (!has('channel-name')) await press('channel-open-one')
+    await press('channel-role-blue')
+  }
+
+  for (const how of ['alone', 'in turn', 'at once'])
+    test(`the line of a lost list of roles picked after everyone stays in a channel open to everyone, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, and is told when settings are closed, saved by ${by}`, async () => {
+      await pickedAfterEveryone()
+      await elsewhere({ roles: [] })
+      assert.deepEqual(allLit(), [true, false, false, false])
+      puts.length = 0
+      await savesBeside(how)
+      assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [NOTED])
+    })
+
+  test(`the line of a lost list of roles picked after everyone goes once a role of it is deleted, saved by ${by}`, async () => {
+    await pickedAfterEveryone()
+    room = { ...room, roles: room.roles.filter((role) => role.id !== 'blue') }
+    await elsewhere({ roles: [] })
+    await savesNothing()
+    assert.equal(inWindow(), '')
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`everyone is sent again over a lost list of roles picked after it while the channel is kept to a role, saved by ${by}`, async () => {
+    await pickedAfterEveryone()
+    await elsewhere({ roles: ['blue'] })
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([rolePuts(), inWindow()], [['one/roles []'], ''])
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+
   test(`a role lost in a save stays lit and is sent again when another owner changes who sees the channel, saved by ${by}`, async () => {
     withThree({ roles: ['red', 'blue'] })
     numbered(7)
