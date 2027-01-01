@@ -2761,13 +2761,54 @@ for (const [what, saves, sent] of [
     assert.deepEqual([...new Set(puts)], [sent])
   })
 
+test("after the question a role picked beside another owner's does not give theirs back once it was swapped", async () => {
+  await askedOverEveryone()
+  room = { ...room, roles: [...room.roles, role('green'), role('keepers')] }
+  await elsewhere({ roles: ['blue'], hidden: false })
+  await press('channel-role-green')
+  await elsewhere({ roles: ['keepers'] })
+  await submit('channel-name')
+  assert.deepEqual([parts, has('channel-name')], [[{ add: ['green'], remove: ['red'] }], false])
+})
+
+test('after the question the role in doubt is still taken away when the form followed the page twice', async () => {
+  await askedOverEveryone()
+  room = { ...room, roles: [...room.roles, role('green'), role('keepers')] }
+  await elsewhere({ roles: ['blue'], hidden: false })
+  await elsewhere({ roles: ['keepers'] })
+  await press('channel-role-green')
+  await submit('channel-name')
+  assert.deepEqual([puts, parts], [['one/roles ["keepers","green"]'], [{ add: ['green'], remove: ['red'] }]])
+})
+
+test('a role saved before cancel and left without an answer is not taken away by a role picked after the form followed another owner', async () => {
+  room = { ...room, roles: [...room.roles, role('green')] }
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-cooldown-15')
+  await saveKey()
+  lost = [/^PUT /, noLink]
+  await answerAll()
+  lost = null
+  await elsewhere({ roles: ['blue'] })
+  assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, false])
+  await press('channel-role-green')
+  parts.length = 0
+  await saveKey()
+  await pass(1000)
+  assert.deepEqual(parts.at(-1), { add: ['green'], remove: [] })
+})
+
 test('a role picked after the form followed the page takes the role in doubt away too', async () => {
   await askedOverEveryone()
   room = { ...room, roles: [...room.roles, role('green')] }
   await elsewhere({ roles: ['blue'], hidden: false })
   await press('channel-role-green')
   await submit('channel-name')
-  assert.deepEqual([puts, parts.at(-1)], [['one/roles ["blue","green"]'], { add: ['blue', 'green'], remove: ['red'] }])
+  assert.deepEqual([puts, parts.at(-1)], [['one/roles ["blue","green"]'], { add: ['green'], remove: ['red'] }])
 })
 
 test('after the question the form follows every change of the page, and does not give back a role its owner took away', async () => {
@@ -5443,6 +5484,7 @@ test('settings: a form without the power to answer does not stay open for a role
   await press('channel-cancel')
   await press('channel-open-one')
   await pickAndSave('channel-role-blue', 'channel-role-blue')
+  await elsewhere({ roles: ['red'], hidden: false })
   await mayOrder(false)
   await nameAndSave('second')
   breaksOnce()
