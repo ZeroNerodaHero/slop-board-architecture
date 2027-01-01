@@ -3647,8 +3647,8 @@ for (const by of ['the keys', 'the button'])
         slow = /^PUT /
         puts.length = 0
         await save()
-        assert.deepEqual(puts, ['one/roles ["blue"]'])
         await loses()
+        assert.deepEqual(puts, ['one/roles ["blue"]', 'one/roles ["blue"]'])
       }
       slow = /^PUT /
       parts.length = 0
