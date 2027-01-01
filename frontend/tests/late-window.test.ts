@@ -1262,9 +1262,39 @@ for (const [i, [change, sent]] of MINE.entries())
       await change()
       await submit('channel-name')
       await pass(300)
-      assert.deepEqual(puts, [sent])
+      const lists = by.roles && sent.includes('/roles') ? 'one/roles ["red","blue"]' : sent
+      assert.deepEqual([puts, parts], [[lists], sent.includes('/roles') ? [{ add: ['blue'], remove: [] }] : []])
       assert.equal(has('channel-name'), false)
     })
+
+for (const hidden of [false, true])
+  test(`an open channel nobody touched shows the role another owner gives it${hidden ? ', also when it was hidden' : ''}, and the cooldown`, async () => {
+    if (hidden) byOther({ hidden: true })
+    await openOne()
+    await elsewhere({ roles: ['red'], cooldown: 60, hidden: false })
+    assert.deepEqual([lit('seers-everyone', 'role-red', 'cooldown-0', 'cooldown-60'), keys.save!.dirty], [[false, true, false, true], false])
+  })
+
+test('an open channel nobody touched shows the role of a save made before cancel once that is stored', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await saveKey()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [false, false])
+  byOther({ roles: ['red'], hidden: false })
+  await land()
+  assert.deepEqual([lit('seers-everyone', 'role-red'), keys.save!.dirty], [[false, true], false])
+})
+
+test('a part touched in an open channel stays when another owner changes it, the other one follows', async () => {
+  await openOne()
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['red'], cooldown: 60 })
+  assert.deepEqual(lit('role-red', 'role-blue', 'cooldown-60'), [false, true, true])
+})
 
 test('a channel that was changed only elsewhere has nothing to save', async () => {
   await openOne()
@@ -2180,7 +2210,7 @@ test('who sees a channel is sent as what was added and taken away', async () => 
   await saveKey()
   await press('channel-seers-everyone')
   await submit('channel-name')
-  assert.deepEqual([seers, parts], [[[], ['red'], []], [{ add: [], remove: ['red'] }, { add: ['red'], remove: ['blue'] }, undefined]])
+  assert.deepEqual([seers, parts], [[['blue'], ['red'], []], [{ add: [], remove: ['red'] }, { add: ['red'], remove: ['blue'] }, undefined]])
 })
 
 test('who sees a channel is sent against every save that was not answered', async () => {
@@ -4853,6 +4883,38 @@ for (const [what, first, second, next, sent] of [
     await pickAndSave(next)
     await pass(500)
     assert.deepEqual([puts, stage.shown, inWindow()], [sent, [], ''])
+  })
+
+test('settings: a role saved before cancel that got no answer is lit in the form opened again once it is known to be stored', async () => {
+  const held = await carriedAtOnce(() => pickAndSave('channel-role-red'), () => pickAndSave('channel-cooldown-30'))
+  lost = [ROLES_PUT, () => {
+    lost = null
+    return says(502, { error: 'no answer here' })
+  }]
+  await goAll(held, 12_000)
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+  await elsewhere({ roles: ['red'] })
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
+})
+
+for (const [what, first, second, path, start, then, look, shown] of [
+  ['who sees it', 'channel-seers-everyone', 'channel-cooldown-30', ROLES_PUT, { roles: ['red'] }, { roles: [] }, () => lit('seers-everyone', 'role-red'), [true, false]],
+  ['cooldown', 'channel-cooldown-30', 'channel-role-red', COOLDOWN_PUT, {}, { cooldown: 30 }, () => lit('cooldown-0', 'cooldown-30'), [false, true]]
+] as [string, string, string, RegExp, ByOther, ByOther, () => unknown, unknown][])
+  test(`settings: ${what} saved before cancel and stored without an answer is shown in the form opened again once it is known`, async () => {
+    byOther(start)
+    const held = await carriedAtOnce(() => pickAndSave(first), () => pickAndSave(second))
+    lost = [path, () => {
+      lost = null
+      return says(502, { error: 'no answer here' })
+    }]
+    await goAll(held, 12_000)
+    await elsewhere(then)
+    assert.deepEqual(look(), shown)
+    puts.length = 0
+    if (keys.save!.dirty) await submit('channel-name')
+    await pass(500)
+    assert.deepEqual(puts, [])
   })
 
 const overtakenBy = async (mine: string, theirs: ByOther, path: RegExp) => {
