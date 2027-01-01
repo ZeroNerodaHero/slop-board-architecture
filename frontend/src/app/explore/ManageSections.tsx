@@ -1682,6 +1682,11 @@ const isWaiting = (open: ChannelDraft, room: GroupRoom): boolean => {
 
 const isLeftBare = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean => open.emptied === 'by the page' && open.roles.length === 0 && !open.opened && !isOpenToAll(room, item);
 
+const mayStillAdd = (open: ChannelDraft, room: GroupRoom): boolean => {
+  const adds = open.stillAdds ?? [];
+  return adds.length > 0 && adds.every((id) => room.roles.some((role) => role.id === id));
+};
+
 const isHiddenBare = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean => {
   const off = seersPart(open)?.remove ?? [];
   return isDark(open) && item.hidden === true && !keptIds(room, item).some((id) => off.includes(id));
@@ -1694,7 +1699,7 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: numbe
   if (isLeftBare(open, room, item)) return 'pick';
   if (isDark(open) && item.hidden) return isHiddenBare(open, room, item) ? 'pick' : 'send';
   if (isResting(open) && isMissing(open, room, item)) return 'send';
-  if (open.forAll && wanted === 'everyone' && (item.hidden || roles.length > 0)) return 'send';
+  if (open.forAll && wanted === 'everyone' && (item.hidden || roles.length > 0 || mayStillAdd(open, room))) return 'send';
   const answers = open.picked?.seers === true || (open.picked?.seers === 'shown' && !nameOwed(open, room, item, n) && (isVoice(item) || !cooldownOwed(open, item)));
   if (wanted !== 'hidden') return seersChanged(open) || (answers && (mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted) || takenBackIds(open, roles).length > 0)) ? 'send' : null;
   if (!open.picked?.seers) return null;
@@ -2118,12 +2123,12 @@ function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles
 
 const listSent = (open: ChannelDraft, roles: string[], room: GroupRoom, item: Channel): string[] => (open.emptied && roles.length === 0 && !open.opened ? keptIds(room, item) : roles);
 
-function seersPart({ roles, was, tried, opened, given, touched = [] }: ChannelDraft): SeersChange | undefined {
+function seersPart({ roles, was, tried, opened, given, touched = [], stillAdds = [] }: ChannelDraft): SeersChange | undefined {
   if (roles.length === 0 && opened) return undefined;
   const before = [was.roles, ...tried.seers.map(idsIn)];
   return {
     add: roles.filter((id) => !given?.includes(id) && (touched.includes(id) || !before.every((ids) => ids.includes(id)))),
-    remove: [...new Set([...before.flat(), ...touched])].filter((id) => !roles.includes(id) && !given?.includes(id))
+    remove: [...new Set([...before.flat(), ...touched, ...stillAdds])].filter((id) => !roles.includes(id) && !given?.includes(id))
   };
 }
 
@@ -3556,7 +3561,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                         aria-describedby={isHome ? 'channel-seers-everyone-why' : undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (!isHome) setDraft(pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: false, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined, unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) }));
+                          if (!isHome) setDraft(pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: false, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room), unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) }));
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />

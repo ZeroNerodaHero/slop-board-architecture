@@ -4648,6 +4648,46 @@ for (const by of ['the keys', 'the button']) {
   }
   const PICK_ONE = 'channel visibility not saved: pick everyone or a role'
 
+  for (const [when, lands, shown, sent, kept] of [
+    ['landed and the page has not heard of it', () => byOther({ roles: ['green'] }), [false, false, true, false], { add: ['blue'], remove: ['green'] }, ['blue']],
+    ['did not land', () => undefined, [false, false, true, false], { add: ['blue'], remove: ['green'] }, ['blue']],
+    ['landed and the page has heard of it', () => elsewhere({ roles: ['green'] }), [false, false, true, true], { add: ['blue'], remove: [] }, ['blue', 'green']]
+  ] as [string, () => unknown, boolean[], { add: string[]; remove: string[] }, string[]][])
+    test(`a role ticked after a lost repeat that gave another one is saved with what she sees when that repeat ${when}, saved by ${by}`, async () => {
+      await addStillOut(false)
+      storing = true
+      await lands()
+      await press('channel-role-blue')
+      assert.deepEqual(allLit(), shown)
+      await savesOnce(shown, sent)
+      assert.deepEqual([rolesKept(), inWindow()], [kept, ''])
+    })
+
+  test(`everyone pressed while a lost repeat can still give a role is sent once, saved by ${by}`, async () => {
+    await addStillOut(false)
+    storing = true
+    await press('channel-seers-everyone')
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, rolesKept(), inWindow()], [['one/roles []'], [], ''])
+    if (by === 'the button') return
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual(puts, [])
+  })
+
+  test(`everyone that is lit after a lost repeat and was not pressed is not sent while that repeat can still give a role, saved by ${by}`, async () => {
+    await addStillOut(false)
+    await press('channel-role-blue')
+    await press('channel-role-blue')
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual(puts, [])
+  })
+
   test(`a role she took back that a lost repeat still gives to a hidden channel is lit and asked about at her save, saved by ${by}`, async () => {
     await addStillOut()
     await elsewhere({ roles: ['green'], hidden: false })
