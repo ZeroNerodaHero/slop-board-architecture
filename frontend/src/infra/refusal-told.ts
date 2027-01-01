@@ -11,6 +11,7 @@ export interface PressError {
   why: string;
   channel?: string;
   mayLand?: boolean;
+  pressed?: number;
 }
 
 export interface Refusal {
@@ -123,8 +124,13 @@ function withDeletes(now: Told, deletes: readonly OpenDelete[]): Told {
 
 const withoutDelete = (now: Told, channel: string | undefined): Told => (now.deletes ? withDeletes(now, now.deletes.filter(({ error }) => error.channel !== channel)) : now);
 
-const withDelete = (now: Told, error: PressError, where: Place): Told =>
-  withDeletes(now, [...(withoutDelete(now, error.channel).deletes ?? []), { error, where, after: now.line.error, channels: lineParts(now).flatMap(keysOf) }]);
+function withDelete(now: Told, error: PressError, where: Place): Told {
+  const { deletes = [] } = withoutDelete(now, error.channel);
+  const next = deletes.findIndex((one) => (one.error.pressed ?? 0) > (error.pressed ?? 0));
+  const at = next < 0 ? deletes.length : next;
+  const { after, channels } = deletes[next] ?? { after: now.line.error, channels: lineParts(now).flatMap(keysOf) };
+  return withDeletes(now, [...deletes.slice(0, at), { error, where, after, channels }, ...deletes.slice(at)]);
+}
 
 export function withError(now: Told, error: PressError, open: OpenForm | null, inSight: boolean): Told {
   const at = closedInPlace(now, open);
@@ -326,13 +332,14 @@ function oneError(errors: readonly PressError[]): PressError | null {
 }
 
 export function noticeOf(now: Told, phone: boolean): Refusal {
-  const { line, where, form, errorInForm, deletes = [], unread } = now;
+  const { line, where, form, errorInForm, unread } = now;
+  const all = errorInForm?.error.mayLand ? withDelete(now, errorInForm.error, errorInForm.where) : now;
   const isUp = (at: Place | undefined) => at === 'notice' || (phone && at === 'line');
   const news = !phone && unread && (line.unsaved?.named ? named(unread) : unread);
   const unsaved = isUp(where.unsaved) ? news || line.unsaved : null;
-  const placeOf = (error: PressError) => deletes.find((one) => one.error === error)?.where ?? where.error;
-  const errors = lineUnits(now).flatMap(({ error }) => (error && isUp(placeOf(error)) ? [error] : []));
-  const inForm = errorInForm && isUp(errorInForm.where) && (errorInForm.error.mayLand || errors.length === 0) ? [errorInForm.error] : [];
+  const placeOf = (error: PressError) => all.deletes?.find((one) => one.error === error)?.where ?? where.error;
+  const errors = lineUnits(all).flatMap(({ error }) => (error && isUp(placeOf(error)) ? [error] : []));
+  const inForm = errorInForm && !errorInForm.error.mayLand && isUp(errorInForm.where) && errors.length === 0 ? [errorInForm.error] : [];
   return { error: oneError([...errors, ...inForm]), unsaved: form && isUp(form.where) ? joined(unsaved, form.unsaved) : unsaved };
 }
 

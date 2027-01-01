@@ -2265,6 +2265,7 @@ function ManageDialog({
   const line = useRef<HTMLParagraphElement | null>(null);
   const formLine = useRef<HTMLParagraphElement | null>(null);
   const form = useRef<OpenForm | null>(null);
+  const pressCount = useRef(0);
   const [openForm, setOpenForm] = useState<OpenForm | null>(null);
   const [picked, setPicked] = useState<ManageTab | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -2379,6 +2380,7 @@ function ManageDialog({
 
   const run: Run = async (work, doing = 'saved', what, afterClose) => {
     const same = sameAccount();
+    const pressed = (pressCount.current += 1);
     setTold((now) => pressedAgain(now, form.current));
     try {
       await work();
@@ -2386,7 +2388,7 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [channel] = Object.keys(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, mayLand: !surelyNotDone(err) }) };
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
