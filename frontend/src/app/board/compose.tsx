@@ -47,7 +47,6 @@ import { useNavigate } from 'react-router-dom'
 import { boardKeys, takeOwn, takePost } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
 import { BOARD_ACCEPT, boardKind, type BoardKind, DOC_ACCEPT, fileSize, PICTURE_ACCEPT, refusalOf, VIDEO_ACCEPT } from '@/app/board/files'
-import { Ago } from '@/app/board/clock'
 import { type BoxWords, dropDraft, dropSent, type DraftMedia, findDraft, landInBox, readDrafts, replyDraftId, resumeLater, resumeShown, resumeWaiting, type SavedDraft, saveDraft, sendStarts, sendTurns, type SentDraft, type SentFile, setDraftKey, setDraftMediaId, setDraftMediaSent, subscribeDrafts, subscribeSent, thumbOf, typedOn, typeInBox, unlessSent, unsentFiles, updateDraft, withoutLanded, wordsLeft } from '@/app/board/drafts'
 import { DeleteDraftDialog, DraftsPane, KeepDraftDialog, TRASH } from '@/app/board/drafts-pane'
 import { canLead, orderBody, withPrimary } from '@/app/board/attach-order'
@@ -416,7 +415,6 @@ function useDraft({
   const [files, setFiles] = useState<Held[]>(start.held)
   const [draftId, setDraftId] = useState<string | null>(opened?.id ?? null)
   const [nextId, setNextId] = useState<string>(() => crypto.randomUUID())
-  const [savedAt, setSavedAt] = useState<number | null>(opened?.at ?? null)
   const [savedSign, setSavedSign] = useState(start.sign)
   const sending = useRef(false)
   const dropped = useRef(false)
@@ -633,7 +631,6 @@ function useDraft({
     const stored = changed ? null : findDraft(saveId)
     if (stored) updateDraft({ ...stored, media: refreshed(stored.media, files), at })
     else saveDraft({ id: saveId, mode, board, boardTitle: to.boardTitle, slug: to.slug, title: to.title, subject, text, media: mediaOf(files), at, sendKey: storedAs(saveId, sign.own)?.sendKey })
-    return at
   }
 
   const commit = (why: 'idle' | 'leaving' | 'asked' | 'sending') => {
@@ -643,11 +640,10 @@ function useDraft({
     if (blankNow) {
       if (changed || !draftId) dropDraft(draftId ?? nextId)
       if (mode === 'thread') setDraftId(null)
-      setSavedAt(null)
       return
     }
     if (!changed && (why === 'idle' || why === 'leaving') && !findDraft(saveId)) return
-    setSavedAt(write(place))
+    write(place)
     setDraftId(saveId)
     if (why !== 'sending') lift(saveId, files)
   }
@@ -769,7 +765,6 @@ function useDraft({
     setInBox({ typed: draft?.text ?? '', landed: [] })
     setDraftId(draft?.id ?? null)
     setNextId(crypto.randomUUID())
-    setSavedAt(draft?.at ?? null)
     setFlash(null)
     setOpening(null)
   }
@@ -947,7 +942,6 @@ function useDraft({
       setSavedSign(signOf('', '', []))
       setVoice(null)
       setDraftId(null)
-      setSavedAt(null)
       fail(null)
       void saved?.reload.then((err) => {
         if (err && !sending.current) fail(failureOf(err))
@@ -1062,7 +1056,6 @@ function useDraft({
     blank: blankNow,
     draftId,
     unlistedId: draftId === nextId ? null : nextId,
-    savedAt,
     saving,
     saveNow: () => commit('asked'),
     saveBeforeLeaving: () => commit('leaving'),
@@ -1743,11 +1736,7 @@ export function NewThreadDialog({
                 )}
               >
                 {onNew && draft.saving && <span>saving...</span>}
-                {onNew && !draft.saving && draft.savedAt !== null && (
-                  <span className="text-increase">
-                    saved <Ago at={draft.savedAt} />
-                  </span>
-                )}
+                {onNew && !draft.saving && draft.draftId && <span className="text-increase">saved</span>}
                 {localOnly && (
                   <span className="inline-flex items-center gap-1.5">
                     <RiComputerLine aria-hidden size={14} className="shrink-0" />

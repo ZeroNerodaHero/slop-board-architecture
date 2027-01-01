@@ -34,11 +34,19 @@ const heard = new Map<string, Set<() => void>>()
 const hear = (name: string, fn: () => void) => void heard.set(name, (heard.get(name) ?? new Set()).add(fn))
 const unhear = (name: string, fn: () => void) => void heard.get(name)?.delete(fn)
 type Props = Record<string, unknown>
-type FakeNode = Record<string, unknown> & { style: Record<string, unknown>; open: boolean; close: () => void }
+type Kid = { nodeValue?: string; textContent?: string; kids?: Kid[] }
+type FakeNode = Record<string, unknown> & { style: Record<string, unknown>; open: boolean; close: () => void; kids: Kid[] }
 const made: FakeNode[] = []
 const page: Props = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
 const propsOf = (node: FakeNode) => node[Object.keys(node).find((key) => key.startsWith('__reactProps$')) ?? ''] as Props | undefined
+const wordsIn = (node: Kid): string => node.nodeValue ?? (node.kids?.length ? node.kids.map(wordsIn).join('') : (node.textContent ?? ''))
 const nodeOf = (name: string): FakeNode => {
+  const without = (kid: Kid) => node.kids.filter((one) => one !== kid)
+  const put = (kid: Kid, next?: Kid) => {
+    const rest = without(kid)
+    const at = next ? rest.indexOf(next) : rest.length
+    node.kids = [...rest.slice(0, at), kid, ...rest.slice(at)]
+  }
   const node: FakeNode = {
     nodeType: 1,
     nodeName: name.toUpperCase(),
@@ -48,6 +56,7 @@ const nodeOf = (name: string): FakeNode => {
     style: { setProperty: nothing, removeProperty: nothing },
     dataset: {},
     textContent: '',
+    kids: [],
     open: false,
     showModal: () => void (node.open = true),
     close: () => {
@@ -65,16 +74,16 @@ const nodeOf = (name: string): FakeNode => {
     removeEventListener: nothing,
     setAttribute: nothing,
     removeAttribute: nothing,
-    appendChild: nothing,
-    insertBefore: nothing,
-    removeChild: nothing
+    appendChild: put,
+    insertBefore: put,
+    removeChild: (kid: Kid) => void (node.kids = without(kid))
   }
   made.push(node)
   return node
 }
 page.createElement = nodeOf
 page.createElementNS = (_: string, name: string) => nodeOf(name)
-page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
+page.createTextNode = (nodeValue: string) => ({ nodeType: 3, ownerDocument: page, nodeValue })
 page.body = nodeOf('body')
 Object.assign(globalThis, {
   window: globalThis,
@@ -131,7 +140,7 @@ let closed = 0
 let leave: () => void = nothing
 
 beforeEach(() => {
-  mock.timers.enable({ apis: ['setTimeout'] })
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
   closed = 0
   store.set(meAtom, 'ann')
   for (const draft of readDrafts()) dropDraft(draft.id)
@@ -240,4 +249,29 @@ test('words waiting in the form are saved once when the page goes away', () => {
   for (const draft of readDrafts()) dropDraft(draft.id)
   pageGoes()
   assert.deepEqual(subjects(), [])
+})
+
+test('a saved draft reads saved, also minutes later and when it is opened again', () => {
+  const label = () => wordsIn(live('thread-draft-status'))
+  assert.equal(label(), 'saving...')
+  pass(600)
+  assert.deepEqual(subjects(), ['my words'])
+  assert.equal(label(), 'saved')
+  pass(5 * 60_000)
+  assert.equal(label(), 'saved')
+  type('my words and more')
+  assert.equal(label(), 'saving...')
+  pass(600)
+  assert.equal(label(), 'saved')
+  press('thread-tab-drafts')
+  assert.equal(label(), '')
+  press('thread-blank')
+  assert.equal(label(), '')
+  press('thread-tab-drafts')
+  press('thread-resume')
+  assert.equal(label(), 'saved')
+  type('')
+  pass(600)
+  assert.deepEqual(subjects(), [])
+  assert.equal(label(), '')
 })
