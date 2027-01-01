@@ -8230,6 +8230,48 @@ const BREAKS: [RegExp, () => Response] = [/^PUT /, () => {
   throw new TypeError('Failed to fetch')
 }]
 const SEERS_REFUSED: [RegExp, () => Response] = [/^PUT .*\/roles$/, () => says(403, { error: SEERS_NO })]
+const withGreen = () => (room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'green', name: 'green', channels: [] as never }] })
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+  test(`settings: a role taken off after a save without an answer is still taken off when another one of that save was deleted, saved by ${by}`, async () => {
+    withGreen()
+    await openOne()
+    for (const id of ['red', 'blue', 'green']) await press(`channel-role-${id}`)
+    await saveLost('roles', NO_ANSWER[0]![1])
+    await elsewhere({ roles: ['red', 'blue', 'green'] })
+    await press('channel-role-blue')
+    deletes('red')
+    lost = ROLE_GONE
+    await save()
+    await pass(1000)
+    lost = null
+    assert.deepEqual([has('channel-name'), lit('role-blue', 'role-green'), inWindow()], [true, [false, true], 'channel visibility not saved: no such role'])
+    parts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([parts, has('channel-name'), inWindow()], [[{ add: ['green'], remove: ['blue'] }], by === 'the keys', ''])
+  })
+
+  test(`settings: everyone picked after a deleted role left the form is sent, when the save without an answer had stored the other role, saved by ${by}`, async () => {
+    await openOne()
+    await press('channel-role-red')
+    await press('channel-role-blue')
+    slow = /^PUT /
+    await save()
+    await letsGo(BREAKS)
+    room = { ...room, roles: room.roles.map((one) => ({ ...one, channels: ['one'] })) as never }
+    deletes('red')
+    heard({ what: 'unrole', id: 'red' })
+    await pass(300)
+    await letsGo(ROLE_GONE)
+    assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-blue'), inWindow()], [true, [false, true], 'channel visibility not saved: no such role'])
+    slow = null
+    puts.length = 0
+    await press('channel-role-blue')
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles []'], by === 'the keys', ''])
+  })
+}
 const roleRefused = async (save: () => Promise<void>) => {
   await picksRole()
   await picksCooldown(30)()
