@@ -51,7 +51,10 @@ async function open(browser, count, width = 1440, height = 900, news = [], { fil
       if (p.includes('held')) return json({ error: 'sensitive' }, 409);
       return route.fulfill({ contentType: 'image/svg+xml', body: drawing(p, Number(search.split('thumb=')[1])) }).catch(() => {});
     }
-    if (p === '/api/news') return json({ posts: news });
+    if (p === '/api/news') {
+      const posts = await news;
+      return posts ? json({ posts }) : json(null, 500);
+    }
     if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
     if (p === '/api/me') return json({ error: 'not logged in' }, 401);
     return json(null, 404);
@@ -387,6 +390,53 @@ const NEWS = [
   { id: 'n2', slug: 'a-long-one', title: 'a long one', body: Array.from({ length: 40 }, (_, i) => `line ${i} of the long news`).join('\n'), publishedAt: new Date(2026, 11, 11, 12).getTime() },
   { id: 'n3', slug: 'no-words', title: 'no words', body: '', publishedAt: new Date(2026, 11, 4, 12).getTime() }
 ];
+const newsBox = (page) =>
+  page.evaluate(() => {
+    const box = (el) => (({ left, top, right, bottom }) => ({ left, top, right, bottom }))(el.getBoundingClientRect());
+    const news = document.querySelector('#home-news');
+    const section = news.closest('section');
+    const words = section.querySelector('#home-news-failed p, #home-news-empty');
+    const range = document.createRange();
+    if (words) range.selectNodeContents(words);
+    return {
+      text: section.innerText.trim(),
+      heading: box(section.querySelector('h2')),
+      news: box(news),
+      feed: box(document.querySelector('#home-feed')),
+      rows: [...news.children].map(box),
+      words: words && box(range)
+    };
+  });
+async function newsLevel(browser, engine, width) {
+  const at = `${engine} site news at ${width}px`;
+  const many = Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, slug: `news-${i}`, title: `news ${i}`, body: `words ${i}`, publishedAt: 1765000000000 - i * 86400000 }));
+  const near = (a, b) => Math.abs(a - b) < 0.5;
+  const places = ({ heading, news, feed, rows }) => JSON.stringify([heading, news, feed, rows]);
+  const whole = ({ heading, news, feed, rows }) =>
+    near(news.top, feed.top) && near(news.bottom, feed.bottom) && near(news.top, heading.bottom) && rows.length === ROWS && near(rows[0].top, news.top) && near(rows.at(-1).bottom, news.bottom) && rows.every((row) => near(row.bottom - row.top, (news.bottom - news.top) / ROWS));
+  let arrive;
+  const { context, page, answer } = await open(browser, 12, width, 900, new Promise((resolve) => (arrive = resolve)));
+  answer();
+  await landed(page, 12);
+  const loading = await newsBox(page);
+  check(`${at}: only the heading is over the rows while loading`, loading.text === 'site news', JSON.stringify(loading.text));
+  check(`${at}: starts and ends level with new posts while loading`, whole(loading), JSON.stringify(loading));
+  arrive(many);
+  await page.waitForSelector('#home-news a');
+  const full = await newsBox(page);
+  check(`${at}: the words title, text and age are gone`, /^site news\s+news 0\s+words 0/.test(full.text) && !/\b(title|text|age)\b/.test(full.text), JSON.stringify(full.text.slice(0, 60)));
+  check(`${at}: nothing moves when the news arrive`, places(full) === places(loading), JSON.stringify([loading, full]));
+  await context.close();
+  for (const [name, answered, id] of [['failed', null, '#home-news-failed'], ['empty', [], '#home-news-empty']]) {
+    const next = await open(browser, 12, width, 900, answered);
+    next.answer();
+    await landed(next.page, 12);
+    await next.page.waitForSelector(id);
+    const now = await newsBox(next.page);
+    check(`${at}: the ${name} words are in the middle, nothing moves`, places(now) === places(loading) && near((now.words.top + now.words.bottom) / 2, (now.news.top + now.news.bottom) / 2), JSON.stringify(now));
+    await next.context.close();
+  }
+}
 async function newsCard(browser, engine, width, height) {
   const at = `${engine} news at ${width}x${height}`;
   const { context, page, answer } = await open(browser, 12, width, height, NEWS);
@@ -573,7 +623,7 @@ async function newsTap(browser, engine) {
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900), preview(browser, type.name(), 800, 640), pictures(browser, type.name(), 1440, 900), pictures(browser, type.name(), 1280, 620), newsCard(browser, type.name(), 1280, 800), newsCard(browser, type.name(), 1600, 900), newsTap(browser, type.name()), newsLate(browser, type.name())]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900), preview(browser, type.name(), 800, 640), pictures(browser, type.name(), 1440, 900), pictures(browser, type.name(), 1280, 620), newsLevel(browser, type.name(), NARROW[type.name()]), newsLevel(browser, type.name(), 1440), newsCard(browser, type.name(), 1280, 800), newsCard(browser, type.name(), 1600, 900), newsTap(browser, type.name()), newsLate(browser, type.name())]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }

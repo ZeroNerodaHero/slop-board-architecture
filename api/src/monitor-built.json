@@ -353,7 +353,7 @@
       "date": "2026-12-19",
       "pr": 1170,
       "how": [
-        "It is a small table with the title, first words and age of 8 posts.",
+        "Each of its 8 rows has the title, first words and age of a post.",
         "Rest the mouse on a row to see a preview on the left.",
         "Press a row to open all news at that post.",
         "Press the \"site news\" heading to see all news."
