@@ -2184,6 +2184,7 @@ function ManageBodySkeleton() {
 function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: string } {
   if (told === null) return { text: '' };
   const unsaved = inPartOrder(told);
+  if (unsaved.named) return refusalWords(unsaved, false);
   if (alone && unsaved.alone && unsaved.whys.length > 0) return { text: unsaved.whys.join(', ') };
   return partsTold(unsaved) ?? { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
 }
