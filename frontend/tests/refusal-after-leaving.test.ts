@@ -378,7 +378,9 @@ test('a reason that names its part is not named twice, and the other reason of t
   const range = part('cooldown', 'cooldown: 0 to 120 seconds')
   const words = (...all: Unsaved[]) => refusalWords(all.reduce<Unsaved | null>(withMore, null)!, false).text
   assert.equal(words(range, part('visibility', 'not allowed')), 'not saved: visibility: not allowed, cooldown: 0 to 120 seconds')
-  assert.equal(words(part('name', 'name taken'), range), 'not saved: cooldown: 0 to 120 seconds, name: name taken')
+  assert.equal(words(part('name', 'name taken'), range), 'not saved: cooldown: 0 to 120 seconds, name taken')
+  assert.equal(words(part('name', 'not allowed'), range), 'not saved: cooldown: 0 to 120 seconds, name: not allowed')
+  assert.equal(words(part('visibility', 'not allowed'), part('name', 'name taken')), 'not saved: not allowed, name taken')
   assert.equal(words(range, part('name', 'name taken', 'u3', '#songs')), 'not saved: cooldown: 0 to 120 seconds; name taken')
   assert.equal(words(range), 'not saved: cooldown: 0 to 120 seconds')
 })
