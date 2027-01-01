@@ -1280,6 +1280,21 @@ for (const [what, theirs, title] of [
     same(told, [title, CHANGED, true, 1], 'the title, the reason, whether they fit, and how many notices');
     same([WINDOW.name[1](it.at.room), WINDOW.about[1](it.at.room)], [theirs.name ?? 'one', theirs.about ?? 'one'], 'what is stored');
   };
+CASES['channel window closed, about and name in two presses, neither saved: one notice names the channel once'] = async (it) => {
+  const puts = [];
+  await it.page.route('**/api/groups/garden/channels/*', (route) => (route.request().method() === 'PUT' ? puts.push(route) : route.continue()));
+  for (const [i, field] of ['about', 'name'].entries()) {
+    await windowPress(it, field, null, 'words');
+    await it.until(() => puts.length, i + 1, 'saves on their way');
+    await it.press('#channel-edit button:has-text("cancel")');
+    await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+  }
+  for (const put of puts) await put.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: CHANGED, code: 'save_left' }) });
+  await it.page.locator('#group-action-error').waitFor();
+  await wait(500);
+  const told = await it.page.evaluate(() => [...document.querySelectorAll('dialog[open]')].map((one) => one.innerText.split(/\n+/).filter(Boolean).join(' / ')));
+  same(told, [`#music about and name not saved / ${CHANGED} / ok`], 'the notices');
+};
 CASES['channel window open, name and about in one press, the about left: its line gives the reason alone'] = async (it) => {
   await bothOut(it);
   theirsIn(it, { about: 'theirs' });
@@ -1288,6 +1303,7 @@ CASES['channel window open, name and about in one press, the about left: its lin
   same([await it.page.locator('#channel-edit-status-title').textContent(), await it.page.locator('#channel-edit-status-message').count(), await it.page.locator('#group-action-error').count()], [CHANGED, 0, 0], 'the title, its message, and notices of the page');
 };
 const NAME_TOLD = 'channel name not saved / name taken / ok';
+const NAME_TOLD_CLOSED = '#music name not saved / name taken / ok';
 const leftTold = (field) => `#music ${field} not saved / changed somewhere else / ok`;
 const windowThenSettings = async (it, field, words) => {
   const puts = [];
@@ -1329,10 +1345,10 @@ CASES['channel window, name: refused in settings and left unwritten from the win
   await it.press('#group-manage-close');
   await shows([]);
   await refused();
-  await shows([NAME_TOLD]);
+  await shows([NAME_TOLD_CLOSED]);
   await left();
-  await shows([NAME_TOLD]);
-  await ok(NAME_TOLD);
+  await shows([NAME_TOLD_CLOSED]);
+  await ok(NAME_TOLD_CLOSED);
   await shows([leftTold('name')]);
   await ok(leftTold('name'));
   await shows([]);

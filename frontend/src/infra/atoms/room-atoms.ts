@@ -52,6 +52,7 @@ import {
   waitsForName,
   withAbout,
   withGroupChange,
+  seenOf,
   withSeq,
   withoutKept,
   withPin
@@ -439,7 +440,10 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
   if (turn) ownSave([server, uid ?? from], Object.keys(fields), turn, sending.then(({ left = [] }) => left), isShown);
   const done = await sending.finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
-  if (!room || room.name !== server) return done;
+  if (!room || room.name !== server) {
+    hearChannelName(server, uid ?? from, done.name, done.save_seq);
+    return done;
+  }
   const change: GroupChange = { what: 'channel_renamed', channel: from, name: done.name, uid: done.uid, seq: done.save_seq };
   if (!isOlder(room, change) && !heard.some((one) => one.what === 'channel_renamed' && one.channel === from && one.name === done.name)) hearRename(room, from, done.name, done.uid);
   const now = withSeq(store.get(roomAtom) ?? room, change);
@@ -459,6 +463,47 @@ export function channelUid(server: string, channel: string): string | undefined 
 export function channelNameHere(server: string, uid?: string): string | undefined {
   const room = store.get(roomAtom);
   return uid && room?.name === server ? room.channels?.find((c) => c.uid === uid)?.name : undefined;
+}
+
+interface NameHeard {
+  name: string;
+  seq?: number;
+  followers: number;
+  stop: () => void;
+}
+
+const namesHeard = new Map<string, NameHeard>();
+const channelKey = (server: string, channel: string): string => `${server}/${channel}`;
+
+export function hearChannelName(server: string, channel: string, name: string, seq?: number): void {
+  const heard = namesHeard.get(channelKey(server, channel));
+  if (heard && (seq ?? Infinity) >= (heard.seq ?? 0)) Object.assign(heard, { name, seq: seq ?? heard.seq });
+}
+
+export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {
+  const key = channelKey(server, uid ?? from);
+  const here = () => channelNameHere(server, uid);
+  const heard = namesHeard.get(key) ?? { name: from, followers: 0, stop: () => undefined };
+  if (heard.followers === 0) {
+    namesHeard.set(key, heard);
+    const hear = () => {
+      const name = here();
+      if (name) Object.assign(heard, { name, seq: seenOf(store.get(roomAtom)?.channels?.find((one) => one.uid === uid), 'name') ?? heard.seq });
+    };
+    hear();
+    heard.stop = store.sub(roomAtom, hear);
+  }
+  heard.followers += 1;
+  return {
+    here,
+    last: () => heard.name,
+    stop: () => {
+      heard.followers -= 1;
+      if (heard.followers > 0) return;
+      heard.stop();
+      namesHeard.delete(key);
+    }
+  };
 }
 
 async function inTheMeant<T>(server: string, ask: Promise<T>): Promise<T> {

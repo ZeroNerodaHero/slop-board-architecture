@@ -466,6 +466,8 @@ const settles = async (it, closes, answers, late) => {
     if (i + 1 < answers) await it.out(1);
   }
 };
+const MUSIC_TOLD = { 'channel name': '#music name' };
+const toldAs = (what, closes) => (closes && MUSIC_TOLD[what]) || what;
 const named = (what, end) => new RegExp(`^${what} not saved:?${ENDS[end].says.source}`);
 for (const closes of [false, true]) {
   const how = closes ? ', settings closed' : '';
@@ -486,13 +488,13 @@ for (const closes of [false, true]) {
       await it.keys('Enter');
       await settles(it, closes, 2);
       same(STORED[what](it.at.room), before, 'what is stored');
-      await heard(it, new RegExp(`${named(what, 'refused').source}$`));
+      await heard(it, new RegExp(`${named(toldAs(what, closes), 'refused').source}$`));
     };
     if (closes)
       CASES[`${what}: a refused save is told by name, settings closed`] = async (it) => {
         await starts(it, what, ['refused']);
         await settles(it, true, 1);
-        await heard(it, named(what, 'refused'));
+        await heard(it, named(toldAs(what, true), 'refused'));
       };
     if (!COOLDOWN[what]) continue;
     const [form, cooldown] = COOLDOWN[what];
@@ -507,7 +509,7 @@ for (const closes of [false, true]) {
       await again(it, ['refused']);
       await settles(it, closes, 2);
       same([STORED[what](it.at.room), cooldown(it.at.room)], [before, 30], 'what is stored');
-      await heard(it, named(what, 'refused'));
+      await heard(it, named(toldAs(what, closes), 'refused'));
     };
     const atOnce = form === 'channel' ? 2 : 1;
     for (const twice of [false, true])
@@ -516,7 +518,7 @@ for (const closes of [false, true]) {
         await settles(it, closes, 1);
         await it.out(atOnce);
         for (let i = 0; i < atOnce; i += 1) await it.answer();
-        await heard(it, twice ? named(`${what.split(' ')[0]} name and cooldown`, 'cut') : null);
+        await heard(it, twice ? named(`${toldAs(what, closes).split(' ')[0]} name and cooldown`, 'cut') : null);
         same([STORED[what](it.at.room), cooldown(it.at.room)], twice ? [before, 0] : [`${before}two`, 30], 'what is stored');
       };
     CASES[`${what}: the first save is refused, the second brings the name and the cooldown: nothing is told${how}`] = async (it) => {
@@ -554,7 +556,7 @@ for (const [what, { into, again, cancel, save, now }] of Object.entries(FORMS))
       await it.press(save);
       await settles(it, closes, 3);
       same([now(it.at.room), it.at.sent.length], [{ ...start, name: 'three' }, 3], 'what is stored');
-      await heard(it, new RegExp(`${named(`${what} cooldown`, 'refused').source}$`));
+      await heard(it, new RegExp(`${named(`${closes && what === 'channel' ? '#three' : what} cooldown`, 'refused').source}$`));
     };
 const openedAs = async (it, word) => {
   await it.press('#manage-tab-channels');
@@ -703,7 +705,7 @@ for (const what of ['about', 'channel name'])
         await leftWith(it, what, [end], to);
         const path = it.path();
         await it.answer();
-        await heard(it, new RegExp(`^garden · ${what} not saved${ENDS[end].says.source}`));
+        await heard(it, new RegExp(`^garden · ${toldAs(what, true)} not saved${ENDS[end].says.source}`));
         same(await it.notices(), 1, 'how many notices');
         await closes(it, (i + LEFT_FOR.indexOf(to)) % 2 ? 'escape' : 'ok', path);
       };
@@ -728,9 +730,40 @@ for (const to of LEFT_FOR)
     const path = it.path();
     it.at.ends = [];
     await it.answer(() => it.at.room.channels.pop());
-    await heard(it, /^garden · channel cooldown not saved the channel is gone$/);
+    await heard(it, /^garden · #musictwo cooldown not saved the channel is gone$/);
     await closes(it, 'ok', path);
   };
+const PARTS_TOLD = {
+  cooldown: ['#channel-cooldown-30'],
+  visibility: ['#channel-role-r1'],
+  'visibility and cooldown': ['#channel-role-r1', '#channel-cooldown-30']
+};
+for (const [part, picks] of Object.entries(PARTS_TOLD))
+  for (const away of [false, true])
+    CASES[`channel ${part}: refused once settings are closed${away ? ' and the group was left for home' : ''}: the notice names the channel`] = async (it) => {
+      it.at.ends = picks.map(() => 'refused');
+      await it.fromList();
+      await it.into('channels', 'channel-name', 'channel-open-music');
+      for (const pick of picks) await it.press(pick);
+      await it.press('#channel-save');
+      await it.out(1);
+      if (away) {
+        await it.leaves();
+        await it.goes('home');
+      } else {
+        await it.press('#group-manage-close');
+        await it.gone('group-manage');
+      }
+      const path = it.path();
+      for (const [i] of picks.entries()) {
+        if (i) await it.out(1);
+        await it.answer();
+      }
+      const title = `${away ? 'garden · ' : ''}#music ${part} not saved`;
+      await heard(it, new RegExp(`^${title} not allowed$`));
+      await it.named(title, 'not allowed');
+      await closes(it, 'ok', path);
+    };
 const LOOKS = {
   refused: () => [503, { error: 'server trouble' }],
   dropped: () => null
@@ -771,7 +804,7 @@ for (const [part, [first, second, wants]] of Object.entries(TWO_PARTS))
         await it.out(1);
         await it.answer();
         same(channels, before.map((one) => (one.uid === 'u2' ? { ...one, ...wants } : one)), 'the channels');
-        await heard(it, before.some(({ uid }) => uid === 'u2') ? null : new RegExp(`^garden · channel ${part} not saved no such channel$`));
+        await heard(it, before.some(({ uid }) => uid === 'u2') ? null : new RegExp(`^garden · ${wants.cooldown ? '#one' : '#music'} ${part} not saved no such channel$`));
       };
 CASES['channel name: saved twice, the group is left and the look still has the old name: the second press is stored'] = async (it) => {
   const old = structuredClone(it.at.room);
@@ -842,7 +875,7 @@ for (const what of ['about', 'channel name']) {
     await it.room();
     const path = it.path();
     await it.answer();
-    await heard(it, new RegExp(`^${what} not saved not allowed$`));
+    await heard(it, new RegExp(`^${toldAs(what, true)} not saved not allowed$`));
     await closes(it, 'ok', path);
     await it.leaves(true);
     await wait(SILENT_MS);

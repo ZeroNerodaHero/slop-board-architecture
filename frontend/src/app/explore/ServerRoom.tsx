@@ -90,9 +90,9 @@ import { loadMyEmotes } from '@/infra/emotes';
 import type { TakeFiles } from '@/infra/file-drop';
 import { type Presence, PRESENCE_WORD, presenceOfAtom, presencesAtom } from '@/infra/atoms/presence-atoms';
 import {
-  channelNameHere,
   channelRenamesAtom,
   enterRoom,
+  followChannelName,
   leaveRoom,
   loadMoreMembers,
   MEMBER_ROW_PX,
@@ -143,7 +143,7 @@ import {
   withError,
   withUnsaved
 } from '@/infra/refusal-told';
-import { namesOf, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { namedByChannel, namesOf, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { inTurn } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -1548,9 +1548,7 @@ function ChannelDialog({
     const now = { uid: editing.uid, name: own?.name ?? base.name };
     const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const hadWords = showsAny(server, now, edit);
-    const nameHere = () => channelNameHere(server, now.uid);
-    let heardName = now.name;
-    const stopHearing = store.sub(roomAtom, () => (heardName = nameHere() ?? heardName));
+    const called = followChannelName(server, now.name, now.uid);
     const same = sameAccount();
     const end = { saved: null as SavedChannel | null, errors: [] as unknown[] };
     const tries: Promise<unknown>[] = [];
@@ -1577,8 +1575,8 @@ function ChannelDialog({
       { seen: () => base.seen }
     );
     await Promise.race([sent, stored]);
-    stopHearing();
-    const named = (err: unknown) => `${voice ? '' : '#'}${nameHere() ?? nameBeside(err) ?? heardName}`;
+    called.stop();
+    const named = (err: unknown) => `${voice ? '' : '#'}${called.here() ?? nameBeside(err) ?? called.last()}`;
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
     if (end.saved) {
       const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });
@@ -2256,7 +2254,7 @@ function ManageDialog({
 
   const tell: Tell = (next) => {
     if (next === null) return hush();
-    if (!here.current) return onUnsaved(next);
+    if (!here.current) return onUnsaved(namedByChannel(next));
     const inSight = lineInSight(line.current);
     const alone = next.alone && shownTab.current === tab;
     setTold((now) => withUnsaved(now, { ...next, alone }, inSight));

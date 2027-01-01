@@ -66,7 +66,7 @@ import { AltChip } from '@/shared-components/FlagChip';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { channelTitle, presses } from '@/infra/atoms/group-presses';
-import { loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
+import { loadMoreMembers, editChannel, followChannelName, hearChannelName, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -2029,9 +2029,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const ends = pressing(held);
     const key = turnKey(server, `channel ${held.uid ?? held.from}`);
     const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
-    void saveInTurn(key, tell, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
+    const called = followChannelName(server, draftItem.name, held.uid);
+    const tellOfIt: Tell = (next) => tell(next && { ...next, of: [channelTitle(called.here() ?? called.last(), draftItem)] });
+    void saveInTurn(key, tellOfIt, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
       ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
-    );
+    ).finally(called.stop);
     const out = savesOut(key);
     if (out && cleanName(held.name) !== draftItem.name) ownPress([server, held.uid ?? held.from], 'name', pressed, out);
   }
@@ -2243,6 +2245,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       press.owes(channelParts(wanted, room, known));
       return press.failed(new Error('the channel is gone'));
     }
+    if (found && !here) hearChannelName(server, wanted.uid ?? wanted.from, item.name, item.save_seq);
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     if (leaving) {
       leaving.cut();
