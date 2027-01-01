@@ -60,10 +60,10 @@ export function lastHeld<P>(key: string): P | undefined {
   return last?.holds?.() as P | undefined;
 }
 
-export function allHeld<P>(key: string): { held: P; n: number; carried: boolean }[] {
+export function allHeld<P>(key: string): { held: P; n: number }[] {
   const line = lines.get(key);
-  const all = [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press ? [...(press.before ?? []), press] : []).map((one) => ({ ...one, carried: one !== press })));
-  return all.flatMap(({ holds, pressed, carried }, i) => (holds && all.findIndex((one) => one.pressed === pressed) === i ? [{ held: holds() as P, n: pressed.n, carried }] : []));
+  const all = [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press ? [...(press.before ?? []), press] : []));
+  return all.flatMap(({ holds, pressed }, i) => (holds && all.findIndex((one) => one.pressed === pressed) === i ? [{ held: holds() as P, n: pressed.n }] : []));
 }
 
 const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: () => sentOnceMore(line, press), pressed: press.pressed, late: waited });
