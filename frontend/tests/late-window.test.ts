@@ -183,6 +183,7 @@ const parts: ({ add: string[]; remove: string[] } | undefined)[] = []
 const fieldSaves: string[] = []
 const inner = globalThis.fetch
 const turns: object[] = []
+let storing = false
 const bare = (sent: unknown) => {
   const { turn, ...body } = JSON.parse(String(sent))
   if (turn) turns.push(turn)
@@ -235,6 +236,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     const kept = add ? [...had.filter((id) => !remove.includes(id) && !add.includes(id)), ...add] : roles
     const wasHidden = room.channels.some((one) => one.name === ask.split('/').at(-2) && (one as { hidden?: boolean }).hidden === true)
     const hidden = !!add && kept.length === 0 && (wasHidden || (had.length > 0 && roles.length > 0))
+    if (storing) byOther({ roles: kept, hidden })
     return says(200, { channel: ask.split('/').at(-2), roles: kept, ...(hidden && { hidden }) })
   }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
@@ -293,6 +295,7 @@ const move = async (to: string) => {
 }
 
 beforeEach(() => {
+  storing = false
   nodes = []
   scrolled = false
   formLineAt = null
@@ -12471,6 +12474,41 @@ for (const by of ['the keys', 'the button'] as const)
     })
   }
 
+const keptNow = () => room.roles.filter((one) => (one.channels as string[]).includes('one')).map((one) => one.id).sort()
+const isHiddenNow = () => room.channels.some((one) => one.name === 'one' && (one as { hidden?: boolean }).hidden === true)
+
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['is still out as she saves', 'is stored before she saves', 'is sent at once with it'] as const)
+    for (const named of [false, true])
+      for (const answer of ['red', 'blue'])
+        test(`settings: the question after the last role taken off${named ? ' with a name' : ''} is answered with ${answer}, and the channel is kept to it, when the save from before cancel ${at}, saved by ${by}`, async () => {
+          const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+          storing = true
+          byOther({ roles: ['red', 'blue'] })
+          await openOne()
+          slow = /^PUT /
+          await press('channel-role-blue')
+          await save()
+          await press('channel-cancel')
+          await press('channel-open-one')
+          await press('channel-role-red')
+          if (named) type('channel-name', 'news')
+          if (at === 'is stored before she saves') {
+            await answeredInOrder()
+            await pass(500)
+          }
+          await save()
+          if (at === 'is sent at once with it') breaksOnce()
+          await answeredInOrder()
+          await pass(1500)
+          assert.deepEqual([keptNow(), isHiddenNow(), inWindow(), has('channel-name')], [[], true, 'channel visibility not saved: pick everyone or a role', true])
+          await press(`channel-role-${answer}`)
+          await save()
+          await pass(1000)
+          assert.deepEqual([parts.at(-1)?.add, inWindow()], [[answer], ''])
+          if (!named) assert.deepEqual([keptNow(), isHiddenNow()], [[answer], false])
+        })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
@@ -12957,32 +12995,36 @@ test('settings: a red that got no answer is no longer told once a blue saved aft
 
 for (const at of ['is still out as she saves', 'is stored before she saves', 'is sent at once with it'] as const)
   for (const named of [false, true])
-    test(`settings: the last role taken off${named ? ', with a name,' : ''} in the form opened again ends hidden and ${at === 'is stored before she saves' ? 'asks nothing' : 'asks who sees it'} when the save from before cancel ${at}`, async () => {
-      const firstStored = () => (lost = [ROLES_PUT, () => (lost = null, byOther({ roles: ['red'] }), says(200, { channel: 'one', roles: ['red'] }))])
-      const save = () => (named ? nameAndSave('news') : submit('channel-name'))
-      const seen = () => lit('seers-everyone', 'role-red', 'role-blue')
-      await openedBehind({ roles: ['red', 'blue'] }, ['channel-role-blue'])
-      assert.deepEqual(seen(), [false, true, false])
-      await press('channel-role-red')
-      assert.deepEqual(seen(), [false, false, false])
-      const asks = at !== 'is stored before she saves'
-      if (asks) await save()
-      if (at === 'is sent at once with it') breaksOnce()
-      else firstStored()
-      waits.splice(0, 1)[0]!.go()
-      await pass(300)
-      if (!asks) {
-        await elsewhere({ roles: ['red'] })
+    for (const by of ['the button', 'the keys'] as const)
+      test(`settings: the last role taken off${named ? ', with a name,' : ''} in the form opened again ends hidden and asks who sees it when the save from before cancel ${at}, saved by ${by}`, async () => {
+        const firstStored = () => (lost = [ROLES_PUT, () => (lost = null, byOther({ roles: ['red'] }), says(200, { channel: 'one', roles: ['red'] }))])
+        const save = async () => {
+          if (named) type('channel-name', 'news')
+          await (by === 'the keys' ? saveKey() : submit('channel-name'))
+        }
+        const seen = () => lit('seers-everyone', 'role-red', 'role-blue')
+        await openedBehind({ roles: ['red', 'blue'] }, ['channel-role-blue'])
+        assert.deepEqual(seen(), [false, true, false])
+        await press('channel-role-red')
         assert.deepEqual(seen(), [false, false, false])
-        await save()
-      }
-      lost = [ROLES_PUT, () => (lost = null, byOther({ roles: [], hidden: true }), says(200, { channel: 'one', roles: [], hidden: true }))]
-      await answeredInOrder()
-      await pass(500)
-      assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], asks ? 'channel visibility not saved: pick everyone or a role' : '', asks])
-      if (asks) assert.deepEqual(seen(), [false, false, false])
-      assert.deepEqual(puts.filter((put) => put.includes('"news"')), named ? ['one "news"'] : [])
-    })
+        const isOut = at !== 'is stored before she saves'
+        if (isOut) await save()
+        if (at === 'is sent at once with it') breaksOnce()
+        else firstStored()
+        waits.splice(0, 1)[0]!.go()
+        await pass(300)
+        if (!isOut) {
+          await elsewhere({ roles: ['red'] })
+          assert.deepEqual(seen(), [false, false, false])
+          await save()
+        }
+        lost = [ROLES_PUT, () => (lost = null, byOther({ roles: [], hidden: true }), says(200, { channel: 'one', roles: [], hidden: true }))]
+        await answeredInOrder()
+        await pass(500)
+        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], 'channel visibility not saved: pick everyone or a role', true])
+        assert.deepEqual(seen(), [false, false, false])
+        assert.deepEqual(puts.filter((put) => put.includes('"news"')), named ? ['one "news"'] : [])
+      })
 
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]

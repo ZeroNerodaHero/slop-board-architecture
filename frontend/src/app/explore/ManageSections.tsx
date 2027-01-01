@@ -1512,7 +1512,6 @@ interface ChannelDraft {
   instead?: Instead;
   lostPick?: boolean;
   behindOwn?: boolean;
-  hides?: boolean;
   onItsWay?: { name?: true; seers?: Pick<ChannelDraft, 'roles' | 'opened'>; cooldown?: true };
   gone?: { word: string; why: unknown };
   fresh?: boolean;
@@ -1680,6 +1679,13 @@ const isFollowing = (open: ChannelDraft): boolean => open.lent !== undefined && 
 
 const ownUntick = (open: ChannelDraft, room: GroupRoom, item: Channel): string[] =>
   open.behindOwn && open.picked?.seers === true && seersPicked(open) === 'hidden' ? keptIds(room, item).filter((id) => ownSeers(open).includes(id)) : [];
+
+function withTakenOff(now: ChannelDraft, off: string[], room: GroupRoom): ChannelDraft {
+  const item = channelOf(room.channels, now);
+  const was = { ...now.was, roles: now.was.roles.filter((id) => !off.includes(id)) };
+  if (!item?.hidden) return { ...now, was };
+  return { ...now, was: { ...was, roles: [], hidden: true, theirs: false }, tried: { ...now.tried, seers: [] }, hidSince: seersPicked(now) === 'hidden' || now.hidSince };
+}
 
 const isAnswered = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean =>
   open.picked?.seers === true && seersPicked(open) !== 'hidden' && seersPicked(open) === seersWord(keptIds(room, item), item.hidden);
@@ -2226,7 +2232,6 @@ function withEnds(now: ChannelDraft, endOf: (field: ChannelField) => SavesEnd, r
   const named = onItsWay.name && !now.typed && cleanName(now.name) !== item.name;
   return {
     ...next,
-    hides: onItsWay.seers && endOf('seers') === 'stored' ? true : next.hides,
     ...(named && (endOf('name') === 'not stored' ? { typed: true } : { name: item.name })),
     ...((seers || cooldown) && { picked: { ...now.picked, ...(seers && { seers: true as const }), ...(cooldown && { cooldown: true as const }) } })
   };
@@ -2871,6 +2876,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     };
     const [, seersEnd, cooldownEnd, nameEnd] = ends;
     const isGone = seersEnd.status === 'rejected' && roleGone(seersEnd.reason);
+    const takenOffNow = seers && sameOpening(asking, open) && !left.includes('seers') ? ownUntick(asking, live, item) : [];
     const nameStored = name !== undefined && isBehind() && nameEnd.status === 'fulfilled' && !left.includes('name');
     const withName = (now: ChannelDraft): ChannelDraft => (nameStored && cleanName(now.name) === name ? { ...now, name, from: name, typed: false } : now);
     const isLater = (now: ChannelDraft) => {
@@ -2892,6 +2898,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                 was: cooldownEnd.status === 'fulfilled' ? { ...now.was, cooldown } : now.was,
                 tried: { ...now.tried, cooldown: triedSince(now.tried.cooldown, cooldown, cooldownEnd) }
               };
+        if (unsure && seersEnd.status === 'fulfilled' && takenOffNow.length > 0) return withTakenOff(next, takenOffNow, roomNow(room));
         if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
         if (!seers) return isLanded('seers') ? withSeers(next, open.roles, open.roles) : notSent(next);
         if (seersEnd.status === 'fulfilled' && isLater(next)) return withLater(next);
@@ -3100,14 +3107,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
             (tried) => tried
           );
           if (!same()) return;
-          if (asked.hides) inOpen((now) => withSeers(now, open.roles, open.roles, true));
-          else {
-            const after = roomNow(room);
-            const now = channelParts(open, after, channelOf(after.channels, open) ?? item, turn.pressed.n);
-            press.owes(isMore ? now.map(asQuestion) : now);
-            if (!isMore) throw new Error(PICK_WHO);
-            beside = aside = true;
-          }
+          const after = roomNow(room);
+          const now = channelParts(open, after, channelOf(after.channels, open) ?? item, turn.pressed.n);
+          inOpen((draft) => withTakenOff(draft, unticks, after));
+          press.owes(isMore ? now.map(asQuestion) : now);
+          if (!isMore) throw new Error(PICK_WHO);
+          beside = aside = true;
         }
         if (seers === 'pick' && unticks.length === 0 && !(beside && item.hidden)) {
           drawn = showKept(open) ?? open;
