@@ -3578,13 +3578,38 @@ for (const how of ['in turn', 'at once'])
           if (how === 'at once') breaksOnce()
           await answerAll()
           assert.deepEqual(rolePuts(), [])
-          if (heard) return
+          if (heard) {
+            const last = what === 'cooldown' ? 'one/cooldown 0' : how === 'at once' ? 'one "one"' : 'solo "one"'
+            assert.deepEqual([puts.at(-1), has('channel-name'), inWindow()], [last, false, ''])
+            return
+          }
           assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red'), inWindow()], [true, [true, false], 'channel visibility not saved: pick everyone or a role'])
           puts.length = 0
           await pass(1000)
           await submit('channel-name')
           assert.deepEqual([rolePuts().length, has('channel-name'), inWindow()], [1, false, ''])
         })
+
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves, back, last] of [
+    ['name', async () => (type('channel-name', 'solo'), saveKey()), async () => (type('channel-name', 'one'), saveKey()), how === 'at once' ? 'one "one"' : 'solo "one"'],
+    ['cooldown', async () => (await press('channel-cooldown-15'), saveKey()), async () => (await press('channel-cooldown-0'), saveKey()), 'one/cooldown 0']
+  ] as const)
+    for (const [news, heard] of [
+      ["another owner's role", 'blue'],
+      ['the role in doubt', 'red']
+    ] as const)
+      test(`a ${what} put back by the keys while its save beside the question is out and ${news} is heard leaves the form open and clean, ${how}`, async () => {
+        await askedOverEveryone()
+        slow = /^PUT /
+        await saves()
+        await elsewhere({ roles: [heard], hidden: false })
+        await back()
+        if (how === 'at once') breaksOnce()
+        await answerAll()
+        assert.deepEqual([rolePuts(), puts.at(-1), has('channel-name')], [[], last, true])
+        assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), inWindow(), keys.save!.dirty], [[false, heard === 'red', heard === 'blue'], '', false])
+      })
 
 test('a second save alike to a name saved alone keeps the question in the window', async () => {
   await askedOverEveryone()
