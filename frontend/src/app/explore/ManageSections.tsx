@@ -1485,6 +1485,7 @@ interface ChannelDraft {
   hid?: boolean;
   cooldown: number;
   was: { roles: string[]; cooldown: number; hidden?: boolean; theirs?: boolean };
+  against?: { seers: string; cooldown: number };
   tried: Tried;
   picked?: { seers?: true | 'shown'; cooldown?: true };
   rests?: string[];
@@ -1939,6 +1940,19 @@ function hasLanded(press: ChannelDraft, field: 'seers' | 'cooldown', room: Group
   return !wantsAll && add.length + remove.length > 0 && kept.length > 0 ? add.every((id) => kept.includes(id)) && !remove.some((id) => kept.includes(id)) : now === seersPicked(press);
 }
 
+const pageOf = (room: GroupRoom, item: Channel) => ({ seers: seersWord(keptIds(room, item), item.hidden), cooldown: item.cooldown ?? 0 });
+
+function isOnPage(press: ChannelDraft, field: 'seers' | 'cooldown', sent: ChannelOwed, room: GroupRoom, item: Channel): boolean {
+  const { was, against } = press;
+  const now = pageOf(room, item);
+  const before = { seers: seersWord(was.roles, was.hidden), cooldown: was.cooldown };
+  if (now[field] === before[field] && now[field] === (against ?? before)[field]) return false;
+  if (field === 'cooldown') return now.cooldown === sent.cooldown;
+  const kept = keptIds(room, item);
+  const { roles, change } = sent.seers ?? { roles: press.roles };
+  return change && kept.length > 0 ? change.add.every((id) => kept.includes(id)) && !change.remove.some((id) => kept.includes(id)) : now.seers === seersWord(roles);
+}
+
 interface ChannelOwed {
   name?: string;
   cooldown?: number;
@@ -2231,6 +2245,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       : isAnswer(shown)
         ? { ...shown, forAll: true }
         : { ...shown };
+    held.against = pageOf(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
@@ -2432,7 +2447,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const left: ChannelField[] = [];
     const isThere = (field: ChannelField, err: unknown) => {
       const now = channelOf(roomNow(room).channels, open);
-      return (field === 'seers' || field === 'cooldown') && !unsure && refusedForSure(err) && !leftUnwritten(err) && !!now && hasLanded(from(field), field, roomNow(room), now);
+      if (unsure || !refusedForSure(err) || leftUnwritten(err) || !now) return false;
+      return (field === 'seers' || field === 'cooldown') && isOnPage(from(field), field, { seers, cooldown }, roomNow(room), now);
     };
     const orLeft = (field: ChannelField) => (err: unknown) => {
       if (isThere(field, err)) return done(field)();
@@ -2661,6 +2677,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       press.failed(err, field);
     };
     let answered: ChannelField = 'seers';
+    let sentSeers: ChannelOwed['seers'];
     const orLeft = async (field: ChannelField, sent: () => Promise<unknown>) => {
       answered = field;
       try {
@@ -2670,7 +2687,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         const quiet = err instanceof Overtaken && !cut.aborted;
         if (!leftUnwritten(err) && !quiet && (field === 'seers' || field === 'cooldown') && refusedForSure(err) && !aboutTheChannel(err)) {
           const now = channelOf(roomNow(room).channels, open);
-          if (!now || !hasLanded(open, field, roomNow(room), now)) {
+          if (!now || !isOnPage(open, field, { seers: sentSeers, cooldown: open.cooldown }, roomNow(room), now)) {
             noteRefusal(asked, field, err);
             turnedDown.push(field);
             if (roleGone(err)) gone = dropGone(open);
@@ -2708,7 +2725,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (seers === 'pick' && !beside) throw new Error(PICK_WHO);
         if (!isUnsent('seers') && !aside) await orLeft('seers', async () => {
           if (seers !== 'send') return;
-          const { roles: kept, change: part } = seersAsked(open, live, item);
+          sentSeers = seersAsked(open, live, item);
+          const { roles: kept, change: part } = sentSeers;
           await orTried(
             whileOut(open, savedInRoom(
               server,
