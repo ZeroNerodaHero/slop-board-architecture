@@ -8229,6 +8229,48 @@ const BREAKS: [RegExp, () => Response] = [/^PUT /, () => {
   lost = null
   throw new TypeError('Failed to fetch')
 }]
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const when of ['while that save is out', 'after it'])
+    for (const [where, starts] of [["everyone's", {}], ['kept to blue', { roles: ['blue'] }]] as [string, ByOther][])
+      test(`settings: a channel hidden ${when} asks who sees it at the next save when the picked role was deleted, and stores the name: ${where} before, saved by ${by}`, async () => {
+        byOther(starts)
+        await openOne()
+        if (where !== "everyone's") await press('channel-role-blue')
+        await picksRole()
+        await picksCooldown(30)()
+        deletes('red')
+        slow = /^PUT /
+        await save()
+        await letsGo(ROLE_GONE)
+        if (when === 'while that save is out') await elsewhere({ roles: [], hidden: true })
+        await answerAll()
+        if (when === 'after it') await elsewhere({ roles: [], hidden: true })
+        assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-blue'), inWindow()], [true, [false, false], 'channel visibility not saved: no such role'])
+        puts.length = 0
+        type('channel-name', 'news')
+        await save()
+        await pass(1000)
+        assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "news"'], true, 'channel visibility not saved: pick everyone or a role'])
+      })
+
+test('settings: a channel hidden after a save that did not pick who sees it asks nothing at the next save', async () => {
+  await openOne()
+  await picksRole()
+  deletes('red')
+  lost = ROLE_GONE
+  await saveKey()
+  await pass(1000)
+  lost = null
+  await picksCooldown(30)()
+  await saveKey()
+  await pass(1000)
+  await elsewhere({ roles: [], hidden: true })
+  puts.length = 0
+  await nameAndSave('news')
+  await pass(1000)
+  assert.deepEqual([puts, inWindow()], [['one "news"'], ''])
+})
 const SEERS_REFUSED: [RegExp, () => Response] = [/^PUT .*\/roles$/, () => says(403, { error: SEERS_NO })]
 const withGreen = () => (room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'green', name: 'green', channels: [] as never }] })
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {

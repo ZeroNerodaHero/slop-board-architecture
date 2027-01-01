@@ -1504,6 +1504,7 @@ interface ChannelDraft {
   cleared?: boolean;
   tapped?: boolean;
   sentOver?: string[];
+  lostPick?: boolean;
   fresh?: boolean;
   typed?: boolean;
   nameTouched?: boolean;
@@ -1787,6 +1788,7 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
     ...(waits && { cooldown }),
     ...(seers && { roles, closed: draft.closed || item.hidden, hidSince: draft.hidSince || (item.hidden && !draft.closed), opened: draft.closed && !item.hidden && roles.length === 0 }),
     ...(seers && { forAll: false, cleared: false, sentOver: undefined, picked: { ...draft.picked, seers: undefined } }),
+    ...(seers && draft.lostPick && item.hidden && { lostPick: undefined, hidSince: true, picked: { ...draft.picked, seers: true } }),
     was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
     tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? rebased(draft, roles) : tried.seers }
   };
@@ -1806,7 +1808,7 @@ function withoutGone(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const before = was.hidden || was.theirs ? [] : was.roles.filter(isHere);
   if (before.length === 0 && channelOf(room.channels, draft)?.hidden)
     return { ...draft, roles: [], tried, forAll: false, unhides: false, opened: false, closed: true, hidSince: true, was: { ...was, roles: [], hidden: true, theirs: false }, picked: { ...draft.picked, seers: true } };
-  return { ...draft, roles: before, tried, forAll: false, unhides: false, opened: draft.closed === true && !was.hidden && before.length === 0, was: { ...was, roles: before }, picked: { ...draft.picked, seers: undefined } };
+  return { ...draft, lostPick: true, roles: before, tried, forAll: false, unhides: false, opened: draft.closed === true && !was.hidden && before.length === 0, was: { ...was, roles: before }, picked: { ...draft.picked, seers: undefined } };
 }
 
 function withEveryone(draft: ChannelDraft): ChannelDraft {
@@ -2282,6 +2284,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         ? { ...shown, forAll: true }
         : { ...shown };
     held.against = pageOf(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
+    if (open.lostPick) setDraft((now) => now && { ...now, lostPick: undefined });
+    held.lostPick = undefined;
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
