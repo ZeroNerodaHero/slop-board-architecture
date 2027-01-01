@@ -3622,6 +3622,19 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([rolePuts().slice(before), isDone()], [['one/roles ["red"]'], true])
   })
 
+  for (const pressed of ['while the second try is out', 'after it was lost'])
+    test(`a form whose unticked role another owner took off before renaming the channel, unticked ${pressed}, has nothing to save, saved by ${by}`, async () => {
+      const untick = () => press('channel-role-red')
+      await waitsAfterRepeat({ hidden: true }, 3, save, pressed === 'after it was lost' ? undefined : untick)
+      if (pressed === 'after it was lost') await untick()
+      await elsewhere({ roles: ['blue'] })
+      await renamedTo('theirs')
+      assert.deepEqual([propsAt('channel-name').value, lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], ['theirs', [false, false, true], false])
+      await save()
+      await pass(1000)
+      assert.deepEqual([puts, inWindow(), isDone()], [[], '', true])
+    })
+
   const ENDS: [string, () => Promise<void>][] = [
     ['another owner gives it', () => elsewhere({ roles: ['green', 'blue'] })],
     ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })]

@@ -1535,6 +1535,9 @@ const seersPicked = ({ roles, closed, opened }: ChannelDraft): string => seersWo
 const alikeChannel = (a: ChannelDraft, b: ChannelDraft): boolean =>
   cleanName(a.name) === cleanName(b.name) && a.cooldown === b.cooldown && seersPicked(a) === seersPicked(b);
 
+const isUntickOver = (now: ChannelDraft, kept: string[]): boolean =>
+  !!now.touched?.length && untouchedChannel({ ...now, touched: undefined }) && seersWord(now.roles) === seersWord(kept);
+
 const untouchedChannel = (now: ChannelDraft): boolean => !now.typed && !cooldownChanged(now) && !now.touched?.length && !seersChanged(now);
 
 interface Tried {
@@ -2405,7 +2408,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   if (draft && draftItem && draftItem.name !== draft.from) {
     const isOut = saving?.draft.opening === draft.opening;
     const keepsName = draft.typed && (!draft.nameTouched || (draft.nameTouched === 'over a save' && isOwnWord(nameAt(room, draft), 'name', draftItem.name)));
-    setDraft(untouchedChannel(draft) && !isOut ? null : { ...draft, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
+    const isOver = !isOut && isUntickOver(draft, keptIds(room, draftItem));
+    const held = isOver ? { ...settledOn(draft, draftItem), tried: { ...draft.tried, seers: [] } } : draft;
+    setDraft(untouchedChannel(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
