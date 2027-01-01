@@ -3090,7 +3090,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function givesWay(form: ChannelDraft): boolean {
     const now = roomNow(room);
     const item = channelOf(now.channels, form);
-    return item !== undefined && isKeptByOthers(form, now) && !mayStillChange(form, now, item);
+    return item !== undefined && isKeptByOthers(form, now);
   }
 
   function asksNow(open: ChannelDraft): boolean {
@@ -3318,7 +3318,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const carried = (field: ChannelField): boolean => !sameOpening(from(field), open);
     const withEarlier = (now: ChannelDraft, taken = carried) => withCarried(now, owed, taken, from('seers').opened);
     const unlit = seersPicked(withEarlier(open)) === 'hidden';
-    const unsure = askedBy !== null || (unlit && carried('seers') && !!open.picked?.seers) || (!carried('seers') && open.picked?.seers === true && isKeptByOthers(open, live) && mayStillChange(open, live, item));
+    const unsure = askedBy !== null || (unlit && carried('seers') && !!open.picked?.seers);
     const asks = orders && unsure;
     const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(pressed[at[field] ?? pressed.length] ?? turn.pressed, field) });
     const isRefused = (field: keyof ChannelOwed) => refused.has(field) && owed[field] === undefined;
@@ -3834,6 +3834,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (![...whys.values()].some(leftUnwritten)) {
           last.current = { draft: open, saved: unsent.length === 0 && turnedDown.length === 0 && !beside && !open.gone, beside };
           if (orders && !open.opened) inOpen((now) => hiddenAfterAll(now, open, roomNow(room)));
+          if (orders) showTheirs(open);
           late = followsPastDoubt(asked);
           if (!stay && late === undefined && turnedDown.length === 0 && (!open.gone || open.gone.closes) && !(beside && asksNow(open))) close();
           mayClose = !stay && late === undefined && turnedDown.length === 0;

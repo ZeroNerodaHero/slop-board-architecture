@@ -21516,7 +21516,7 @@ for (const how of ['in turn', 'at once'])
 for (const how of ['in turn', 'at once'])
   for (const by of ['the button', 'the keys'])
     for (const arrives of [false, true])
-      test(`the question stays beside another owner's role while a role saved before cancel can still arrive${arrives ? ', and everyone then goes out as the answer' : ''}, ${how}, saved by ${by}`, async () => {
+      test(`the question gives way to the line of a role saved before cancel that can still arrive beside another owner's role${arrives ? ', and the line goes when it does' : ''}, ${how}, saved by ${by}`, async () => {
         await openOne()
         await press('channel-role-red')
         await saveLost('roles', NO_ANSWER[0]![1])
@@ -21527,22 +21527,26 @@ for (const how of ['in turn', 'at once'])
         await elsewhere({ roles: [], hidden: true })
         puts.length = 0
         slow = /^PUT /
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
         type('channel-name', 'solo')
-        await (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await save()
         await elsewhere({ roles: ['blue'], hidden: false })
         if (how === 'at once') breaksOnce()
         await answerAll()
         slow = null
-        assert.deepEqual([rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [[], true, [false, false, true], 'channel visibility not saved: pick everyone or a role'])
+        const shows = () => [rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue'), inWindow()]
+        assert.deepEqual(shows(), [[], true, [false, false, true], 'channel visibility not saved: could not reach the server'])
         await pass(600)
         if (!arrives) {
-          await submit('channel-name')
+          await save()
           await pass(600)
-          assert.deepEqual([puts.length, has('channel-name'), inWindow()], [how === 'in turn' ? 1 : 2, false, ''])
+          assert.deepEqual([...shows(), puts.length], [[], true, [false, false, true], 'channel visibility not saved: could not reach the server', how === 'in turn' ? 1 : 2])
           return
         }
-        await elsewhere({ roles: ['blue', 'red'], hidden: false })
+        room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'solo' } : one)), roles: room.roles.map((one) => ({ ...one, channels: ['solo'] })) as never }
+        heard({ what: 'seers' })
         await pass(600)
+        assert.deepEqual(shows(), [[], true, [false, true, true], ''])
         await press('channel-seers-everyone')
         await submit('channel-name')
         await pass(600)
@@ -22066,25 +22070,27 @@ for (const how of ['in turn', 'at once'])
         assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], by === 'the keys', ''])
       })
 
-for (const by of ['the button', 'the keys'])
-  test(`another owner's swap of a role that ends her question keeps the form open while her red can still arrive, saved by ${by}`, async () => {
-    withGreen()
-    await redLostThenCancel()
-    await press('channel-cancel')
-    await elsewhere({ roles: [], hidden: true })
-    await press('channel-open-one')
-    await elsewhere({ roles: ['blue'], hidden: false })
-    await press('channel-role-blue')
-    slow = /^PUT /
-    puts.length = 0
-    type('channel-name', 'solo')
-    await (by === 'the keys' ? saveKey() : submit('channel-name'))
-    await elsewhere({ roles: ['green'], hidden: false })
-    await answerAll()
-    await pass(600)
-    slow = null
-    assert.deepEqual([rolePuts(), has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), inWindow()], [[], true, [false, false, false, true], LOST_LINE])
-  })
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the button', 'the keys'])
+    test(`another owner's swap of a role that ends her question keeps the form open while her red can still arrive, ${how}, saved by ${by}`, async () => {
+      withGreen()
+      await redLostThenCancel()
+      await press('channel-cancel')
+      await elsewhere({ roles: [], hidden: true })
+      await press('channel-open-one')
+      await elsewhere({ roles: ['blue'], hidden: false })
+      await press('channel-role-blue')
+      slow = /^PUT /
+      puts.length = 0
+      type('channel-name', 'solo')
+      await (by === 'the keys' ? saveKey() : submit('channel-name'))
+      await elsewhere({ roles: ['green'], hidden: false })
+      if (how === 'at once') breaksOnce()
+      await answerAll()
+      await pass(600)
+      slow = null
+      assert.deepEqual([rolePuts(), has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), inWindow()], [[], true, [false, false, false, true], LOST_LINE])
+    })
 
 for (const how of ['in turn', 'at once'])
   for (const [what, starts, theirs] of [
