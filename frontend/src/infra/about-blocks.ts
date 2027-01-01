@@ -407,12 +407,17 @@ export function usedRows(blocks: readonly Rect[]): number {
   return blocks.reduce((m, b) => Math.max(m, b.row + b.h - 1), 0);
 }
 
-export function editRows(blocks: readonly Rect[], cols: number): number {
-  return Math.min(rowsMax(cols), usedRows(blocks) + SPARE_ROWS);
+export function rowsToFill(room: number, pitch: number, gap: number): number {
+  return room > 0 && pitch > 0 ? Math.ceil((room + gap) / pitch) : 0;
 }
 
-export function solidRows(blocks: readonly Rect[]): number {
-  return usedRows(blocks) || SPARE_ROWS;
+export function editRows(blocks: readonly Rect[], cols: number, fill = 0): number {
+  const used = usedRows(blocks);
+  return Math.min(rowsMax(cols), used === 0 && fill > 0 ? fill : Math.max(fill, used + SPARE_ROWS));
+}
+
+export function solidRows(blocks: readonly Rect[], fill = 0): number {
+  return Math.max(usedRows(blocks), fill) || SPARE_ROWS;
 }
 
 export function rowWithin(row: number, h: number, rows: number): number {

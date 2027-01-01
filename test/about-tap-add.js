@@ -25,18 +25,32 @@ const block = (n, col, row, w, h) => ({
 });
 const stack = (rows, w = COLS) => Array.from({ length: Math.ceil(rows / 16) }, (_, n) => block(n, 1, 1 + n * 16, w, Math.min(16, rows - n * 16)));
 
-async function open(browser, engine, [width, height], blocks, shape) {
+async function open(browser, engine, [width, height], { blocks, shape, cols = COLS, text = 100 }) {
+  const desk = width >= 768;
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
-  const context = await browser.newContext({ ...device, viewport: { width, height }, screen: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'dark' });
-  await context.addInitScript((look) => {
+  const context = await browser.newContext({ ...(desk ? {} : device), viewport: { width, height }, screen: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'dark' });
+  await context.addInitScript(([look, size]) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.shape', JSON.stringify(look));
-  }, shape);
+    localStorage.setItem('settings.textSize', JSON.stringify(size));
+    window.drawnRows = [];
+    const watch = () => {
+      const grid = document.querySelector('#about-canvas');
+      if (grid) window.drawnRows.push(grid.style.gridTemplateRows);
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+    document.addEventListener('DOMContentLoaded', () => {
+      const thin = document.createElement('style');
+      thin.textContent = '#about-fit::-webkit-scrollbar { display: none !important; }';
+      document.head.append(thin);
+    });
+  }, [shape, text]);
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const live = { cols: COLS, blocks };
+  const live = { cols, blocks };
   const api = { draft: null, version: '~start' };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const req = route.request();
@@ -60,7 +74,7 @@ async function open(browser, engine, [width, height], blocks, shape) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  const at = { page, api, context, errors: [] };
+  const at = { page, api, context, desk, width, height, errors: [] };
   page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
   const cdp = engine === 'chromium' ? await context.newCDPSession(page) : null;
   const touch = async (type, x, y) => {
@@ -71,7 +85,8 @@ async function open(browser, engine, [width, height], blocks, shape) {
       el.dispatchEvent(new PointerEvent(name, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX, clientY, bubbles: true, cancelable: true }));
     }, [type, x, y]);
   };
-  at.tap = (x, y) => page.touchscreen.tap(x, y);
+  at.press = (what) => (desk ? page.locator(what).click() : page.locator(what).tap());
+  at.tap = (x, y) => (desk ? page.mouse.click(x, y) : page.touchscreen.tap(x, y));
   at.drag = async ([x, y], [x1, y1], hold = HOLD_MS) => {
     await touch('Start', x, y);
     await wait(hold);
@@ -82,14 +97,14 @@ async function open(browser, engine, [width, height], blocks, shape) {
     await touch('End', x1, y1);
   };
   at.grid = () =>
-    page.evaluate((cols) => {
+    page.evaluate((across) => {
       const grid = document.querySelector('#about-canvas');
       const r = grid.getBoundingClientRect();
       const gap = parseFloat(getComputedStyle(grid).columnGap);
       const scale = r.width / grid.offsetWidth;
-      const step = ((grid.offsetWidth + gap) / cols) * scale;
+      const step = ((grid.offsetWidth + gap) / across) * scale;
       return { left: r.left, top: r.top, step, rows: Math.round((r.height + gap * scale) / step) };
-    }, COLS);
+    }, cols);
   at.cell = async (col, row) => {
     const { left, top, step } = await at.grid();
     return [left + (col - 0.55) * step, top + (row - 0.55) * step];
@@ -121,7 +136,7 @@ async function open(browser, engine, [width, height], blocks, shape) {
   at.pick = async (kind) => {
     const was = await page.locator('#about-canvas [data-block]').count();
     await at.picker();
-    await page.locator(`#about-pick-${kind}`).tap();
+    await at.press(`#about-pick-${kind}`);
     await until(() => at.api.draft?.blocks.length === was + 1, `the ${kind} is saved`);
     await wait(300);
     return at.api.draft.blocks.at(-1);
@@ -135,7 +150,7 @@ async function open(browser, engine, [width, height], blocks, shape) {
   };
   at.shot = async (what) => SHOTS && page.screenshot({ path: `${SHOTS}/${engine}-${width}-${what}.png` });
   await page.goto(`${BASE}/profile/${NAME}`);
-  await page.locator('#about-edit:not([disabled])').tap();
+  await at.press('#about-edit:not([disabled])');
   await page.locator('#about-canvas').waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await wait(EDITOR_TAKES_MS);
@@ -255,8 +270,149 @@ const scrolls = async (at) => {
   expect((await at.page.locator('#about-cell-picker').count()) === 0, 'a quick swipe opened the picker');
   expect((await at.page.evaluate(() => scrollY)) !== was, 'a quick swipe did not scroll');
 };
+const reach = (at) =>
+  at.page.evaluate(() => {
+    const grid = document.querySelector('#about-canvas').getBoundingClientRect();
+    const { scrollHeight } = document.documentElement;
+    const faded = [...document.querySelectorAll('#about-marks mask rect[fill-opacity]')].filter((el) => {
+      const svg = el.closest('svg');
+      const box = svg.getBoundingClientRect();
+      const top = box.top + scrollY + ((Number(el.getAttribute('y')) - Number(svg.dataset.y)) * box.height) / Number(svg.dataset.h);
+      return Number(el.getAttribute('fill-opacity')) < 1 && top < innerHeight - 1;
+    });
+    return { bottom: grid.bottom + scrollY, end: scrollHeight, over: scrollHeight - innerHeight, high: innerHeight, faded: faded.length, fills: document.querySelector('#about-editor[data-fills]') !== null };
+  });
+const covers = async (at, what) => {
+  const { step } = await at.grid();
+  const now = await reach(at);
+  expect(now.bottom >= now.high - 0.5, `${what}: the dots end ${Math.round(now.high - now.bottom)} px over the edge`);
+  expect(now.faded === 0, `${what}: ${now.faded} rows on the screen are faded`);
+  if (at.blank) expect(now.fills && now.over < step + 1, `${what}: an empty page scrolls ${Math.round(now.over)} px`);
+  if (now.fills) expect(now.end - now.bottom < 2, `${what}: ${Math.round(now.end - now.bottom)} px of nothing under the last row`);
+};
+const filled = async (at) => {
+  const { page, api } = at;
+  at.blank = at.blocks.length === 0;
+  const seen = await page.evaluate(() => [...new Set(window.drawnRows)]);
+  expect(seen.length === 1, `the grid was drawn with ${seen.length} heights while it opened`);
+  await covers(at, 'open');
+  await at.shot(`${at.height}-${at.blank ? 'empty' : 'blocks'}-${at.shape}`);
+  if (at.blank && !at.desk) {
+    const off = await page.evaluate(() => {
+      const words = document.querySelector('#about-first-tap span').getBoundingClientRect();
+      return words.top + words.height / 2 - (document.querySelector('#about-canvas').getBoundingClientRect().top + innerHeight) / 2;
+    });
+    expect(Math.abs(off) <= (await at.grid()).step / 2 + 1, `the words are ${Math.round(off)} px off the middle`);
+  }
+  await wait(900);
+  expect(api.draft === null, 'opening wrote a draft');
+  const { rows } = await at.grid();
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+  await wait(150);
+  await at.tap(...(await at.cell(3, rows)));
+  const made = await at.pick('text');
+  expect(made.row === rows, `a tap in row ${rows} made ${boxOf(made)}`);
+};
+const leaves = async (at) => {
+  await at.press('#about-done');
+  await at.page.locator('#about-canvas').waitFor({ state: 'detached' });
+  await wait(900);
+  expect(at.api.draft === null, 'opening and leaving wrote a draft');
+};
+const steady = async (at) => {
+  const { page, width, height } = at;
+  at.blank = at.blocks.length === 0;
+  const { rows } = await at.grid();
+  for (const less of [60, 110, 400, 110, 0]) {
+    await page.setViewportSize({ width, height: height - less });
+    await wait(200);
+    const now = (await at.grid()).rows;
+    expect(now === rows, `${rows} rows became ${now} with ${less} px less height`);
+  }
+  await page.setViewportSize({ width: height, height: width });
+  await page.locator('#about-more').waitFor({ state: 'detached' });
+  await wait(300);
+  const { bottom, high } = await reach(at);
+  expect(bottom >= high - 0.5, 'turned: the dots end over the edge');
+  await page.setViewportSize({ width, height });
+  await page.locator('#about-more').waitFor();
+  await wait(300);
+  await covers(at, 'turned back');
+  expect((await at.grid()).rows === rows, 'the turned phone has another count');
+};
+const enlarged = async (at) => {
+  await at.zoom();
+  at.blank = at.blocks.length === 0;
+  await covers(at, 'zoomed in');
+  await at.shot('full-zoomed');
+  await at.zoom();
+  await covers(at, 'zoomed out');
+};
+const taller = async (at) => {
+  const { page, width, height } = at;
+  at.blank = true;
+  const { rows } = await at.grid();
+  await at.tap(...(await at.cell(3, 2)));
+  await at.picker();
+  await page.setViewportSize({ width, height: height + 300 });
+  await wait(250);
+  expect((await at.grid()).rows === rows, 'the count changed under the open picker');
+  await at.shut();
+  await wait(100);
+  expect((await at.grid()).rows > rows, 'a taller window has no more rows');
+  await covers(at, 'taller');
+  await page.setViewportSize({ width, height });
+  await wait(250);
+  await covers(at, 'as before');
+};
 
+const worked = async (at) => {
+  const { page, api } = at;
+  const { rows } = await at.grid();
+  const mouse = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 4 });
+    await page.mouse.move(...to, { steps: 4 });
+    await page.mouse.up();
+  };
+  await mouse(await at.cell(2, rows - 3), await at.cell(5, rows - 2));
+  const drawn = await at.pick('text');
+  expect(boxOf(drawn) === `2,${rows - 3},4,2`, `a drag low on the screen made ${boxOf(drawn)}`);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await mouse(await at.cell(4, 2), await at.cell(12, rows - 2));
+  await until(() => api.draft.blocks.find((b) => b.id === FEW[0].id).row === rows - 3, 'a block moved low on the screen');
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.locator('#about-cell-cursor').focus();
+  for (let n = 0; n < 200; n += 1) {
+    const at = await page.evaluate(() => document.activeElement.dataset.cell || '');
+    if (at.endsWith(`:${rows}`)) break;
+    await page.keyboard.press('ArrowDown');
+  }
+  await page.keyboard.press('Enter');
+  const typed = await at.pick('text');
+  expect(typed.row === rows, `the keyboard made ${boxOf(typed)}, not in row ${rows}`);
+};
+
+const DESKS = [[1440, 900], [1440, 1400]];
+const PHONE = [[390, 844]];
+const EVERY = [...SIZES, ...DESKS];
+const FEW = [block(1, 1, 1, 8, 3), block(2, 9, 1, 8, 3), block(3, 1, 4, 16, 2)];
 const CASES = {
+  'full: an empty page': { blocks: [], sizes: EVERY, run: filled },
+  'full: a page of three blocks': { blocks: FEW, sizes: EVERY, run: filled },
+  'full: squares': { blocks: [], shape: 'block', sizes: [...PHONE, DESKS[0]], run: filled },
+  'full: soft squares': { blocks: [], shape: 'soft', sizes: [...PHONE, DESKS[0]], run: filled },
+  'full: the small grid': { blocks: [], cols: 8, sizes: [...PHONE, ...DESKS], run: filled },
+  'full: the large grid': { blocks: [], cols: 32, sizes: [...PHONE, ...DESKS], run: filled },
+  'full: large text': { blocks: FEW, text: 125, sizes: [...PHONE, DESKS[0]], run: filled },
+  'full: zoomed in': { blocks: [], sizes: PHONE, run: enlarged },
+  'full: zoomed in with blocks': { blocks: FEW, sizes: PHONE, run: enlarged },
+  'full: bars, keyboard and a turn': { blocks: [], sizes: PHONE, run: steady },
+  'full: bars, keyboard and a turn with blocks': { blocks: FEW, sizes: PHONE, run: steady },
+  'full: a taller window': { blocks: [], sizes: [DESKS[0]], run: taller },
+  'full: drag, move and keys low on the screen': { blocks: FEW, sizes: [DESKS[1]], run: worked },
+  'full: opened and left': { blocks: FEW, sizes: [...PHONE, DESKS[0]], run: leaves },
   'an empty page': { blocks: [], run: empty },
   'an empty page in blocks': { blocks: [], shape: 'block', run: empty },
   'right under the picked block': { blocks: stack(6), run: beside },
@@ -269,7 +425,7 @@ const CASES = {
 };
 
 (async () => {
-  const jobs = ENGINES.flatMap((engine) => SIZES.flatMap((size) => Object.entries(CASES).filter(([name, one]) => ONLY.test(`${size[0]} ${name}`) && (!one.only || one.only === engine)).map(([name, one]) => ({ engine, size, name, one }))));
+  const jobs = ENGINES.flatMap((engine) => EVERY.flatMap((size) => Object.entries(CASES).filter(([name, one]) => (one.sizes || SIZES).some((own) => own.join() === size.join()) && ONLY.test(`${size.join('x')} ${name}`) && (!one.only || one.only === engine)).map(([name, one]) => ({ engine, size, name, one }))));
   const browsers = Object.fromEntries(await Promise.all(ENGINES.map(async (engine) => [engine, await playwright[engine].launch()])));
   let next = 0;
   let bad = 0;
@@ -280,13 +436,13 @@ const CASES = {
         const shape = one.shape || 'bubble';
         let at;
         try {
-          at = Object.assign(await open(browsers[engine], engine, size, one.blocks, shape), { shape, engine });
+          at = Object.assign(await open(browsers[engine], engine, size, { ...one, shape }), { shape, engine, blocks: one.blocks });
           await one.run(at);
           expect(at.errors.length === 0, `the page threw: ${at.errors[0]}`);
-          console.log(`ok   ${engine} ${size[0]} ${name}`);
+          console.log(`ok   ${engine} ${size.join('x')} ${name}`);
         } catch (err) {
           bad += 1;
-          console.log(`FAIL ${engine} ${size[0]} ${name}: ${String(err.message).split('\n')[0]}`);
+          console.log(`FAIL ${engine} ${size.join('x')} ${name}: ${String(err.message).split('\n')[0]}`);
           await at?.shot('fail').catch(() => undefined);
         } finally {
           await at?.context.close().catch(() => undefined);

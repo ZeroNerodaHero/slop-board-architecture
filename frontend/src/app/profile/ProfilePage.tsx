@@ -272,7 +272,7 @@ function Body({ name, tab = false, seen = true, onDraft }: { name: string; tab?:
         />
       }
     >
-      <div className="max-md:px-4 max-md:pb-8">
+      <div className="max-md:px-4 max-md:pb-8 max-md:has-[[data-fills]]:pb-0">
         <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4')}>
           {waiting && mobile && <PhoneProfileLoading known={me !== undefined} />}
           {waiting && !mobile && (

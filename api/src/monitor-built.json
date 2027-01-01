@@ -3409,7 +3409,7 @@
       "date": "2026-12-09",
       "pr": 661,
       "how": [
-        "Press an empty square to pick the kind, or drag over squares to choose the size first. On a phone, hold for a moment before you drag.",
+        "Press an empty square to pick the kind, or drag over squares to choose the size first. On a phone, hold for a moment before you drag. The squares fill the whole screen from the start.",
         "There are three kinds: text, media (a picture or a video) and socials.",
         "At 60 blocks no more can be added, and a press on an empty square or on duplicate says so. On a computer the bar goes back after three seconds to what it said before, for example why a publish was refused."
       ],
