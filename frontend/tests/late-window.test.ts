@@ -3770,6 +3770,31 @@ for (const how of ['in turn', 'at once'])
       assert.deepEqual([inWindow(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], ['channel name not saved: name taken', true, [false, heard === 'red', heard === 'blue']])
     })
 
+for (const asked of ['already asks', 'first asks'])
+  for (const how of ['in turn', 'at once'])
+    test(`a name refused ${how} in a save while settings ${asked === 'first asks' ? 'first ask' : 'already ask'} who sees a hidden channel names both parts${asked === 'first asks' && how === 'at once' ? '' : ', and the name alone once her role is heard'}`, async () => {
+      if (asked === 'already asks') await askedOverEveryone()
+      else {
+        byOther({ hidden: true })
+        await openOne()
+        await press('channel-seers-everyone')
+        await saveKey()
+        await press('channel-role-red')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-role-red')
+      }
+      slow = /^PUT /
+      await nameAndSave('solo')
+      if (how === 'at once') await heldTwice(async () => {})
+      lost = REFUSES_NAME
+      await answerAll()
+      lost = null
+      assert.equal(inWindow(), 'channel visibility and name not saved: pick everyone or a role, name taken')
+      if (asked === 'first asks' && how === 'at once') return
+      await elsewhere({ roles: ['red'], hidden: false })
+      assert.equal(inWindow(), 'channel name not saved: name taken')
+    })
+
 test('the keys leave the form open without a question when the role in doubt is heard while a name saved beside it is out', async () => {
   await askedOverEveryone()
   slow = /^PUT /
@@ -11779,3 +11804,161 @@ test('a channel deleted and made again under its name is not the one the open wi
   await pass(500)
   assert.deepEqual([sentTo(/^PUT /), has(SHUT.edit), stage.shown], [0, true, ['channel-edit-status: not saved: no such channel']])
 })
+
+const letsGo = async (answer: [RegExp, () => Response] | null) => {
+  lost = answer
+  waits.splice(0).forEach(({ go }) => go())
+  await pass(500)
+  lost = null
+}
+const COOLDOWN_REFUSED: [RegExp, () => Response] = [/\/cooldown$/, () => says(403, { error: 'not allowed' })]
+for (const [part, older, newer, refusal, sent, line, litAfter] of [
+  ['role', picksRole, async () => {
+    await picksRole()
+    await press('channel-role-blue')
+    await picksCooldown(30)()
+  }, SEERS_REFUSED, ['one/roles ["blue"]', 'one/cooldown 30', 'one/cooldown 30'], `channel visibility not saved: ${SEERS_NO}`, [false, true, true]],
+  ['cooldown', picksCooldown(15), async () => {
+    await picksCooldown(30)()
+    type('channel-name', 'news')
+  }, COOLDOWN_REFUSED, ['one/cooldown 30', 'one "news"', 'one "news"'], 'channel cooldown not saved: not allowed', [false, false, true]]
+] as [string, () => Promise<void>, () => Promise<void>, [RegExp, () => Response], string[], string, boolean[]][])
+  for (const [how, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    test(`settings: a ${part} replaced by one that was refused is not sent in its place when the connection breaks, saved with ${how}`, async () => {
+      await openOne()
+      await older()
+      slow = /^PUT /
+      await submit('channel-name')
+      await letsGo(BREAKS)
+      await newer()
+      await save()
+      await letsGo(BREAKS)
+      puts.length = 0
+      await letsGo(refusal)
+      await letsGo(BREAKS)
+      await answerAll()
+      assert.deepEqual([puts, inWindow(), lit('role-red', 'role-blue', 'cooldown-30')], [sent, line, litAfter])
+    })
+
+for (const [how, save, open] of [['the button', () => submit('channel-name'), false], ['the keys', saveKey, true]] as const) {
+  for (const [why, no] of [['not allowed', () => says(403, { error: 'not allowed' })], ['too many tries', () => says(429, { error: 'too many requests' })]] as const)
+    for (const [then, ends] of [['the connection breaks', breaksNow], ['the page is left', async () => {
+      globalThis.dispatchEvent(new Event('pagehide'))
+      await answerAll()
+    }]] as const)
+      test(`settings: the same save pressed again after all of it was refused is sent whole when ${then}, refused for ${why}, saved with ${how}`, async () => {
+        await openOne()
+        await picksRole()
+        await picksCooldown(30)()
+        type('channel-name', 'news')
+        lost = [/^PUT /, no]
+        await save()
+        await pass(500)
+        lost = null
+        puts.length = 0
+        slow = /^PUT /
+        await save()
+        await letsGo(null)
+        await ends()
+        assert.deepEqual([...new Set(puts)], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'])
+        if (then === 'the connection breaks') assert.deepEqual([has('channel-name'), inWindow()], [open, ''])
+      })
+
+  test(`settings: a name refused while the power was gone is not dropped by the same save once the power is back and the connection breaks, saved with ${how}`, async () => {
+    await openOne()
+    await picksRole()
+    await picksCooldown(30)()
+    await mayOrder(false)
+    lost = [/\/one$/, () => says(403, { error: 'not allowed' })]
+    await nameKeyed('news')
+    await pass(500)
+    lost = null
+    await mayOrder(true)
+    await pass(300)
+    puts.length = 0
+    slow = /^PUT /
+    await save()
+    await letsGo(null)
+    await breaksNow()
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30', 'one "news"'], open, ''])
+  })
+
+  test(`settings: everyone that was refused stays her pick when the connection breaks at the cooldown, and the next save sends it again, saved with ${how}`, async () => {
+    await openOne()
+    await picksRole()
+    await saveLost('roles', NO_ANSWER[1]![1])
+    await press('channel-seers-everyone')
+    await picksCooldown(30)()
+    puts.length = 0
+    slow = /^PUT /
+    await save()
+    await letsGo(SEERS_REFUSED)
+    await breaksNow()
+    assert.deepEqual([puts.splice(0), has('channel-name'), inWindow(), lit('seers-everyone', 'role-red')], [['one/roles []', 'one/cooldown 30', 'one/cooldown 30'], true, `channel visibility not saved: ${SEERS_NO}`, [true, false]])
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles []'], false, ''])
+  })
+}
+
+for (const [part, pick, refusal, heardAs, sent] of [
+  ['role', picksRole, SEERS_REFUSED, { roles: ['red'] }, ['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30']],
+  ['cooldown', picksCooldown(30), COOLDOWN_REFUSED, { cooldown: 30 }, ['one/cooldown 30', 'one "news"', 'one "news"']]
+] as [string, () => Promise<void>, [RegExp, () => Response], ByOther, string[]][])
+  test(`settings: a ${part} refused after the page heard it from another owner counts as stored, and the form closes when the connection breaks behind it`, async () => {
+    await openOne()
+    await pick()
+    if (part === 'role') await picksCooldown(30)()
+    else type('channel-name', 'news')
+    slow = /^PUT /
+    await submit('channel-name')
+    await elsewhere(heardAs)
+    await letsGo(refusal)
+    await breaksNow()
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [sent, false, ''])
+  })
+
+test('settings: a refused role keeps its reason when the connection breaks behind it and a name saved beside the question by the form before cancel broke too', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  await nameKeyed('solo')
+  await letsGo(BREAKS)
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await letsGo(BREAKS)
+  puts.length = 0
+  await letsGo(SEERS_REFUSED)
+  await letsGo(BREAKS)
+  await answerAll()
+  assert.equal(inWindow(), `channel visibility not saved: ${SEERS_NO}`)
+  assert.equal(puts.filter((put) => put.includes('/roles')).length, 1)
+})
+
+for (const own of ['the first save of the form opened again', 'a later save of the form opened again'])
+  test(`settings: a role saved by the form before cancel still goes out when ${own} is refused and the connection breaks`, async () => {
+    await openOne()
+    await picksRole()
+    slow = /^PUT /
+    await submit('channel-name')
+    await letsGo(BREAKS)
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await press('channel-role-blue')
+    await picksCooldown(30)()
+    await submit('channel-name')
+    await letsGo(BREAKS)
+    if (own.startsWith('a later')) {
+      await letsGo(BREAKS)
+      await picksCooldown(60)()
+      await submit('channel-name')
+      await letsGo(BREAKS)
+    }
+    puts.length = 0
+    await letsGo(SEERS_REFUSED)
+    await letsGo(BREAKS)
+    await answerAll()
+    assert.ok(puts.slice(1).includes('one/roles ["red"]'))
+  })
