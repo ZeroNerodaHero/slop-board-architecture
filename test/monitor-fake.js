@@ -43,6 +43,7 @@ function startFake(opts = {}) {
     f.rescans = 0;
     f.editDeploys = null;
     f.editSlots = null;
+    f.editSeries = null;
     f.onPost = null;
     f.build = 'fakebuild';
     f.editBuilt = null;
@@ -347,7 +348,8 @@ function startFake(opts = {}) {
     if (p === '/api/monitor/metrics') {
       if (f.metricsDown) return [500, { error: 'metrics store down' }];
       if (!names().includes(q.get('target'))) return [404, { error: 'no such box' }];
-      return series(q.get('target'), q.get('range') || '1h');
+      const out = series(q.get('target'), q.get('range') || '1h');
+      return f.editSeries ? f.editSeries(out) : out;
     }
     if (p === '/api/monitor/machines') return machines();
     if (p === '/api/monitor/architecture') return architecture();
@@ -456,6 +458,7 @@ function startFake(opts = {}) {
         setDeploys: (fn) => { f.editDeploys = fn; },
         setBuilt: (fn) => { f.editBuilt = fn; },
         setSlots: (fn) => { f.editSlots = fn; },
+        setSeries: (fn) => { f.editSeries = fn; },
         setPost: (fn) => { f.onPost = fn; },
         setBuild: (v) => { f.build = v; },
         at,

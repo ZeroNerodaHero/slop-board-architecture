@@ -6067,6 +6067,28 @@
       ]
     },
     {
+      "id": "stats-chart-big",
+      "group": "stats",
+      "name": "a chart, big",
+      "what": "Press a chart and it opens in a big window where every point can be read.",
+      "where": "stats.nodentity.xyz, press a chart",
+      "date": "2027-01-01",
+      "pr": 3092,
+      "how": [
+        "The line goes from point to point, and each value is written in full under the chart.",
+        "Scroll to zoom in and out, drag to move along, press twice to see it all.",
+        "Press a name to hide or show its line.",
+        "The arrow keys go point by point, and on a phone a finger reads and two fingers zoom."
+      ],
+      "also": [
+        "zoom a chart",
+        "enlarge",
+        "temperature",
+        "exact values",
+        "full screen chart"
+      ]
+    },
+    {
       "id": "stats-events",
       "group": "stats",
       "name": "event list",

@@ -230,6 +230,51 @@
   .fit .tile canvas { flex: 1 1 0; height: 0; min-height: 24px; }
   .legend { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11px; color: var(--t3); }
   .legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; vertical-align: 0; }
+  .tile.press { cursor: pointer; }
+  #big { width: 90vw; height: 90vh; max-width: none; max-height: none; margin: auto; padding: 12px 16px; box-sizing: border-box; overflow: hidden; touch-action: none; background: var(--bg2); color: var(--t1); border: 1px solid var(--t3); }
+  #big[open] { display: flex; flex-direction: column; gap: 8px; }
+  #big::backdrop { background: rgb(15 17 21 / .7); }
+  #big .bghead, #big .bgnow { flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; }
+  #big h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 15px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #big h2 span { margin-left: 8px; font-weight: 400; font-size: 13px; color: var(--t2); }
+  #big .x { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
+  #big .x svg { display: block; width: 12px; height: 12px; stroke: currentColor; stroke-width: 2; }
+  #big .bgnow { min-height: 26px; font-variant-numeric: tabular-nums; }
+  #big #big-time { flex: 1 1 auto; font-size: 14px; white-space: nowrap; }
+  #big #big-part { font-size: 13px; color: var(--t2); white-space: nowrap; }
+  #big .bgplot { position: relative; flex: 1 1 0; min-height: 0; }
+  #big canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  #big canvas.grab { cursor: grabbing; }
+  #big #big-none { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; color: var(--t2); pointer-events: none; }
+  #big .bglines { flex: none; max-height: 34%; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: grid; grid-template-columns: repeat(auto-fill, calc(var(--name, 12ch) + 13ch + 46px)); gap: 4px; font-size: 12px; }
+  #big .bgl { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 26px; padding: 2px 8px; background: none; border: 1px solid var(--stroke); font-size: 12px; text-align: left; }
+  #big button.bgl:hover { border-color: var(--t3); }
+  #big .bgl i { flex: none; width: 10px; height: 10px; border: 1px solid var(--c, transparent); background: var(--c, transparent); }
+  #big .bgl span { flex: 1 1 auto; color: var(--t2); white-space: nowrap; }
+  #big .bgl b { flex: none; min-width: 12ch; font-weight: 500; text-align: right; white-space: nowrap; }
+  #big .bgl[aria-pressed="false"] i { background: none; }
+  #big .bgl[aria-pressed="false"] span { color: var(--t3); text-decoration: line-through; }
+  #big .bgl[aria-pressed="false"] b { color: var(--t3); }
+  @media (max-width: 767px), (max-height: 500px) {
+    #big { width: 100vw; height: 100vh; height: 100dvh; border: 0; padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
+    #big .x { width: 44px; height: 44px; }
+    #big .seg button { min-width: 44px; min-height: 42px; }
+    #big #big-all { height: 44px; }
+    #big .bglines { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+    #big .bgl { display: grid; min-height: 44px; grid-template-columns: auto minmax(0, 1fr); gap: 0 6px; padding: 3px 6px; }
+    #big .bgl span { font-size: 11px; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
+    #big .bgl b { grid-column: 1 / -1; min-width: 0; text-align: left; }
+  }
+  @media (max-width: 767px) {
+    #big .bghead { flex-wrap: wrap; gap: 4px 12px; }
+    #big h2 { order: 1; flex: 1 1 calc(100% - 60px); }
+    #big .x { order: 2; }
+    #big .seg { order: 3; }
+    #big .bgnow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+    #big #big-time { grid-area: 1 / 1; }
+    #big #big-part { grid-area: 2 / 1; }
+    #big #big-all { grid-area: 1 / 2 / 3; }
+  }
   .ctip { position: absolute; z-index: var(--z-readout); pointer-events: none; background: var(--bg); border: 1px solid var(--t3); padding: 6px 8px; font-size: 12px; line-height: 1.5; white-space: nowrap; }
   .ctip b { display: block; font-weight: 500; color: var(--t2); margin-bottom: 2px; }
   .ctip i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; }
@@ -958,6 +1003,12 @@
   <dialog id="note" aria-labelledby="note-text"><button id="note-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="note-text"></p><div class="foot"><button id="note-ok" type="button" class="btn">ok</button></div></dialog>
   <dialog id="ask" aria-labelledby="ask-text"><button id="ask-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="ask-text"></p><div class="foot"><button id="ask-no" type="button" class="btn">cancel</button><button id="ask-yes" type="button" class="btn bad"></button></div></dialog>
   <dialog id="slot-promote" aria-labelledby="slot-promote-title"><button id="slot-promote-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button><p id="slot-promote-title" class="title">promote</p><form id="slot-promote-form"><p id="slot-promote-unknown" class="maybe">main's version unknown, may redeploy it</p><label><input id="slot-promote-voice" type="checkbox"> include voice</label><div class="foot"><button type="button" id="slot-promote-no" class="btn">cancel</button><button type="submit" id="slot-promote-go" class="btn save">promote</button></div></form></dialog>
+  <dialog id="big" aria-labelledby="big-name">
+    <div class="bghead"><h2 id="big-name"></h2><div id="big-ranges" class="seg" role="group" aria-label="range"></div><button id="big-x" type="button" class="btn x" aria-label="close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+    <div class="bgnow"><span id="big-time" class="mono"> </span><span id="big-part"> </span><button id="big-all" type="button" class="btn" disabled>show all</button></div>
+    <div class="bgplot"><canvas id="big-plot" tabindex="0" role="slider" aria-valuemin="0"></canvas><p id="big-none" hidden></p></div>
+    <div id="big-lines" class="bglines" role="group" aria-label="lines"></div>
+  </dialog>
   <main id="main" role="tabpanel"></main>
   <div id="says" role="status" aria-live="polite"></div>
 </div>
@@ -1854,7 +1905,7 @@
     }, Math.max(0, SCROLL_EVERY_MS - (performance.now() - scrollLast)));
   }
 
-  function chart({ label, lines, max, now, value, read, thin, small, src, store, log, tip, marks, span }) {
+  function chart({ id, label, lines, max, now, value, read, thin, small, src, store, log, tip, notes, marks, span }) {
     const t = src ? src.t : [];
     const t1 = Math.floor(now / 1000), t0 = t1 - RANGES[sel.range].secs;
     const canvas = el('canvas');
@@ -1863,7 +1914,13 @@
     const c = { canvas, t, lines, t0, t1, span: RANGES[sel.range].secs, gap: src ? src.bucket_secs : 15, max, hover: null, thin, log, dots: !!tip, dirty: true, axis: read, marks: marks && marks.some((v) => v > 0) ? marks : null };
     (store || charts).push(c);
     if (small) return canvas;
-    const tile = el('div', span === 2 ? 'tile span2' : 'tile');
+    Object.assign(c, { id: id || label, label, of: src ? src.range : '', notes: notes || [], seen: marks && marks.some(has) ? marks : null });
+    const tile = el('div', span === 2 ? 'tile press span2' : 'tile press');
+    canvas.tabIndex = 0;
+    canvas.setAttribute('role', 'button');
+    canvas.setAttribute('aria-haspopup', 'dialog');
+    tile.addEventListener('click', (e) => { if (!(pointerKind === 'touch' && tipAt(e.target)) && !window.getSelection().toString()) openBig(c); });
+    canvas.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); openBig(c); } });
     const head = el('div', 'head');
     const parts = (Array.isArray(value) ? value : [value]).filter((p) => has(p) && p !== '' && p !== false).map((p) => (typeof p === 'object' ? p : { text: String(p) }));
     const $value = el('span', 'value mono');
@@ -1933,7 +1990,7 @@
       box.style.top = `${Math.max(0, canvas.offsetTop + 4)}px`;
     };
     canvas.addEventListener('mousemove', (e) => { moved = e; if (!frame) frame = requestAnimationFrame(onMove); });
-    canvas.addEventListener('mouseleave', () => {
+    c.leave = () => {
       moved = null;
       if (frame) { cancelAnimationFrame(frame); frame = 0; }
       c.hover = null;
@@ -1941,7 +1998,8 @@
       rest();
       if (box) box.hidden = true;
       linkCursor(c, null);
-    });
+    };
+    canvas.addEventListener('mouseleave', c.leave);
     return tile;
   }
 
@@ -2377,9 +2435,9 @@
         lines: [{ name: 'used', v: S.mem_used, color: COLORS.violet }] }),
       chart({ label: 'swap', now, src: s, max: H.swap_total || 0, read: bytes, value: H.swap_total ? `${bytes(H.swap_used)} of ${bytes(H.swap_total)}` : 'no swap',
         lines: [{ name: 'used', v: S.swap_used, color: COLORS.yellow }] }),
-      chart({ label: `disk ${disk ? disk.mount : ''}`, now, src: s, max: disk ? disk.total : 0, read: bytes, value: disk ? `${bytes(disk.avail)} free of ${bytes(disk.total)}` : '—',
+      chart({ id: 'disk', label: `disk ${disk ? disk.mount : ''}`, now, src: s, max: disk ? disk.total : 0, read: bytes, value: disk ? `${bytes(disk.avail)} free of ${bytes(disk.total)}` : '—',
         lines: [{ name: 'used', v: S.disk_used, color: COLORS.green }] }),
-      chart({ label: `network ${H.net ? H.net.iface : ''}`, now, src: s, read: bps, value: H.net ? [`↓ ${bps(H.net.rx_bps)}`, `↑ ${bps(H.net.tx_bps)}`] : '—',
+      chart({ id: 'network', label: `network ${H.net ? H.net.iface : ''}`, now, src: s, read: bps, value: H.net ? [`↓ ${bps(H.net.rx_bps)}`, `↑ ${bps(H.net.tx_bps)}`] : '—',
         lines: [{ name: 'in', v: S.rx_bps, color: COLORS.green }, { name: 'out', v: S.tx_bps, color: COLORS.blue }] }),
       chart({ label: 'pressure', now, src: s, max: 5, read: pct1, value: [`cpu ${pct1(H.pressure && H.pressure.cpu)}`, `mem ${pct1(H.pressure && H.pressure.memory)}`, `io ${pct1(H.pressure && H.pressure.io)}`],
         lines: [{ name: 'cpu', v: S.psi_cpu, color: COLORS.blue }, { name: 'memory', v: S.psi_memory, color: COLORS.violet }, { name: 'io', v: S.psi_io, color: COLORS.yellow }] })
@@ -2426,6 +2484,588 @@
     }
     return out;
   }
+
+  const $big = document.getElementById('big');
+  const $bigName = document.getElementById('big-name');
+  const $bigRanges = document.getElementById('big-ranges');
+  const $bigTime = document.getElementById('big-time');
+  const $bigPart = document.getElementById('big-part');
+  const $bigAll = document.getElementById('big-all');
+  const $bigPlot = document.getElementById('big-plot');
+  const $bigNone = document.getElementById('big-none');
+  const $bigLines = document.getElementById('big-lines');
+  const BIG_ROOM = 48;
+  const BIG_FOOT = 22;
+  const BIG_TOP = 10;
+  const BIG_SIDE = 8;
+  const BIG_IDLE = 300000;
+  const BIG_SPAN = { '1h': 'last hour', '24h': 'last 24 hours', '7d': 'last 7 days' };
+  const MARKED = '\u0000marks';
+  const TIME_STEPS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
+  const unit2 = (base, units) => (v) => {
+    if (!has(v)) return '—';
+    let i = 0;
+    while (Math.abs(v) >= base && i < units.length - 1) { v /= base; i++; }
+    return `${i === 0 ? Math.round(v) : v.toFixed(v >= 100 ? 1 : 2)} ${units[i]}`;
+  };
+  const bytes2 = unit2(1024, ['B', 'KiB', 'MiB', 'GiB', 'TiB']);
+  const EXACT = new Map([
+    [deg, (v) => (has(v) ? `${v.toFixed(1)}°C` : '—')],
+    [pct1, (v) => (has(v) ? `${v.toFixed(2)}%` : '—')],
+    [bytes, bytes2],
+    [Bps, (v) => (has(v) ? `${bytes2(v)}/s` : '—')],
+    [bps, unit2(1000, ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'])],
+    [count, (v) => (has(v) ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—')],
+    [rate, (v) => (has(v) ? String(Math.round(v * 1000) / 1000) : '—')],
+  ]);
+  const exactly = (read) => EXACT.get(read) || read;
+  const dtf = (o) => { const f = new Intl.DateTimeFormat(undefined, o); return (secs) => f.format(secs * 1000); };
+  const T_DAY = dtf({ month: 'short', day: 'numeric' });
+  const T_HM = dtf({ hour: 'numeric', minute: '2-digit' });
+  const T_HMS = dtf({ hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const T_AT = { '1h': dtf({ month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }), '24h': dtf({ month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }) };
+  const put = (e, text) => {
+    if (!e.firstChild) e.append(document.createTextNode(text));
+    else if (e.firstChild.data !== text) e.firstChild.data = text;
+  };
+  let big = null;
+  const chartKey = (c) => `${c.box || ''}|${c.id}`;
+  const shownCharts = () => [...charts, ...tcharts].filter((c) => c.id && c.canvas.isConnected);
+  const chartAt = (key) => shownCharts().find((c) => chartKey(c) === key) || null;
+  function heldChart() {
+    const a = document.activeElement;
+    if (!a || a.tagName !== 'CANVAS' || a === $bigPlot) return null;
+    const c = shownCharts().find((x) => x.canvas === a);
+    return c ? chartKey(c) : null;
+  }
+  function focusChart(key) {
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    const c = chartAt(key);
+    if (c) c.canvas.focus({ preventScroll: true });
+  }
+  const bigInUse = () => !!big && performance.now() - big.used < BIG_IDLE;
+  const bigPlace = () => [sel.tab, sel.cview, boxShown(), views[sel.tab] ? views[sel.tab].open : '', sel.tab === 'containers' ? sel.ctr : ''].join('|');
+  const bigSpan = (B) => B.view || B.full;
+  const bigWide = (B) => Math.max(1, $bigPlot.clientWidth - B.gutter - BIG_SIDE);
+  const bigNear = (ts, at) => {
+    let lo = 0, hi = ts.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (ts[m] < at) lo = m + 1; else hi = m; }
+    return lo > 0 && at - ts[lo - 1] <= ts[lo] - at ? lo - 1 : lo;
+  };
+  const bigIndex = (B) => (!B.t.length ? -1 : B.at === null ? B.t.length - 1 : bigNear(B.t, B.at));
+  function bigAsk() {
+    if (big && !big.frame) big.frame = requestAnimationFrame(bigDraw);
+  }
+
+  function bigTake(c) {
+    const B = big;
+    const same = B.of === c.of;
+    const frozen = same && !!B.full && (B.view !== null || B.at !== null);
+    const skip = c.t.findIndex((x) => x >= c.t0 - c.gap * 3);
+    const own = (v) => (skip < 0 ? [] : skip ? (v || []).slice(skip) : v || []);
+    const t = own(c.t);
+    const first = t.length ? t[0] : Infinity;
+    const lo = Math.min(c.t0, first, frozen ? bigSpan(B)[0] : Infinity);
+    const from = frozen ? B.t.findIndex((x) => x >= lo) : -1;
+    const to = from < 0 ? -1 : B.t.findIndex((x) => x >= first);
+    const end = to < 0 ? B.t.length : to;
+    const n = from < 0 ? 0 : Math.max(0, end - from);
+    const join = (was, now) => (n ? [...Array.from({ length: n }, (_, i) => (was ? was[from + i] ?? null : null)), ...own(now)] : own(now));
+    const past = same ? B.lines : [];
+    const named = (name) => past.find((l) => l.name === name);
+    const lines = c.lines.map((l, i) => ({ name: l.name || c.label, color: l.color, w: l.w, v: join((named(l.name) || {}).v, l.v), i }));
+    for (const l of past) if (!lines.some((x) => x.name === l.name)) lines.push({ ...l, v: join(l.v, []) });
+    B.notes = c.notes.map((x) => ({ name: x.name, read: exactly(x.read), v: join((B.notes.find((y) => y.name === x.name) || {}).v, x.v) }));
+    B.marks = c.seen || (same && B.marks) ? join(B.marks, c.seen) : null;
+    B.t = n ? [...B.t.slice(from, end), ...t] : t;
+    B.lines = lines;
+    B.events = c.events || [];
+    B.gap = c.gap || 15;
+    B.log = !!c.log;
+    B.read = exactly(c.axis);
+    B.raw = c.axis;
+    B.ext = [lo, Math.max(c.t1, t.length ? t[t.length - 1] : c.t1)];
+    B.why = B.t.length ? '' : 'nothing measured';
+    if (!frozen) B.full = B.ext;
+    if (!same) B.gutter = 0;
+    B.of = c.of;
+    B.c = c;
+    B.seen = `${c.t1}|${c.evKey || ''}`;
+    bigLegend();
+  }
+
+  function bigEmpty(text) {
+    const B = big;
+    const t1 = Math.floor(Date.now() / 1000);
+    B.t = [];
+    B.lines = B.lines.map((l) => ({ ...l, v: [] }));
+    B.notes = B.notes.map((x) => ({ ...x, v: [] }));
+    if (B.marks) B.marks = [];
+    B.view = null;
+    B.at = null;
+    B.full = B.ext = [t1 - RANGES[sel.range].secs, t1];
+    B.c = null;
+    B.of = '';
+    B.why = text;
+    bigAsk();
+  }
+
+  function bigSync() {
+    const B = big;
+    if (!$big.open || B.place !== bigPlace()) { shutBig(); return; }
+    for (const b of $bigRanges.children) b.setAttribute('aria-pressed', String(b.textContent === sel.range));
+    const c = chartAt(B.key);
+    if (c && c.of === sel.range) {
+      if (c === B.c && B.seen === `${c.t1}|${c.evKey || ''}`) return;
+      bigTake(c);
+      bigTitle(c);
+      bigAsk();
+      return;
+    }
+    if (!c && B.of === sel.range) return;
+    const box = B.key.slice(0, B.key.indexOf('|'));
+    const v = views[sel.tab];
+    const failed = v ? tm.error || (v.detail && v.detail.error) : (seriesCache.get(box) || {}).error;
+    const none = v && tm.data && tm.data.range === sel.range && !findRow(v.open);
+    const why = failed ? 'could not load, trying again' : none ? 'nothing measured' : 'loading';
+    if (B.why !== why || B.of) bigEmpty(why);
+  }
+
+  function bigTitle(c) {
+    const sub = c.sub || c.box;
+    $bigName.replaceChildren(document.createTextNode(c.label), ...(sub ? [el('span', null, sub)] : []));
+    $bigPlot.setAttribute('aria-label', c.label);
+  }
+
+  function bigLegend() {
+    const B = big;
+    const sig = JSON.stringify([B.lines.map((l) => [l.name, l.color]), !!B.marks, B.notes.map((n) => n.name)]);
+    if (B.sig === sig) return;
+    B.sig = sig;
+    const had = document.activeElement && $bigLines.contains(document.activeElement) ? document.activeElement.dataset.line : null;
+    const entry = (name, color, key) => {
+      const b = key === null ? el('span', 'bgl') : button('bgl', null, () => {
+        if (B.off.has(key)) B.off.delete(key); else B.off.add(key);
+        B.used = performance.now();
+        b.setAttribute('aria-pressed', String(!B.off.has(key)));
+        bigAsk();
+      });
+      const i = el('i');
+      if (color) i.style.setProperty('--c', color);
+      const value = el('b', 'mono', ' ');
+      b.append(i, el('span', null, name), value);
+      if (key !== null) {
+        b.dataset.line = key;
+        b.setAttribute('aria-pressed', String(!B.off.has(key)));
+      }
+      $bigLines.append(b);
+      return value;
+    };
+    $bigLines.replaceChildren();
+    B.outs = {
+      lines: B.lines.map((l) => entry(l.name, l.color, l.name)),
+      marks: B.marks ? entry('throttled', COLORS.red, MARKED) : null,
+      notes: B.notes.map((n) => entry(n.name, null, null)),
+    };
+    $bigLines.style.setProperty('--name', `${Math.max(...B.lines.map((l) => l.name.length), ...B.notes.map((n) => n.name.length), B.marks ? 9 : 0)}ch`);
+    if (had !== null) {
+      const again = [...$bigLines.children].find((b) => b.dataset.line === had);
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+
+  const trimZeros = (s) => s.replace(/(\.\d*?)0+(?=\D|$)/, '$1').replace(/\.(?=\D|$)/, '');
+  const nextNice = (x) => {
+    const k = 10 ** Math.floor(Math.log10(x) + 1e-9);
+    for (const m of [1, 2, 2.5, 5]) if (m * k > x * (1 + 1e-9)) return m * k;
+    return 10 * k;
+  };
+  function bigUnit(raw, hi) {
+    if (raw === bytes || raw === Bps) return 1024 ** Math.max(0, Math.min(4, Math.floor(Math.log(Math.max(hi, 1)) / Math.log(1024))));
+    if (raw === spent) return hi < 1000 ? 1 : hi < 60000 ? 1000 : hi < 3600000 ? 60000 : 3600000;
+    return 1;
+  }
+  function bigScale(B, lo, hi, high) {
+    const many = Math.max(2, Math.floor(high / 56));
+    if (B.log) {
+      const a = Math.floor(Math.log10(lo) + 1e-9), b = Math.max(Math.ceil(Math.log10(hi) - 1e-9), a + 1);
+      const ticks = [];
+      for (let d = a; d <= b; d++) for (const m of b - a <= Math.max(1, many / 4) ? [1, 2, 5] : [1]) if (m === 1 || d < b) ticks.push(m * 10 ** d);
+      return { ticks: ticks.map((v) => [v, trimZeros(B.read(v))]), part: (v) => (Math.log10(v) - a) / (b - a) };
+    }
+    if (lo >= 0 && lo <= hi * 0.3) lo = 0;
+    if (hi <= lo) { if (hi) { const d = Math.abs(hi) * 0.1; lo = hi - d; hi += d; } else hi = 1; }
+    const size = bigUnit(B.raw, Math.abs(hi));
+    let step = nextNice((hi - lo) / size / many / 1.0001);
+    for (let guardN = 0; ; guardN++) {
+      const s = step * size, a = Math.floor(lo / s + 1e-9), b = Math.max(a + 1, Math.ceil(hi / s - 1e-9));
+      const ticks = [];
+      for (let i = a; i <= b; i++) { const v = Number((i * s).toPrecision(12)); ticks.push([v, trimZeros(B.read(v))]); }
+      if (guardN > 40 || new Set(ticks.map((x) => x[1])).size === ticks.length) return { ticks, part: (v) => (v - a * s) / ((b - a) * s) };
+      step = nextNice(step);
+    }
+  }
+  function bigTimes(a, b, wide) {
+    const most = Math.max(1, Math.floor(wide / 92));
+    const step = TIME_STEPS.find((s) => (b - a) / s <= most) || 86400 * Math.ceil((b - a) / 86400 / most);
+    const off = (t) => new Date(t * 1000).getTimezoneOffset() * 60;
+    const out = [];
+    const o = off(a);
+    for (let k = Math.ceil((a - o) / step); ; k++) {
+      let t = k * step + o;
+      t += off(t) - o;
+      if (t > b) break;
+      if (t < a) continue;
+      const midnight = (t - off(t)) % 86400 === 0;
+      out.push([t, midnight ? T_DAY(t) : step < 60 ? T_HMS(t) : T_HM(t)]);
+    }
+    return out;
+  }
+  function bigPartText(B) {
+    if (!B.view) return BIG_SPAN[sel.range];
+    const [a, b] = B.view;
+    const da = T_DAY(a), db = T_DAY(b);
+    if (sel.range === '1h' && da === db) return `${T_HM(a)} – ${T_HM(b)}`;
+    return da === db ? `${da}, ${T_HM(a)} – ${T_HM(b)}` : `${da}, ${T_HM(a)} – ${db}, ${T_HM(b)}`;
+  }
+
+  function bigDraw() {
+    const B = big;
+    if (!B) return;
+    B.frame = 0;
+    const dpr = window.devicePixelRatio || 1;
+    const w = $bigPlot.clientWidth, h = $bigPlot.clientHeight;
+    if (!w || !h) return;
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if ($bigPlot.width !== pw) $bigPlot.width = pw;
+    if ($bigPlot.height !== ph) $bigPlot.height = ph;
+    const g = $bigPlot.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.font = '11px system-ui, sans-serif';
+    g.textBaseline = 'middle';
+    const { t } = B;
+    const [a, b] = bigSpan(B);
+    const shown = B.lines.filter((l) => !B.off.has(l.name));
+    const good = (v) => has(v) && !(B.log && v <= 0);
+    let from = t.findIndex((x) => x >= a);
+    if (from < 0) from = t.length;
+    let to = from;
+    while (to < t.length && t[to] <= b) to++;
+    let lo = Infinity, hi = -Infinity;
+    const reach = (i, j) => { for (const l of shown) for (let k = i; k < j; k++) { const v = l.v[k]; if (good(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } } };
+    reach(from, to);
+    if (hi === -Infinity) reach(0, t.length);
+    if (hi === -Infinity) { lo = B.log ? 1 : 0; hi = B.log ? 10 : 1; }
+    const top = BIG_TOP, low = h - BIG_FOOT;
+    const scale = bigScale(B, lo, hi, low - top);
+    const need = Math.ceil(Math.max(...scale.ticks.map((x) => g.measureText(x[1]).width))) + 10;
+    if (need > B.gutter) B.gutter = need;
+    const left = B.gutter, right = w - BIG_SIDE;
+    const x = (ts) => left + ((ts - a) / (b - a)) * (right - left);
+    const y = (v) => low - scale.part(v) * (low - top);
+    g.strokeStyle = COLORS.grid;
+    g.lineWidth = 1;
+    g.beginPath();
+    for (const [v] of scale.ticks) { const py = Math.round(y(v)) + 0.5; g.moveTo(left, py); g.lineTo(right, py); }
+    const times = bigTimes(a, b, right - left);
+    for (const [ts] of times) { const px = Math.round(x(ts)) + 0.5; g.moveTo(px, top); g.lineTo(px, low + 4); }
+    g.stroke();
+    g.fillStyle = COLORS.t2;
+    g.textAlign = 'right';
+    for (const [v, text] of scale.ticks) g.fillText(text, left - 6, Math.round(y(v)));
+    for (const [ts, text] of times) {
+      const half = g.measureText(text).width / 2;
+      g.textAlign = 'left';
+      g.fillText(text, Math.max(0, Math.min(w - half * 2, x(ts) - half)), h - 8);
+    }
+    g.save();
+    g.beginPath();
+    g.rect(left - 4, 0, right - left + 8, low + 1);
+    g.clip();
+    const dots = (B.gap / (b - a)) * (right - left) >= 9;
+    const i0 = Math.max(0, from - 1), i1 = Math.min(t.length, to + 1);
+    for (const l of shown) {
+      g.strokeStyle = g.fillStyle = l.color;
+      g.lineWidth = l.w || 1.5;
+      const joined = (i) => i > 0 && i < t.length && good(l.v[i]) && good(l.v[i - 1]) && t[i] - t[i - 1] <= B.gap * 2.5;
+      g.beginPath();
+      for (let i = i0; i < i1; i++) {
+        if (!good(l.v[i])) continue;
+        if (i > i0 && joined(i)) g.lineTo(x(t[i]), y(l.v[i])); else g.moveTo(x(t[i]), y(l.v[i]));
+      }
+      g.stroke();
+      g.beginPath();
+      for (let i = i0; i < i1; i++) {
+        if (!good(l.v[i]) || !(dots || (!joined(i) && !joined(i + 1)))) continue;
+        const px = x(t[i]), py = y(l.v[i]);
+        g.moveTo(px + 2.25, py);
+        g.arc(px, py, 2.25, 0, Math.PI * 2);
+      }
+      g.fill();
+    }
+    if (B.marks && !B.off.has(MARKED)) {
+      g.fillStyle = COLORS.red;
+      for (let i = i0; i < i1; i++) if (B.marks[i] > 0) g.fillRect(Math.round(x(t[i])) - 1, low - 8, 3, 8);
+    }
+    g.fillStyle = COLORS.t2;
+    for (const ts of B.events) if (ts >= a && ts <= b) g.fillRect(Math.round(x(ts)), 0, 1, 6);
+    const at = bigIndex(B);
+    if (B.at !== null && at >= 0) {
+      const px = Math.round(x(t[at])) + 0.5;
+      g.strokeStyle = COLORS.t2;
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(px, 0); g.lineTo(px, low);
+      g.stroke();
+      for (const l of shown) {
+        if (!good(l.v[at])) continue;
+        g.fillStyle = l.color;
+        g.beginPath();
+        g.arc(px, y(l.v[at]), 4, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    g.restore();
+    bigSay(at);
+  }
+
+  function bigSay(at) {
+    const B = big;
+    const when = at < 0 ? '—' : (T_AT[sel.range] || T_AT['24h'])(B.t[at]);
+    put($bigTime, at >= 0 && B.at === null ? `${when} · latest` : when);
+    put($bigPart, bigPartText(B));
+    if ($bigAll.disabled !== !B.view) $bigAll.disabled = !B.view;
+    const of = (v) => (at < 0 ? null : v[at]);
+    B.lines.forEach((l, i) => put(B.outs.lines[i], B.read(of(l.v))));
+    if (B.outs.marks) { const m = of(B.marks); put(B.outs.marks, !has(m) ? '—' : m > 0 ? 'yes' : 'no'); }
+    B.notes.forEach((n, i) => put(B.outs.notes[i], n.read(of(n.v))));
+    $bigNone.hidden = !B.why;
+    if (B.why) put($bigNone, B.why);
+    $bigPlot.setAttribute('aria-valuemax', String(Math.max(0, B.t.length - 1)));
+    $bigPlot.setAttribute('aria-valuenow', String(Math.max(0, at)));
+    $bigPlot.setAttribute('aria-valuetext', `${when}, ${B.lines.filter((l) => !B.off.has(l.name)).map((l) => `${l.name} ${B.read(of(l.v))}`).join(', ')}`);
+  }
+
+  function bigWhole() {
+    const B = big;
+    const at = B.at;
+    B.view = null;
+    B.at = null;
+    if (B.c) bigTake(B.c);
+    if (at !== null && at >= B.full[0]) B.at = at;
+    bigAsk();
+  }
+  function bigShow(a, span) {
+    const B = big;
+    const [lo, hi] = B.ext;
+    const least = Math.min(hi - lo, (bigWide(B) / BIG_ROOM) * B.gap);
+    const want = Math.max(least, span);
+    if (want >= (hi - lo) * 0.999) { if (B.view) bigWhole(); return; }
+    const start = Math.max(lo, Math.min(hi - want, a + (span - want) / 2));
+    B.view = [start, start + want];
+    bigAsk();
+  }
+  const bigTimeAt = (B, px) => { const [a, b] = bigSpan(B); return a + ((px - B.gutter) / bigWide(B)) * (b - a); };
+  const bigX = (e) => e.clientX - $bigPlot.getBoundingClientRect().left;
+  function bigZoom(px, by) {
+    const B = big;
+    const [a, b] = bigSpan(B);
+    const f = Math.max(0, Math.min(1, (px - B.gutter) / bigWide(B)));
+    const [lo, hi] = B.ext;
+    const least = Math.min(hi - lo, (bigWide(B) / BIG_ROOM) * B.gap);
+    const span = Math.max(least, (b - a) * by);
+    bigShow(a + f * (b - a - span), span);
+  }
+  function bigMove(px) {
+    const B = big;
+    if (!B.view || !px) return;
+    const [a, b] = B.view;
+    bigShow(a + (px / bigWide(B)) * (b - a), b - a);
+  }
+  function bigPoint(px) {
+    const B = big;
+    if (!B.t.length) return;
+    const [a, b] = bigSpan(B);
+    const at = B.t[bigNear(B.t, Math.max(a, Math.min(b, bigTimeAt(B, px))))];
+    if (at === B.at) return;
+    B.at = at;
+    bigAsk();
+  }
+  function bigStep(to) {
+    const B = big;
+    if (!B.t.length) return;
+    const at = B.t[Math.max(0, Math.min(B.t.length - 1, to))];
+    B.at = at;
+    const [a, b] = bigSpan(B);
+    if (at < a || at > b) {
+      if (B.view) bigShow(at < a ? at - B.gap : at + B.gap - (b - a), b - a);
+      else B.full = B.ext;
+    }
+    bigAsk();
+  }
+  function bigKeys(e) {
+    const B = big;
+    if (!B) return;
+    e.stopPropagation();
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const at = bigIndex(B), far = e.shiftKey ? 10 : 1;
+    const to = { ArrowLeft: at - far, ArrowRight: at + far, Home: 0, End: B.t.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    B.used = performance.now();
+    bigStep(to);
+  }
+
+  const bigResize = new ResizeObserver(() => bigAsk());
+  function openBig(c) {
+    if (document.querySelector('dialog[open]')) return;
+    if (big) shutBig();
+    if (c.pick) c.pick();
+    c.leave();
+    hideHint();
+    big = {
+      key: chartKey(c), place: bigPlace(), c: null, of: null, t: [], lines: [], notes: [], marks: null, events: [], off: new Set(), view: null, at: null, full: null, ext: null,
+      gap: 15, gutter: 0, frame: 0, why: '', sig: '', outs: null, used: performance.now(), opened: performance.now(), fingers: new Map(), pinch: null, press: null, drag: null, mouse: null, tap: null, wheel: null, turn: null,
+    };
+    $bigRanges.replaceChildren(...Object.keys(RANGES).map((r) => {
+      const b = button(null, r, () => { if (big) big.used = performance.now(); if (r !== sel.range) choose({ range: r }); });
+      b.setAttribute('aria-pressed', String(r === sel.range));
+      return b;
+    }));
+    bigTake(c);
+    bigTitle(c);
+    if (c.of !== sel.range) bigEmpty('loading');
+    $big.showModal();
+    $bigPlot.focus({ preventScroll: true });
+    document.addEventListener('keydown', bigKeys, true);
+    bigResize.observe($bigPlot);
+    cancelAnimationFrame(big.frame);
+    bigDraw();
+  }
+  function shutBig() {
+    const B = big;
+    if ($big.open) $big.close();
+    if (!B) return;
+    big = null;
+    cancelAnimationFrame(B.frame);
+    bigResize.disconnect();
+    document.removeEventListener('keydown', bigKeys, true);
+    $bigPlot.classList.remove('grab');
+    $bigPlot.width = $bigPlot.height = 0;
+    $bigLines.replaceChildren();
+    const c = chartAt(B.key);
+    if (c) c.canvas.focus({ preventScroll: true });
+  }
+  $big.addEventListener('close', () => { if (!$big.open) shutBig(); });
+  document.getElementById('big-x').addEventListener('click', shutBig);
+  $bigAll.addEventListener('click', () => { big.used = performance.now(); $bigPlot.focus({ preventScroll: true }); bigWhole(); });
+  const outOfBig = (e) => { const r = $big.getBoundingClientRect(); return e.target === $big && (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom); };
+  let bigOut = false;
+  $big.addEventListener('pointerdown', (e) => { bigOut = outOfBig(e) && !!big && performance.now() - big.opened > 400; });
+  $big.addEventListener('click', (e) => { if (bigOut && outOfBig(e)) shutBig(); });
+
+  $bigPlot.addEventListener('pointerdown', (e) => {
+    const B = big;
+    if (!B) return;
+    B.used = performance.now();
+    if (e.pointerType === 'mouse') {
+      if (e.button !== 0) return;
+      B.drag = { id: e.pointerId, x: e.clientX };
+      $bigPlot.setPointerCapture(e.pointerId);
+      $bigPlot.classList.toggle('grab', !!B.view);
+      return;
+    }
+    B.fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    $bigPlot.setPointerCapture(e.pointerId);
+    if (B.fingers.size === 1) {
+      B.pinch = null;
+      B.press = { x: e.clientX, y: e.clientY, still: true };
+      bigPoint(bigX(e));
+    } else if (B.fingers.size === 2) {
+      B.press = null;
+      B.tap = null;
+      const [p, q] = [...B.fingers.values()];
+      const [a, b] = bigSpan(B);
+      const mid = (p[0] + q[0]) / 2 - $bigPlot.getBoundingClientRect().left;
+      B.pinch = { far: Math.max(24, Math.hypot(p[0] - q[0], p[1] - q[1])), span: b - a, at: bigTimeAt(B, mid) };
+    }
+  });
+  $bigPlot.addEventListener('pointermove', (e) => {
+    const B = big;
+    if (!B) return;
+    B.used = performance.now();
+    if (e.pointerType === 'mouse') {
+      if (B.mouse && B.mouse[0] === e.clientX && B.mouse[1] === e.clientY) return;
+      B.mouse = [e.clientX, e.clientY];
+      if (B.drag && B.drag.id === e.pointerId) {
+        bigMove(B.drag.x - e.clientX);
+        B.drag.x = e.clientX;
+      }
+      bigPoint(bigX(e));
+      return;
+    }
+    if (!B.fingers.has(e.pointerId)) return;
+    B.fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (B.press && Math.hypot(e.clientX - B.press.x, e.clientY - B.press.y) > 10) B.press.still = false;
+    if (!B.pinch) { bigPoint(bigX(e)); return; }
+    if (B.fingers.size !== 2) return;
+    const [p, q] = [...B.fingers.values()];
+    const mid = (p[0] + q[0]) / 2 - $bigPlot.getBoundingClientRect().left;
+    const [lo, hi] = B.ext;
+    const least = Math.min(hi - lo, (bigWide(B) / BIG_ROOM) * B.gap);
+    const span = Math.max(least, (B.pinch.span * B.pinch.far) / Math.max(24, Math.hypot(p[0] - q[0], p[1] - q[1])));
+    bigShow(B.pinch.at - ((mid - B.gutter) / bigWide(B)) * span, span);
+  });
+  const bigDrop = (e) => {
+    const B = big;
+    if (!B) return;
+    if (e.pointerType === 'mouse') {
+      if (B.drag && B.drag.id === e.pointerId) { B.drag = null; $bigPlot.classList.remove('grab'); }
+      return;
+    }
+    B.fingers.delete(e.pointerId);
+    if (B.fingers.size || e.type !== 'pointerup' || !B.press || !B.press.still) return;
+    const now = performance.now();
+    if (B.tap && now - B.tap.when < 350 && Math.hypot(e.clientX - B.tap.x, e.clientY - B.tap.y) < 30) { B.tap = null; bigWhole(); } else B.tap = { when: now, x: e.clientX, y: e.clientY };
+  };
+  $bigPlot.addEventListener('pointerup', bigDrop);
+  $bigPlot.addEventListener('pointercancel', bigDrop);
+  $bigPlot.addEventListener('pointerleave', (e) => {
+    const B = big;
+    if (!B || e.pointerType !== 'mouse' || B.drag) return;
+    B.mouse = null;
+    if (B.at === null) return;
+    B.at = null;
+    if (B.c) bigTake(B.c);
+    bigAsk();
+  });
+  $bigPlot.addEventListener('dblclick', () => { if (big) bigWhole(); });
+  $bigPlot.addEventListener('wheel', (e) => {
+    const B = big;
+    if (!B) return;
+    e.preventDefault();
+    const now = performance.now();
+    B.used = now;
+    const size = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    let dx = e.deltaX * size, dy = e.deltaY * size;
+    if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+    if (!B.wheel || now - B.wheel.when > 200) B.wheel = { side: !e.ctrlKey && Math.abs(dx) > Math.abs(dy) };
+    B.wheel.when = now;
+    if (B.wheel.side) bigMove(dx);
+    else if (dy) bigZoom(bigX(e), Math.exp(Math.max(-120, Math.min(120, dy)) * (e.ctrlKey ? 0.01 : 0.002)));
+    bigPoint(bigX(e));
+  }, { passive: false });
+  $bigPlot.addEventListener('gesturestart', (e) => { e.preventDefault(); if (big) big.turn = e.scale; });
+  $bigPlot.addEventListener('gesturechange', (e) => {
+    e.preventDefault();
+    const B = big;
+    if (!B || B.fingers.size || !B.turn || !e.scale) return;
+    bigZoom(bigX(e), B.turn / e.scale);
+    B.turn = e.scale;
+    bigPoint(bigX(e));
+  });
 
   let ctrBar = null;
   function containersTab(shown, now) {
@@ -2798,6 +3438,7 @@
       const node = chart(spec);
       const c = charts[charts.length - 1];
       c.box = box;
+      if (c.id) Object.assign(c, { id, sub: `${id.split('\u0000')[0]} · ${box}`, pick: () => { if (!sel.ctr) sel.ctr = `${box}\u0000${id.split('\u0000')[0]}`; } });
       bucket.items.set(id, { node, c });
       return node;
     };
@@ -5694,12 +6335,13 @@
       const DI = S ? (r.dir === 'out' ? D.pair : D) : D;
       const DO = S ? (r.dir === 'out' ? D : D.pair) : null;
       const base = DI || D;
-      const src = { t: base.t, bucket_secs: base.bucket_secs };
+      const src = { t: base.t, bucket_secs: base.bucket_secs, range: D.range };
       const secs = base.bucket_secs || 60;
       const ps = (a) => (a || []).map((x) => (has(x) ? x / secs : null));
-      const each = (lines, read) => (i) => lines.map((l) => [l.name, l.color, read((l.v || [])[i])]);
+      const each = ({ lines, read, notes }) => (i) => [...lines.map((l) => [l.name, l.color, read((l.v || [])[i])]), ...(notes || []).map((n) => [n.name, null, n.read(n.v[i])])];
       const tile = (o, wide) => {
-        const t = chart({ now, src, store: tcharts, ...o, tip: o.tip || each(o.lines, o.read) });
+        const t = chart({ now, src, store: tcharts, ...o, tip: each(o) });
+        tcharts[tcharts.length - 1].sub = title.firstChild.textContent;
         if (wide) t.classList.add('wide');
         body.append(t);
       };
@@ -5713,13 +6355,13 @@
           { name: 'max', v: DI.max, color: COLORS.red },
         ];
         const ref = S ? I : r;
-        tile({ label: `${S ? 'session length' : 'latency'} per ${per(secs)}, ms, log scale`, read: fmt, value: ref ? `p99 ${fmt(ref.p99)} · max ${fmt(ref.max)}` : '', log: true, lines: lat,
-          tip: (i) => [...lat.map((l) => [l.name, l.color, fmt(l.v[i])]), [S ? 'ended' : 'count', null, has(DI.n[i]) ? count(DI.n[i]) : '—']] }, true);
+        tile({ id: 'latency', label: `${S ? 'session length' : 'latency'} per ${per(secs)}, ms, log scale`, read: fmt, value: ref ? `p99 ${fmt(ref.p99)} · max ${fmt(ref.max)}` : '', log: true, lines: lat,
+          notes: [{ name: S ? 'ended' : 'count', v: DI.n, read: count }] }, true);
       }
       if (S) {
         if (DI) {
           tile({ label: 'open connections', read: count, value: `${count(I.open)} now`, lines: [{ name: 'open', v: DI.open, color: COLORS.blue }] });
-          tile({ label: `ended and dropped per ${per(secs)}`, read: count, value: `${count(I.n)} · ${count(I.err)}`, lines: [{ name: 'ended', v: DI.n, color: COLORS.blue }, { name: 'dropped', v: DI.err, color: COLORS.red }] });
+          tile({ id: 'ended', label: `ended and dropped per ${per(secs)}`, read: count, value: `${count(I.n)} · ${count(I.err)}`, lines: [{ name: 'ended', v: DI.n, color: COLORS.blue }, { name: 'dropped', v: DI.err, color: COLORS.red }] });
         }
         tile({ label: 'messages per second', read: rate, value: `in ${rate(I ? I.msgs_rate : 0)} · out ${rate(O ? O.msgs_rate : 0)}`,
           lines: [{ name: 'in', v: ps(DI && DI.msgs), color: COLORS.green }, { name: 'out', v: ps(DO && DO.msgs), color: COLORS.violet }] });
@@ -5727,12 +6369,12 @@
           lines: [{ name: 'in', v: ps(DI && DI.bytes), color: COLORS.green }, { name: 'out', v: ps(DO && DO.bytes), color: COLORS.violet }] });
       } else {
         tile({ label: 'requests per second', read: rate, value: `${rate(r.rate)}/s`, lines: [{ name: 'per second', v: ps(D.n), color: COLORS.blue }],
-          tip: (i) => [['per second', COLORS.blue, rate(ps(D.n)[i])], ['count', null, has(D.n[i]) ? count(D.n[i]) : '—']] });
-        tile({ label: `errors per ${per(secs)}`, read: count, value: `${count(r.err)}${r.kind === 'http' ? ` · 4xx ${count(r.e4)}` : ''}`,
+          notes: [{ name: 'count', v: D.n, read: count }] });
+        tile({ id: 'errors', label: `errors per ${per(secs)}`, read: count, value: `${count(r.err)}${r.kind === 'http' ? ` · 4xx ${count(r.e4)}` : ''}`,
           lines: r.kind === 'http'
             ? [{ name: '4xx', v: D.e4, color: COLORS.yellow }, { name: '5xx', v: D.e5, color: COLORS.red }, { name: 'all errors', v: D.err, color: COLORS.violet }]
             : [{ name: 'errors', v: D.err, color: COLORS.red }] });
-        tile({ label: `time spent per ${per(secs)}`, read: spent, value: spent(r.sum_ms), lines: [{ name: 'time', v: D.sum, color: COLORS.violet }] }, true);
+        tile({ id: 'spent', label: `time spent per ${per(secs)}`, read: spent, value: spent(r.sum_ms), lines: [{ name: 'time', v: D.sum, color: COLORS.violet }] }, true);
         body.append(machinesTile(D, r, noun));
       }
       body.append(faultTile(D.faults, S ? `${count(I ? I.err : 0)} dropped ${over}` : `${count(r.err)} ${r.err === 1 ? 'error' : 'errors'}${r.kind === 'http' ? ` · ${count(r.e4)} 4xx` : ''} ${over}`, S ? (I ? I.err : 0) : (r.err || 0) + (r.e4 || 0), v.open, () => timingRender(v)));
@@ -8338,6 +8980,7 @@
 
   function render() {
     for (const k of [...problems.keys()]) if (k.startsWith('draw ')) problems.delete(k);
+    const held = heldChart();
     try {
       renderPage();
     } catch (e) {
@@ -8345,6 +8988,8 @@
       problems.set('draw page', `could not draw the page: ${e && e.message ? e.message : e}`);
     }
     if (hintAt && !hintAt.isConnected) hideHint();
+    if (held) focusChart(held);
+    if (big) bigSync();
     renderStatus();
   }
 
@@ -8642,6 +9287,7 @@
     if (!id) return;
     const [target, key] = id.split('\u0000');
     const get = (k) => getJson(`/api/monitor/timings/series?target=${encodeURIComponent(target)}&key=${encodeURIComponent(k)}&range=${sel.range}`);
+    const range = sel.range;
     const row = findRow(id);
     const pair = pairOf(row);
     const fk = row && row.kind === 'session' && row.dir === 'out' ? (pair ? pair.key : null) : key;
@@ -8651,7 +9297,7 @@
       : Promise.resolve({ rows: [] });
     try {
       const [d, p, f] = await Promise.all([get(key), pair ? get(pair.key).catch(() => null) : null, faults]);
-      if (v.open === id) v.detail = { ...normDetail(d), id, pair: p ? normDetail(p) : null, faults: f, sig: dataSig([d, p, f], ['now', 'received']) };
+      if (v.open === id) v.detail = { ...normDetail(d), id, range, pair: p ? normDetail(p) : null, faults: f, sig: dataSig([d, p, f], ['now', 'received']) };
     } catch (e) {
       if (v.open === id) v.detail = { id, error: `could not load the graphs: ${e.message}` };
     }
@@ -8701,7 +9347,7 @@
       return;
     }
     const build = next.monitor.build;
-    if (build && pageBuild && build !== pageBuild && !Object.keys(dp.busy).length && !unread()) {
+    if (build && pageBuild && build !== pageBuild && !Object.keys(dp.busy).length && !unread() && !bigInUse()) {
       location.reload();
       return;
     }
