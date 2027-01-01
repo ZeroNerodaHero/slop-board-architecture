@@ -3638,6 +3638,32 @@ for (const by of ['the keys', 'the button']) {
     await savesOnce([false, true, false, true], { add: ['green', 'red'], remove: [] })
   })
 
+  for (const beside of [false, true])
+    test(`everyone does not light by itself when the waiting role is unticked after the repeat was lost and another owner takes the last other one off, and her save asks${beside ? ' and stores the name beside it' : ''}, saved by ${by}`, async () => {
+      const shown = () => has('channel-name') && lit('seers-everyone', 'role-red', 'role-green')
+      withThree({ roles: ['red'] })
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await save()
+      await elsewhere({ roles: ['red', 'green'] })
+      await press('channel-role-red')
+      await save()
+      lost = [/^PUT /, noLink]
+      await answerAll()
+      lost = null
+      assert.deepEqual(shown(), [false, true, true])
+      await press('channel-role-red')
+      await elsewhere({ roles: ['red'] })
+      assert.deepEqual([shown(), inWindow(), keys.save!.dirty], [[false, false, false], 'channel visibility not saved: could not reach the server', true])
+      parts.length = 0
+      puts.length = 0
+      if (beside) type('channel-name', 'news')
+      await save()
+      await pass(1000)
+      assert.deepEqual([puts, parts, shown(), inWindow()], [beside ? ['one "news"'] : [], [], [false, false, false], 'channel visibility not saved: pick everyone or a role'])
+    })
+
   test(`a role ticked in a channel another owner hid is added alone when the repeat gets no answer, saved by ${by}`, async () => {
     withThree({ roles: ['red', 'blue'] })
     await openOne()

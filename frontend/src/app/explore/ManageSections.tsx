@@ -1491,7 +1491,7 @@ interface ChannelDraft {
   lent?: string[];
   given?: string[];
   touched?: string[];
-  emptied?: boolean;
+  emptied?: boolean | 'by the page';
   aside?: boolean;
   cleared?: boolean;
   tapped?: boolean;
@@ -1622,10 +1622,13 @@ const isWaiting = (open: ChannelDraft, room: GroupRoom): boolean => {
   return item !== undefined && (open.tried.seers.length > 0 || isMissing(open, room, item));
 };
 
+const isLeftBare = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean => open.emptied === 'by the page' && open.roles.length === 0 && !open.opened && keptIds(room, item).length > 0;
+
 function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number): 'send' | 'pick' | null {
   if (isResting(open) && (open.aside || !isWaiting(open, room))) return null;
   const roles = keptIds(room, item);
   const wanted = seersPicked(open);
+  if (isLeftBare(open, room, item)) return 'pick';
   if (isResting(open) && isMissing(open, room, item)) return 'send';
   if (open.forAll && wanted === 'everyone' && (item.hidden || roles.length > 0)) return 'send';
   const answers = open.picked?.seers === true || (open.picked?.seers === 'shown' && !nameOwed(open, room, item, n) && (isVoice(item) || !cooldownOwed(open, item)));
@@ -1849,7 +1852,7 @@ function withGiven(draft: ChannelDraft, room: GroupRoom, item: Channel): Channel
   return {
     ...draft,
     roles: lit,
-    emptied: lit.length === 0,
+    emptied: lit.length === 0 && 'by the page',
     ...(rests && { rests: onPage(rests) }),
     was: { ...was, roles: onPage(was.roles.filter((id) => !isLeft(id))) },
     lent: lent.filter((id) => !heard.includes(id)),
@@ -2296,6 +2299,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const now = isOpen ? openNow.current : wantedOf.current.get(open.opening);
     if (!now || (!isOpen && closed.has(open.opening)) || (!(isOpen && here.current) && read.has(open.opening))) return false;
     const form = inRoom(now);
+    const item = channelOf(roomNow(room).channels, form);
+    if (item && isLeftBare(form, roomNow(room), item)) return true;
     return stillAsks(form) || (!open.aside && (form.picked?.seers === 'shown' || (seersPicked(form) === 'hidden' && !isKeptByOthers(form, roomNow(room)))));
   }
 
@@ -2549,6 +2554,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                 forAll: false,
                 picked: { ...next.picked, seers: isHidden ? true : undefined },
                 was: { ...next.was, roles: [], hidden: isHidden, theirs: false },
+                sentOver: overOf(next),
                 tried: { ...next.tried, seers: own },
                 lent: undefined,
                 given: undefined,
