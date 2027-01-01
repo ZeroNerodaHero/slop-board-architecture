@@ -8069,6 +8069,39 @@ test('settings: a rename without an answer that the page showed since is no reas
   assert.equal(keys.save!.dirty, false)
 })
 
+for (const [what, pick] of [['cooldown', 'channel-cooldown-30'], ['role', 'channel-role-red']] as const)
+  test(`settings: the first name saved again beside a ${what} is sent when the older rename is heard while the ${what} is out`, async () => {
+    const second = await secondAtOnce()
+    lost = refusesOnce(502)
+    second.go()
+    await pass(12_000)
+    type('channel-name', 'news')
+    await press(pick)
+    slow = /^PUT .*\/(cooldown|roles)$/
+    await submit('channel-name')
+    await pass(300)
+    const [part] = waits.splice(0)
+    await heardRenamed('news', 'second')
+    slow = null
+    windowSent()
+    part!.go()
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name).filter(Boolean), stage.shown, inWindow(), has('channel-name')], [['news'], [], '', false])
+  })
+
+test('settings: a cooldown saved alone does not rename a channel another owner renames while it is out', async () => {
+  await openOne()
+  slow = /^PUT .*\/cooldown$/
+  await pickAndSave('channel-cooldown-30')
+  const [part] = waits.splice(0)
+  await heardRenamed('one', 'garden')
+  slow = null
+  windowSent()
+  part!.go()
+  await pass(1000)
+  assert.deepEqual([windowSent().filter(({ name }) => name), stage.shown, inWindow(), has('channel-name')], [[], [], '', false])
+})
+
 test('settings: a name nobody touched is not sent with a cooldown after a rename without an answer', async () => {
   await openOne()
   type('channel-name', 'news')
