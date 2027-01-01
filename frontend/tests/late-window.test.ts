@@ -9229,10 +9229,10 @@ for (const [what, open, id, path, stored, [, two]] of PRESSED) {
   })
 }
 
-const nameLate = async () => {
+const nameLate = async (name = 'news') => {
   await arrive('/groups/slop')
   await press('channel-edit-one')
-  type('channel-edit-name', 'news')
+  type('channel-edit-name', name)
   slow = /^PUT /
   await submit('channel-edit-name')
 }
@@ -12101,14 +12101,16 @@ for (const [then, shows] of [['brings her own rename', 'news'], ['brings another
       await pass(300)
     }
     room = counted()
-    await openOne()
-    slow = PUT_ONE
-    type('channel-name', 'news')
-    await saveKey()
+    await nameLate('garden')
+    await shutOne(SHUT.edit)
+    await settingsRenames('news')
+    const [hers, later] = waits.splice(0)
+    lost = [PUT_ONE, () => says(200, channelOf('garden', { uid: 'one', save_seq: 12 }))]
+    hers!.go()
     await hears('one', 'garden', 12)
     slow = /^GET .*\/slop$/
     lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', save_seq: 13 }))]
-    waits.splice(0).forEach((one) => one.go())
+    later!.go()
     await pass(1000)
     lost = null
     const reads = waits.splice(0)
