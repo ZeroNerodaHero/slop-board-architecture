@@ -13,6 +13,8 @@ interface Out {
   queued?: boolean;
   cut?: AbortSignal;
   isShown?: () => boolean;
+  shows?: () => boolean;
+  ended?: boolean;
 }
 
 interface Saves {
@@ -34,6 +36,8 @@ const keysOf = (at: string[]) => {
   return (field: string) => JSON.stringify([account, ...at, field]);
 };
 
+const isLanded = ({ isShown, shows, ended }: Out): boolean => isShown?.() === true || (ended === true && shows?.() === true);
+
 function noted(key: string, one: Out): void {
   const of = saves.get(key) ?? { stored: 0, out: new Set(), last: new Map(), mayLand: new Map(), unknown: new Set(), unanswered: new Map() };
   saves.set(key, of);
@@ -45,9 +49,10 @@ function noted(key: string, one: Out): void {
   }
   void one.ends.then((end) => {
     of.out.delete(one);
+    one.ended = true;
     if (end === 'stored' || (end === 'not known' && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
     else if (end === 'not known' && one.isShown) of.unanswered.set(one.n, one.isShown);
-    if (end !== 'not known' && of.mayLand.get(one.n) === one) of.mayLand.delete(one.n);
+    if ((end !== 'not known' || isLanded(one)) && of.mayLand.get(one.n) === one) of.mayLand.delete(one.n);
     if (of.last.get(one.n) === one) {
       of.last.delete(one.n);
       if (end === 'not known' && !one.cut?.aborted) of.unknown.add(one.n);
@@ -63,7 +68,7 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
       (fields): End => (fields.includes(field) ? 'not stored' : 'stored'),
       (err: unknown): End => (surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known')
     );
-    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field) });
+    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field), shows: () => isShown(field) });
   }
 }
 
@@ -98,7 +103,7 @@ export function mayStillLand(at: string[], field: string, over: string, before =
 }
 
 export function shownAsStored(): void {
-  for (const { mayLand } of saves.values()) for (const [n, { isShown }] of mayLand) if (isShown?.()) mayLand.delete(n);
+  for (const { mayLand } of saves.values()) for (const [n, one] of mayLand) if (isLanded(one)) mayLand.delete(n);
 }
 
 export function forgetDoubt(at: string[], field: string, n: number): void {
