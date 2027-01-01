@@ -3275,7 +3275,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const now = channelOf(live.channels, press);
     if (!now) return false;
     const lists = [...lostLists.values()].flat().filter((one) => one.line === lineOf(press));
-    return lists.length > 0 && lists.every((one) => addsGone(one, live));
+    const form = openNow.current;
+    const picksAll = form !== null && lineOf(form) === lineOf(press) && form.picked?.seers === true && seersPicked(form) === 'everyone';
+    const isOn = (one: LostList) => !picksAll && isShownBy(one.list, live, now) && !mayLand(one, live, now);
+    return lists.some((one) => addsGone(one, live)) && lists.every((one) => addsGone(one, live) || isOn(one));
   }
 
   const isOwnLanded = (line: string, n: number, live: GroupRoom, now: Channel): boolean => [...lostLists.values()].some((all) => all.some((one) => one.line === line && one.n < n && isShownBy(one.list, live, now)));
