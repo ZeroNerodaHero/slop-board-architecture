@@ -12066,6 +12066,27 @@ for (const away of [false, true])
       assert.deepEqual([stage.shown, notice.group, notice.lead], [[`group-action-error: ${text}`], away ? 'slop' : undefined, lead])
     })
 
+for (const seq of [undefined, 9] as const)
+  test(`settings closed and the page left, the channel renamed where nobody tells the page, its delete broken off ${seq ? 'and read with a number' : 'and read without one'}: the notice has the name its own look read`, async () => {
+    room = counted()
+    await inChannels()
+    await press('channel-open-one')
+    await press('channel-delete')
+    slow = /^DELETE /
+    say('manage-channel-delete-one')
+    await settle()
+    await shut()
+    await move('/home')
+    room = oneIs('songs', seq)
+    lost = [/^DELETE /, () => says(502, { error: 'no answer here' })]
+    const [late] = waits.splice(0)
+    slow = null
+    late!.go()
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not deleted: no answer here'], 'slop', '#songs not deleted'])
+  })
+
 for (const away of [false, true])
   test(`settings closed, a channel's cooldown and the group's about refused in one notice: the channel is named and the about stands apart${away ? ', behind the group on another page' : ''}`, async () => {
     await openOne()
