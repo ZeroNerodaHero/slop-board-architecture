@@ -19,6 +19,7 @@ export function NewsWhenOpen() {
   const navigate = useNavigate()
   const open = isNewsPath(pathname)
   const close = useCallback(() => {
+    if (!isNewsPath(window.location.pathname)) return
     const steps = stepsToHome(key)
     if (steps === null) void navigate('/', { replace: true })
     else void navigate(-steps)

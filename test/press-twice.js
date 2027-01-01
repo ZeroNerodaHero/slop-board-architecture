@@ -129,7 +129,7 @@ const shownAgain = (how, shownPage = NOTE) => async (at) => {
 };
 const askToLeave = async (at) => {
   await at.page.evaluate(() => document.querySelector('#news-list a[href^="https://example.com"]').click());
-  await at.page.locator('dialog[open]').waitFor();
+  await at.page.locator('dialog[open]:not(#news-window)').waitFor();
   await wait(300);
 };
 const closing = (gap) => async (at) => {
@@ -146,7 +146,7 @@ const closing = (gap) => async (at) => {
   );
   await wait(600);
   same(await spot(at), start, 'back on the shown page');
-  same(await at.page.locator('dialog[open]').count(), 0, 'open sheets');
+  same(await at.page.locator('dialog[open]:not(#news-window)').count(), 0, 'open sheets');
 };
 
 const CASES = {
