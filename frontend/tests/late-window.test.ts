@@ -8137,9 +8137,9 @@ const OTHER_PICKS = [
 ] as const
 
 for (const [what, kept, first, again] of OTHER_PICKS)
-  for (const [how, answer] of [
-    ['got no answer', () => says(502, { error: 'no answer here' })],
-    ['was refused', () => says(403, { error: 'not your channel' })]
+  for (const [how, answer, why] of [
+    ['got no answer', () => says(502, { error: 'no answer here' }), 'no answer here'],
+    ['was refused', () => says(403, { error: 'not your channel' }), 'not your channel']
   ] as const)
     for (const named of [false, true])
       test(`settings: ${what} saved${named ? ' with a name' : ''} in the form opened again still tells that the save before cancel ${how}`, async () => {
@@ -8158,7 +8158,7 @@ for (const [what, kept, first, again] of OTHER_PICKS)
         }]
         await answerAll()
         await pass(500)
-        assert.match(JSON.stringify([stage.shown, inWindow()]), /channel visibility not saved/)
+        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], `channel visibility not saved: ${why}`, false])
         assert.equal(puts.filter((put) => put.includes('"news"')).length, named ? 1 : 0)
       })
 
@@ -8177,7 +8177,7 @@ test('settings: everyone saved in the form opened again tells that the role from
   }]
   await answerAll()
   await pass(500)
-  assert.match(JSON.stringify([stage.shown, inWindow()]), /channel visibility not saved/)
+  assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], 'channel visibility not saved: no answer here', false])
 })
 
 for (const at of ['in turn', 'at once'] as const)
@@ -8201,7 +8201,7 @@ for (const at of ['in turn', 'at once'] as const)
       }]
     await answerAll()
     await pass(500)
-    assert.match(JSON.stringify([stage.shown, inWindow()]), /channel visibility not saved/)
+    assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], `channel visibility not saved: ${at === 'in turn' ? 'no answer here' : 'could not reach the server'}`, false])
     assert.equal(puts.at(-1), 'one "news"')
   })
 
