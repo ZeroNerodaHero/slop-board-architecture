@@ -1614,7 +1614,8 @@ function ChannelDialog({
     await Promise.race([sent, stored]);
     called.stop();
     const named = (err: unknown) => `${voice ? '' : '#'}${called.here() ?? nameBeside(err) ?? called.last()}`;
-    if (isRenamed && (end.saved || end.errors.some(leftUnwritten) || end.errors.every(refusedForSure))) setSentName(false);
+    const isOut = mayStillLand([server, editing.uid ?? base.name], 'name', '');
+    if (isRenamed && (end.saved || end.errors.some(leftUnwritten) || (end.errors.every(refusedForSure) && !isOut))) setSentName(false);
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
     if (end.saved) {
       const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });

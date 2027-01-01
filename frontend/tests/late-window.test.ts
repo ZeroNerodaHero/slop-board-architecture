@@ -16565,6 +16565,30 @@ test('channel window: words the page had heard of before the save do not show th
   await shutOne(SHUT.edit)
 })
 
+for (const byKey of [false, true])
+  test(`channel window: the old name typed back after a refused rename stays while an older rename can still land${byKey ? ', saved by key' : ''}`, async () => {
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-name', 'second')
+    lost = [PUT_ONE, () => says(502, { error: 'no answer here' })]
+    await submit('channel-edit-name')
+    await pass(12_000)
+    type('channel-edit-name', 'news')
+    lost = refusesOnce(409)
+    await submit('channel-edit-name')
+    await pass(1000)
+    lost = null
+    type('channel-edit-name', 'one')
+    const shown = () => [propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled]
+    assert.deepEqual(shown(), ['one', false])
+    await heardRenamed('one', 'second')
+    assert.deepEqual(shown(), ['one', false])
+    wholePuts.length = 0
+    await (byKey ? saveKey() : submit('channel-edit-name'))
+    await pass(1000)
+    assert.deepEqual(wholePuts.map(({ body }) => body.name), ['one'])
+  })
+
 test('channel window: a second try that is refused is told at once, though a newer rename is still out', async () => {
   await nameLate()
   await pressAgain('name', 'newer')
