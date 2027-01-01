@@ -36,6 +36,8 @@ const PAGE_MS = 4000;
 const AFTER_PAGE_MS = 1000;
 const BUSY_MS = 400;
 const EDGE_PX = 6;
+const NEAR_END_PX = 50;
+const CLOSES_FRAMES = 4;
 const OLDER_AT_PX = 900;
 const HELD_MS = 70;
 const SLOWED = 6;
@@ -591,6 +593,32 @@ const cards = (above, on) => above.map((id) => previews(id, on));
 async function cardsLand(page, read, above, on) {
   const { tops, heights } = await lands(page, read, [cards(above, on)]);
   return { tops, tall: heights.at(-1) };
+}
+
+const TALL_CARD = { url: 'https://a.example/', title: 'a page', description: 'words of the page '.repeat(8), image: { id: '01234567-89ab-4def-8123-456789abcdef', width: 800, height: 420 } };
+const tallPreviews = (id, on) => ({ type: 'embed', id, embed: on ? TALL_CARD : null });
+
+async function closesNearTheEnd(page, count, rest, change) {
+  await wheel(page, -NEAR_END_PX);
+  await settled(page);
+  const gap = async () => (await state(page, 261)).gap;
+  expect(Math.abs((await gap()) - NEAR_END_PX) < 10, `the chat rests ${await gap()}px above its end`);
+  const { rows } = await look(page);
+  const above = rows.filter(({ bottom }) => bottom < -EDGE_PX).slice(-count).map(({ id }) => id);
+  expect(above.length === count, `only ${above.length} lines are drawn above the screen`);
+  const read = rows.find(({ top }) => top > EDGE_PX).id;
+  await lands(page, read, [above.map((id) => change(id, true))], 30, 30, 1);
+  await settled(page);
+  const [at, left] = [await paintedTop(page, read), await gap()];
+  const { tops } = await lands(page, read, above.map((id) => [change(id, false)]), rest, 30, -1);
+  const most = mostMoved(tops, at);
+  const now = await state(page, 261);
+  expect(now.paused && now.bar, `${left}px above its end, the chat went to its newest line: ${JSON.stringify(now)}`);
+  expect(most <= 4, `the line being read moved ${most}px, the chat is ${now.gap}px above its end and was ${left}px`);
+  await tell(page, [{ lines: run(262, 1), frames: 20 }]);
+  const moved = Math.abs((await paintedTop(page, read)) - at);
+  expect(moved <= 4, `the line being read moved ${moved}px with the next line`);
+  return `${most.toFixed(1)}px`;
 }
 
 const KINDS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏', '👎', '😡', '🙏', '💯', '👀', '🤔', '😍', '😎', '🤣', '😭', '😅', '🙌'];
@@ -1151,6 +1179,10 @@ const CASES = {
     expect(most < 4, `the line being read moved ${most}px`);
     return `${most.toFixed(1)}px`;
   },
+  'a link preview that closes above the screen near the newest line does not move the line being read': ({ page }) => closesNearTheEnd(page, 1, CLOSES_FRAMES, previews),
+  'link previews that close one after another near the newest line do not move the line being read': ({ page }) => closesNearTheEnd(page, 3, CLOSES_FRAMES, previews),
+  'link previews with pictures that close one after another near the newest line do not move the line being read': ({ page }) => closesNearTheEnd(page, 4, CLOSES_FRAMES, tallPreviews),
+  'link previews with pictures that close at once near the newest line do not move the line being read': ({ page }) => closesNearTheEnd(page, 4, 0, tallPreviews),
   'a reaction above the line being read does not move it': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
     await comeToRest(page);

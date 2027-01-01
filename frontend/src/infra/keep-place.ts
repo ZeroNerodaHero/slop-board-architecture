@@ -27,9 +27,17 @@ export function movedBy(el: HTMLElement, { rows }: Held): number | null {
   return null;
 }
 
-type Corrected = HTMLElement & { corrected?: number };
+type Corrected = HTMLElement & { corrected?: number; readTo?: number };
 
 export const corrected = (el: Corrected): number => el.corrected ?? 0;
+
+export function noteCut(el: Corrected): void {
+  const most = el.scrollHeight - el.clientHeight;
+  const now = Math.min(el.scrollTop, most) - corrected(el);
+  const by = now - (el.readTo ?? now);
+  if (by < 0 && el.scrollTop >= most - 1) el.corrected = corrected(el) + by;
+  else el.readTo = now;
+}
 
 export const liftOf = (list: Element): number => new DOMMatrixReadOnly(getComputedStyle(list).transform).m42;
 
@@ -56,17 +64,19 @@ export type Resized = { place: { id: string; at: number }[]; scroll: number; edg
 
 const byReader = (el: HTMLElement): number => el.scrollTop - corrected(el);
 
-function forgetCut(el: HTMLElement, was: Resized): void {
-  const by = byReader(el) - was.scroll;
-  if (was.landed && by < 0 && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) was.scroll += by;
+function roomBelow(el: HTMLElement): number {
+  const list = el.querySelector('[data-testid="virtuoso-item-list"]');
+  return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight - (list ? liftOf(list) : 0));
 }
 
 export function offPlace(el: HTMLElement, was: Resized): number | null {
-  forgetCut(el, was);
-  const { place, scroll, edge } = was;
+  noteCut(el);
+  const { place, scroll, edge, landed } = was;
   for (const { id, at } of place) {
     const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
-    if (row) return row.getBoundingClientRect()[edge] - el.getBoundingClientRect().top - at + byReader(el) - scroll;
+    if (!row) continue;
+    const off = row.getBoundingClientRect()[edge] - el.getBoundingClientRect().top - at + byReader(el) - scroll;
+    return landed || off <= 0 ? off : Math.min(off, roomBelow(el));
   }
   return null;
 }
@@ -84,6 +94,7 @@ export function rowOnScreen(el: HTMLElement, id: string | null, off = 0): HTMLEl
 }
 
 export function resizedNow(el: HTMLElement, off = 0, edge: Edge = 'top', held: HTMLElement | null = null): Resized {
+  noteCut(el);
   const from = el.getBoundingClientRect().top + off;
   const rows = [...el.querySelectorAll<HTMLElement>('[data-id]')];
   const place = rows.slice(held ? Math.max(0, rows.indexOf(held)) : 0).flatMap((row) => {
