@@ -1305,7 +1305,7 @@ const theirsIn = (it, more) => it.at.saves('PUT', '/api/groups/garden/channels/m
 for (const [what, theirs, title] of [
   ['the about left, the name stored', { about: 'theirs' }, '#one about not saved'],
   ['the name left, the about stored', { name: 'theirs' }, '#theirs name not saved'],
-  ['both left', { name: 'theirs', about: 'theirs' }, '#theirs not saved'],
+  ['both left', { name: 'theirs', about: 'theirs' }, '#theirs about and name not saved'],
   ['the name left behind one of 32 letters', { name: LONG_NAME }, `#${LONG_NAME} name not saved`]
 ])
   CASES[`channel window closed, name and about in one press, ${what}: the notice names the channel over the reason`] = async (it) => {

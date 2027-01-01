@@ -2095,7 +2095,7 @@ ENDLESS.push(
     await editShut(it);
     await it.leaves(true);
     await it.goes('home');
-    await within(() => tells(it), 'garden · #music not saved no answer', 'what is told', 14000);
+    await within(() => tells(it), 'garden · #music name not saved no answer', 'what is told', 14000);
     same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
   }]
 );

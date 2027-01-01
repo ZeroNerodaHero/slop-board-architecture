@@ -171,7 +171,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone } from '@/infra/unsaved';
+import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
 import { inTurn, pressedNow } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -1481,10 +1481,9 @@ const withField = (now: ReturnType<typeof shownOf>, from: typeof now, field: key
 
 const fieldsNotSaved = (sent: string[], err: unknown): string[] => (leftUnwritten(err) ? (leftOf(err) ?? sent) : sent);
 
-function whatNotSaved(channel: string, sent: string[], err: unknown): string {
-  const left = leftUnwritten(err) ? fieldsNotSaved(sent, err) : [];
-  return left.length === 1 ? `${channel} ${left[0]}` : channel;
-}
+const partsNotSaved = (channel: string, title: string, err: unknown, sent: Sent): Unsaved =>
+  (err instanceof Unknown ? [] : sent.left).map((field) => undone('saved', `${channel} ${field}`, err, undefined, { [channel]: title }, { ...sent, left: [field] })).reduce<Unsaved | null>(withMore, null) ??
+  undone('saved', channel, err, undefined, { [channel]: title }, sent);
 
 function ChannelDialog({
   server,
@@ -1688,7 +1687,7 @@ function ChannelDialog({
         const channel = here.current ? title : (now.uid ?? title);
         const told = err instanceof Unknown ? new Unknown(`save ${channel}`, new Error(err.why)) : err;
         if (here.current) setStatus(messageOf(told));
-        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', whatNotSaved(channel, Object.keys(edit), err), told, undefined, { [channel]: title }, { n: pressed.n, fields: Object.keys(edit), left: fieldsNotSaved(Object.keys(edit), err) }));
+        else if (same() && !(err instanceof Overtaken)) onUnsaved(partsNotSaved(channel, title, told, { n: pressed.n, fields: Object.keys(edit), left: fieldsNotSaved(Object.keys(edit), err) }));
       }
     setSending(false);
     return end.saved !== null;
