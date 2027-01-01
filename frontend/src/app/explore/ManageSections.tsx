@@ -2193,6 +2193,15 @@ function withLost(draft: ChannelDraft, sent: ChannelDraft, change: SeersChange |
   return { ...draft, lent: [], given: kept.filter((id) => !touched.includes(id) && draft.roles.includes(id)), touched };
 }
 
+function withTakeOffOver(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const item = channelOf(room.channels, draft);
+  if (!item || !draft.asksWho) return draft;
+  const kept = keptIds(room, item);
+  if (draft.was.roles.some((id) => kept.includes(id))) return draft;
+  const now = { ...draft, asksWho: undefined };
+  return draft.roles.length > 0 || draft.opened ? { ...now, closed: item.hidden } : withoutSeers(now, room, item);
+}
+
 function withNoneStored(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, draft);
   if (item && draft.asksWho) {
@@ -2892,7 +2901,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
     const isOut = saving?.draft.opening === draft.opening;
-    const next = isOut ? hiddenSince(stood, room, draftItem) : followed(besideTheirs(withPickOverAll(stood, room), room, draftItem), room);
+    const next = isOut ? hiddenSince(stood, room, draftItem) : followed(besideTheirs(withPickOverAll(withTakeOffOver(stood, room), room), room, draftItem), room);
     const isSent = next.picked?.seers !== undefined && ((isOut && saving.draft.picked?.seers !== undefined) || next.isSent === true);
     const isOver = next.cleared !== undefined && !next.picked?.seers && keptIds(room, draftItem).length > 0;
     if (next !== draft || isOver || isSent !== (draft.isSent === true)) setDraft({ ...next, isSent, ...(isOver && { cleared: undefined }) });
