@@ -15423,3 +15423,114 @@ for (const [what, starts] of [
       await pass(50)
       assert.deepEqual([puts, has('channel-name')], [[], since < 500])
     })
+
+const GONE: [string, () => void][] = [
+  ['the channels tab goes with the power', () => {
+    room = { ...room, perms: { ...room.perms, channels: false }, channels: room.channels.map((one) => ({ ...one, can_edit: false, can_delete: false })) } as never
+  }],
+  ['the hidden channel leaves the room with the power', () => {
+    room = { ...room, perms: { ...room.perms, channels: false }, channels: room.channels.filter((one) => one.name !== 'one').map((one) => ({ ...one, can_edit: true, can_delete: true })) } as never
+  }]
+]
+const UNSAVED_PICKS: [string, () => Promise<unknown>, boolean][] = [
+  ['settings ask who sees it', () => askedOverEveryone(), true],
+  ['a role waits', () => roleWaits(), true],
+  ['a saved role got no answer', async () => {
+    await openOne()
+    await press('channel-role-red')
+    await saveLost('roles', noLink)
+  }, true],
+  ['a role that waited is on the channel again', async () => {
+    await roleWaits()
+    await elsewhere({ roles: ['green', 'blue'] })
+  }, false],
+  ['a role was lit and never saved', async () => {
+    await openOne()
+    await press('channel-role-red')
+  }, false]
+]
+for (const [how, goes] of GONE)
+  for (const [what, starts, isTold] of UNSAVED_PICKS)
+    test(`${isTold ? 'a notice names the channel' : 'nothing is told'} when ${how} while ${what}`, async () => {
+      await starts()
+      goes()
+      heard({ what: 'seers' })
+      await pass(1000)
+      assert.equal(has('channel-name'), false)
+      assert.deepEqual([stage.shown, isTold ? whats.at(-1) : null], isTold ? [['group-action-error: not saved: not allowed'], '#one visibility'] : [[], null])
+    })
+
+for (const kept of [[], ['red']])
+  test(`the notice names the channel of the list that waits when the hidden channel leaves the room with the power and ${kept.length > 0 ? 'a channel kept to the same role' : 'another channel'} is open by then`, async () => {
+    if (kept.length > 0) room = { ...room, roles: room.roles.map((one) => (one.id === 'red' ? { ...one, channels: ['two'] } : one)) } as never
+    await openOne()
+    slow = /^PUT /
+    await nameAndSave('news')
+    await press('channel-role-red')
+    await submit('channel-name')
+    await press('channel-cancel')
+    await press('channel-open-two')
+    GONE[1]![1]()
+    heard({ what: 'seers' })
+    await pass(1000)
+    await answerAll()
+    assert.deepEqual([rolePuts(), stage.shown, whats.at(-1)], [[], ['group-action-error: not saved: not allowed'], '#one visibility'])
+  })
+
+for (const [how, goes] of GONE) {
+  const isGone = async () => {
+    goes()
+    heard({ what: 'seers' })
+    await pass(1000)
+  }
+
+  test(`one notice names the channel when ${how} while a name saved beside a waiting role is out`, async () => {
+    await roleWaits()
+    slow = /^PUT /
+    await nameAndSave('news')
+    await isGone()
+    assert.deepEqual([stage.shown, whats.at(-1)], [['group-action-error: not saved: not allowed'], '#one visibility'])
+    await answerAll()
+    assert.deepEqual([puts, inWindow(), stage.shown.length], [['one "news"'], '', 1])
+  })
+
+  test(`a list told when ${how} is not told again with the cooldown beside it`, async () => {
+    await openOne()
+    await press('channel-role-red')
+    await saveLost('roles', noLink)
+    slow = /cooldown/
+    await press('channel-cooldown-15')
+    lost = [/roles$/, () => says(403, { error: 'not allowed' })]
+    await submit('channel-name')
+    await pass(50)
+    await isGone()
+    const first = whats.at(-1)
+    lost = [/cooldown/, () => says(403, { error: 'not allowed' })]
+    await answerAll()
+    lost = null
+    notice.close?.()
+    await settle()
+    assert.deepEqual([first, whats.at(-1)], ['#one visibility', '#one cooldown'])
+  })
+
+  for (const [ends, answer, why] of [
+    ['stored', null, null],
+    ['refused', () => says(403, { error: 'not allowed' }), 'not allowed'],
+    ['lost', noLink, 'could not reach the server']
+  ] as const)
+    test(`a list on its way when ${how} is told by its own end, ${ends}`, async () => {
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await submit('channel-name')
+      await isGone()
+      assert.deepEqual(stage.shown, [])
+      lost = answer && [/roles$/, answer]
+      await answerAll()
+      await pass(1000)
+      lost = null
+      const says = ends === 'lost' && how.startsWith('the hidden') ? 'not allowed' : why
+      assert.deepEqual([inWindow(), stage.shown], ['', why === null ? [] : [`group-action-error: not saved: ${says}`]])
+      if (why !== null) assert.equal(whats.at(-1), '#one visibility')
+    })
+}
