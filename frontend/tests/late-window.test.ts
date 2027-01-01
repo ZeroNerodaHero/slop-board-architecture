@@ -5233,18 +5233,15 @@ for (const by of ['the keys', 'the button']) {
   const numbered = (save_seq: number) => {
     room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
   }
-  const addStillOut = async (hidden = true, save_seq?: number, isGivenUp = false, adds = ['green']) => {
-    withThree({ roles: ['red', 'blue'] })
-    if (adds.includes('yellow')) room = { ...room, roles: [...room.roles, role('yellow')] }
-    if (save_seq !== undefined) numbered(save_seq)
-    await openOne()
-    await press('channel-role-red')
-    for (const id of adds) await press(`channel-role-${id}`)
+  const losesRound = async (adds: string[], hidden: boolean, isGivenUp = false) => {
+    const taps = async () => {
+      for (const id of ['red', ...adds]) await press(`channel-role-${id}`)
+    }
+    await taps()
     await elsewhere({ roles: [], hidden })
     slow = /^PUT /
     await save()
-    await press('channel-role-red')
-    for (const id of adds) await press(`channel-role-${id}`)
+    await taps()
     await save()
     if (isGivenUp) globalThis.dispatchEvent(new Event('pagehide'))
     else {
@@ -5259,6 +5256,17 @@ for (const by of ['the keys', 'the button']) {
     lost = null
     slow = null
     assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [[!hidden, false, false, false], lostBefore, hidden])
+  }
+  const addStillOut = async (hidden = true, save_seq?: number, isGivenUp = false, adds = ['green']) => {
+    withThree({ roles: ['red', 'blue'] })
+    if (adds.includes('yellow')) room = { ...room, roles: [...room.roles, role('yellow')] }
+    if (save_seq !== undefined) numbered(save_seq)
+    await openOne()
+    await losesRound(adds, hidden, isGivenUp)
+  }
+  const roleDeleted = async (id: string) => {
+    room = { ...room, roles: room.roles.filter((one) => one.id !== id) }
+    await elsewhere({ roles: [] })
   }
   const PICK_ONE = 'channel visibility not saved: pick everyone or a role'
 
@@ -5971,8 +5979,7 @@ for (const by of ['the keys', 'the button']) {
   for (const ticksFirst of [false, true])
     test(`the line of a lost save of two roles goes when one of them is deleted, and everyone pressed then ${ticksFirst ? 'after another role is sent over a role another owner gives' : 'changes nothing and the role another owner gives lights'}, saved by ${by}`, async () => {
       await addStillOut(false, 7, false, ['green', 'yellow'])
-      room = { ...room, roles: room.roles.filter((one) => one.id !== 'yellow') }
-      await elsewhere({ roles: [] })
+      await roleDeleted('yellow')
       assert.deepEqual([allLit(), inWindow()], [only('everyone'), ''])
       if (ticksFirst) await press('channel-role-blue')
       await press('channel-seers-everyone')
@@ -5989,6 +5996,23 @@ for (const by of ['the keys', 'the button']) {
       await pass(1000)
       assert.deepEqual(stage.shown, [])
     })
+
+  test(`everyone pressed stays a pick while a lost save that adds a role can still land, also when a role of another lost save is deleted, saved by ${by}`, async () => {
+    await addStillOut(false)
+    room = { ...room, roles: [...room.roles, role('yellow')] }
+    await elsewhere({ roles: ['red', 'blue'] })
+    await losesRound(['green', 'yellow'], false)
+    await roleDeleted('yellow')
+    assert.deepEqual([allLit(), inWindow()], [only('everyone'), lostBefore])
+    await press('channel-seers-everyone')
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual([allLit(), inWindow()], [only('everyone'), here(lostBefore)])
+    storing = true
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([rolePuts(), rolesKept(), allLit(), inWindow()], [['one/roles []'], [], by === 'the keys' && only('everyone'), ''])
+  })
 
   for (const [why, answer] of NO_ANSWER)
     test(`the line of a role ticked in a save that ended with ${why}, and unticked, stays when another owner opens the channel, and is told when settings are closed, saved by ${by}`, async () => {
