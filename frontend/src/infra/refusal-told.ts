@@ -268,7 +268,7 @@ export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
   return withoutOver(now, over);
 }
 
-export function retitled(unsaved: Unsaved, titles: Titles): Unsaved {
+function retitled(unsaved: Unsaved, titles: Titles): Unsaved {
   const { of } = unsaved;
   const isNew = ([channel, title]: [string, string]) => Object.hasOwn(titles, channel) && titles[channel] !== title;
   return of && Object.entries(of).some(isNew) ? { ...unsaved, of: Object.fromEntries(Object.entries(of).map(([channel, title]) => [channel, titles[channel] ?? title])) } : unsaved;
@@ -282,6 +282,33 @@ export function toldNow(now: Told, titles: Titles): Told {
     ...(form && { form: { ...form, unsaved: retitled(form.unsaved, titles) } }),
     ...(parts && { parts: parts.map((one) => retitled(one, titles)) })
   };
+}
+
+const channelOf = (part: string): string => part.split(' ')[0] ?? '';
+
+export const NO_NAMES: Titles = {};
+
+export function namesUp(kept: Titles, drawn: Unsaved | null, titles: Titles): Titles {
+  if (!drawn) return NO_NAMES;
+  const { of = {}, named: whole = [], undone: presses = [] } = named(drawn);
+  const parts = [...Object.keys(of), ...whole, ...presses.map(({ what = '' }) => what)];
+  const news = parts.filter((part) => Object.hasOwn(of, channelOf(part)) && !Object.hasOwn(kept, part));
+  return news.length === 0 ? kept : { ...kept, ...Object.fromEntries(news.map((part) => [part, titles[channelOf(part)] ?? of[channelOf(part)] ?? ''])) };
+}
+
+export function withNames(drawn: Unsaved, kept: Titles): Unsaved {
+  const { of: told, named, undone: presses } = drawn;
+  if (!told) return drawn;
+  const of: Titles = Object.fromEntries(Object.entries(told).map(([channel, title]) => [channel, kept[channel] ?? title]));
+  const own = (part: string): string => {
+    const channel = channelOf(part);
+    const title = kept[part];
+    if (title === undefined || title === of[channel]) return part;
+    const key = `${channel}@${part.slice(channel.length + 1)}`.replaceAll(' ', '-');
+    of[key] = title;
+    return key + part.slice(channel.length);
+  };
+  return { ...drawn, of, ...(named && { named: named.map(own) }), ...(presses && { undone: presses.map((one) => ({ ...one, ...(one.what && { what: own(one.what) }) })) }) };
 }
 
 export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {
