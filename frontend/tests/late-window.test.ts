@@ -6165,24 +6165,29 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual(stage.shown, [])
   })
 
-  test(`a lost list of roles picked after everyone is told no more once another owner deleted the role the channel was kept to and opened it, heard in one read, saved by ${by}`, async () => {
-    await pickedAfterEveryone(7)
+  const redGoneAndOpen = async (reads: string) => {
     room = { ...room, roles: room.roles.filter((role) => role.id !== 'red') }
+    if (reads === IN_TWO) await elsewhere({ roles: [], hidden: true })
     numbered(8)
     await elsewhere({ roles: [], hidden: false })
-    puts.length = 0
-    await savesBeside('alone')
-    assert.deepEqual([rolePuts(), inWindow()], [[], ''])
-    await shut()
-    await pass(1000)
-    assert.deepEqual(stage.shown, [])
-  })
+  }
+  const IN_TWO = 'two reads, hidden and then open'
+  for (const reads of ['one read', IN_TWO])
+    for (const how of reads === IN_TWO ? ['alone', 'in turn', 'at once'] : ['alone'])
+      test(`the line of a lost list of roles picked after everyone stays once the role the channel was kept to is deleted and the channel is open, heard in ${reads}, which her own everyone without an answer can have done, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, saved by ${by}`, async () => {
+        await pickedAfterEveryone(7)
+        await redGoneAndOpen(reads)
+        puts.length = 0
+        await savesBeside(how)
+        assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
+        assert.deepEqual(await closesTold(), [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']])
+      })
 
   for (const how of ['alone', 'in turn', 'at once'])
-    for (const isHers of [true, false])
-      test(`the line of a lost list of roles picked after everyone ${isHers ? 'stays when the channel is read open at a higher number, which her own everyone without an answer can have done' : 'goes when another owner keeps the channel to another role first and opens it then'}, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, saved by ${by}`, async () => {
+    for (const isFirst of [true, false])
+      test(`the line of a lost list of roles picked after everyone stays ${isFirst ? 'when the channel is read open at a higher number' : 'when another owner keeps the channel to another role first and it is read open then'}, which her own everyone without an answer can have done, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, saved by ${by}`, async () => {
         await pickedAfterEveryone(7)
-        if (!isHers) {
+        if (!isFirst) {
           numbered(8)
           await elsewhere({ roles: ['green'] })
         }
@@ -6190,12 +6195,77 @@ for (const by of ['the keys', 'the button']) {
         await elsewhere({ roles: [] })
         puts.length = 0
         await savesBeside(how)
-        assert.deepEqual([rolePuts(), inWindow()], [[], isHers ? here(lostBefore) : ''])
-        whats.length = 0
-        await shut()
-        await pass(1000)
-        assert.deepEqual([stage.shown, whats], isHers ? [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']] : [[], []])
+        assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
+        assert.deepEqual(await closesTold(), [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']])
       })
+
+  for (const opens of ['read open', 'kept to another role first and open then', `open in ${IN_TWO}`])
+    for (const savesFirst of [false, true]) {
+      if (savesFirst && by === 'the button' && !opens.endsWith(IN_TWO)) continue
+      test(`a lost list of roles picked after everyone and taken back stays dark when it lands in a channel ${opens}${savesFirst ? ', also after a save of nothing' : ''}, and her next save sends everyone, saved by ${by}`, async () => {
+        await pickedAfterEveryone(7)
+        if (opens.endsWith(IN_TWO)) await redGoneAndOpen(IN_TWO)
+        else {
+          if (opens !== 'read open') await elsewhere({ roles: ['green'] })
+          numbered(9)
+          await elsewhere({ roles: [] })
+        }
+        if (savesFirst) await savesNothing()
+        numbered(10)
+        await elsewhere({ roles: ['blue'] })
+        assert.deepEqual(lit('seers-everyone', 'role-blue', 'role-green'), [true, false, false])
+        puts.length = 0
+        storing = true
+        await save()
+        await pass(1000)
+        assert.deepEqual([rolePuts(), rolesKept(), inWindow()], [['one/roles []'], [], ''])
+      })
+    }
+
+  for (const greenFirst of [false, true])
+    test(`the form opened again after two lost lists stays open with the line when the first of them is stored${greenFirst ? " beside another owner's role" : ''} and the name is answered, until the later one is stored too, saved by ${by}`, async () => {
+      const kept = async (name: string, ...roles: string[]) => {
+        room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: roles.includes(one.id) ? [name] : [] })) } as never
+        heard({ what: 'seers' })
+        await pass(300)
+      }
+      const theirs = greenFirst ? ['green'] : []
+      withThree({ roles: [] })
+      numbered(7)
+      await openOne()
+      slow = /^PUT /
+      for (const id of ['red', 'blue']) {
+        await press(`channel-role-${id}`)
+        await saveKey()
+      }
+      lost = [/^PUT /, () => says(503, { error: 'database error' })]
+      waits.splice(0, 1)[0]!.go()
+      await pass(1500)
+      await answerAll()
+      await pass(1500)
+      lost = null
+      slow = null
+      const line = 'channel visibility not saved: database error'
+      assert.deepEqual([allLit(), inWindow()], [only('red', 'blue'), line])
+      await press('channel-cancel')
+      await press('channel-open-one')
+      slow = /^PUT |^PATCH /
+      type('channel-name', 'news')
+      await save()
+      await pass(300)
+      numbered(8)
+      await kept('one', ...(greenFirst ? theirs : ['red']))
+      await kept('news', ...(greenFirst ? theirs : ['red']))
+      await answerAll()
+      await pass(1000)
+      slow = null
+      numbered(9)
+      await kept('news', ...theirs, 'red')
+      assert.deepEqual([allLit(), inWindow()], [only('red', ...theirs), line])
+      numbered(10)
+      await kept('news', ...theirs, 'red', 'blue')
+      assert.deepEqual([allLit(), inWindow()], [only('red', 'blue', ...theirs), ''])
+    })
 
   test(`everyone is sent again over a lost list of roles picked after it while the channel is kept to a role, saved by ${by}`, async () => {
     await pickedAfterEveryone()
