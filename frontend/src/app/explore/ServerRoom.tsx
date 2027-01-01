@@ -69,6 +69,7 @@ import {
   groupWords,
   homeChannel,
   isVoice,
+  LEFT_WORDS,
   leftOf,
   leftUnwritten,
   messageOf,
@@ -1484,16 +1485,17 @@ function ChannelDialog({
   const [base, setBase] = useState(() => shownOf(editing));
   const [refused, setRefused] = useState<{ typed: Typing; asked: number } | null>(null);
   const [typed, setTyped] = useState<Typing>({ name: 0, about: 0 });
+  const [isTold, setTold] = useState(false);
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
   const nameOwed = () => editing !== undefined && (clean !== base.name || (typed.name > 0 && mayStillLand([server, editing.uid ?? base.name], 'name', clean)));
   const renamed = nameOwed();
   const reworded = editing !== undefined && about.trim() !== base.about;
-  const ok = clean !== '' && (!editing || renamed || reworded);
+  const ok = clean !== '' && (!editing || renamed || reworded || isTold);
   const voice = editing ? isVoice(editing) : kind === 'voice';
   const id = editing ? 'channel-edit' : voice ? 'voice-make' : 'channel-make';
-  const submitRef = useSaveShortcut({ dirty: renamed || reworded, busy: sending, enabled: editing !== undefined, press: false, save: saveEdit });
+  const submitRef = useSaveShortcut({ dirty: renamed || reworded || isTold, busy: sending, enabled: editing !== undefined, press: false, save: saveEdit });
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -1511,6 +1513,7 @@ function ChannelDialog({
   const show = (field: keyof Typing, value: string) => (field === 'name' ? setName : setAbout)(value);
   const type = (field: keyof Typing, value: string) => {
     show(field, value);
+    setTold(false);
     setTyped((now) => ({ ...now, [field]: now[field] + 1 }));
   };
   const settle = (fields: (keyof Typing)[], at: Typing) => setTyped((now) => fields.reduce((next, field) => (now[field] === at[field] ? { ...next, [field]: 0 } : next), now));
@@ -1547,8 +1550,11 @@ function ChannelDialog({
     }
     const isRenamed = nameOwed();
     if (!isRenamed && !reworded) {
-      if (!own || own.name === clean) return true;
+      if (isTold) close();
+      if (isTold || !own || own.name === clean) return true;
       settle(['name'], typed);
+      setTold(true);
+      setStatus(`channel name not saved: ${LEFT_WORDS}`);
       return false;
     }
     setSending(true);
