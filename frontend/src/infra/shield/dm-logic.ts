@@ -9,7 +9,7 @@ export const PLACEHOLDER: Record<Exclude<SealedState, 'ok'>, string> = {
   nokey: '🔒 sent for an older key'
 };
 
-export const GROUP_NOKEY = '🔒 sent before you joined';
+export const GROUP_NOKEY = '🔒 waiting for the key';
 
 export const TAP_TO_UNLOCK = '🔒 locked. tap to unlock';
 
