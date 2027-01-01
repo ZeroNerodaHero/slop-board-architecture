@@ -2,7 +2,7 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, channelChanged, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, statusOf, textInPieces } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
-import { accountAtom, idOfThisLogin, mayRecover, meAtom, openAuthDialog, signOutIfGone, untilViewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, idOfThisLogin, mayRecover, meAtom, onNobody, openAuthDialog, signOutIfGone, surelyNobody, untilViewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import type { LineSpot } from '@/infra/keep-place';
 import { chatErrorAction } from '@/infra/session-check';
@@ -31,7 +31,7 @@ import { type Lines, linesCovered } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nextTurn, placeKept, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nameNow, nextTurn, placeKept, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
 import { boxCloses, boxOpens, closedWordsSent, readBoxes, type TypedWords } from '@/infra/reload-words';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
@@ -243,7 +243,7 @@ interface Pressed extends Marked {
   due: boolean;
 }
 
-interface Parked extends Pick<Pressed, 'who' | 'channel' | 'turn' | 'text' | 'reply'> {
+interface Parked extends Pick<Pressed, 'who' | 'channel' | 'uid' | 'turn' | 'text' | 'reply'> {
   held: Attached;
 }
 
@@ -539,7 +539,8 @@ export class ChatRoom {
       }),
       store.sub(leftVoicesAtom, () => {
         if (!this.voiceWaits()) this.refillSoon();
-      })
+      }),
+      store.sub(shieldStateAtom, () => this.takeParked())
     ];
     return () => offs.forEach((off) => off());
   }
@@ -618,11 +619,13 @@ export class ChatRoom {
 
   private close() {
     boxCloses(this.key, this.typedWords());
+    this.unbox();
+    this.park();
+    this.unpark();
+    if (this.outside()) this.dropParked();
     this.openToAll = null;
     this.outsider = null;
     this.wasTyped = [];
-    this.unbox();
-    this.unpark(store.get(meAtom) ?? null);
     for (const out of this.carried) out.topic ??= acquireTopic(this.every);
     this.hangUp();
     this.unwatch?.();
@@ -663,7 +666,11 @@ export class ChatRoom {
       shownServer = null;
       store.set(chatChannelAtom, '');
     }
-    if (rooms.get(this.key) === this && this.carried.length === 0) rooms.delete(this.key);
+    this.forgetEmpty();
+  }
+
+  private forgetEmpty() {
+    if (this.joins.size === 0 && !this.leaving && this.carried.length === 0 && this.parked.length === 0 && rooms.get(this.key) === this) rooms.delete(this.key);
   }
 
   private withoutLifted(typed: string, edit?: Edit): string {
@@ -1507,7 +1514,7 @@ export class ChatRoom {
     if (this.me !== known) {
       if (!this.onlyRenamed()) this.unbox();
       if (this.account !== store.get(accountAtom)) this.relock();
-      this.unpark(null);
+      this.unpark();
       this.unchecked = undefined;
       this.dropDoubts();
       this.hiding.clear();
@@ -2050,15 +2057,7 @@ export class ChatRoom {
   private refill() {
     if (this.pressed || this.recording || !this.channel || this.joins.size === 0 || !store.get(this.emptyAtom)) return;
     const me = store.get(meAtom);
-    const own = this.parked.find((one) => one.who === me && one.channel === this.channel);
-    if (own) {
-      this.parked = this.parked.filter((one) => one !== own);
-      this.attach.put(own.held);
-      store.set(this.draftAtom, own.text);
-      store.set(this.replyAtom, own.reply);
-      return;
-    }
-    if (this.voiceWaits()) return;
+    if (this.takeParked() || this.voiceWaits()) return;
     const here = this.placeOf(this.channel);
     const line = takeFailed((one) => one.who === me && one.place === here);
     if (!line) return;
@@ -2072,6 +2071,19 @@ export class ChatRoom {
     this.attach.put(line);
     this.back = line;
     keepKey(this.key, signOf(line.who, line.place, this.box()), line.key);
+  }
+
+  private takeParked(): boolean {
+    if (this.pressed || this.recording || !this.channel || this.joins.size === 0 || !store.get(this.emptyAtom)) return false;
+    if (this.seal && store.get(shieldStateAtom) !== 'ready') return false;
+    const me = store.get(meAtom);
+    const own = this.parked.find((one) => one.who === me && one.channel === this.channel);
+    if (!own) return false;
+    this.parked = this.parked.filter((one) => one !== own);
+    this.attach.put(own.held);
+    store.set(this.draftAtom, own.text);
+    store.set(this.replyAtom, own.reply);
+    return true;
   }
 
   private unbox() {
@@ -2125,19 +2137,51 @@ export class ChatRoom {
 
   private park() {
     const who = this.me;
+    if (!this.channel || typeof who !== 'string' || store.get(this.emptyAtom)) return;
     const { text, reply, ...attached } = this.box();
-    if (!this.channel || typeof who !== 'string' || (!text && !anyAttached(attached))) return;
+    const uid = this.uids.get(this.channel);
     const held = this.attach.carry(new Set(attachedKeys(attached)));
     this.emptyBox();
-    this.parked.push({ who, channel: this.channel, turn: nextTurn(), text, reply, held });
+    this.parked.push({ who, channel: this.channel, uid, turn: nextTurn(), text, reply, held });
+    if (!uid && this.uids.size > 0) this.dropParked((one) => one.channel === this.channel);
   }
 
-  private unpark(dropFor: string | null) {
-    for (const { who, channel, turn, text, reply, held } of this.parked.splice(0)) {
+  private isMine({ who, turn }: Parked): boolean {
+    const me = store.get(meAtom);
+    return !!me && nameNow(who, turn) === me;
+  }
+
+  private unpark() {
+    const me = store.get(meAtom) ?? '';
+    for (const one of this.parked.splice(0)) {
+      if (this.isMine(one)) {
+        this.parked.push({ ...one, who: me, turn: nextTurn() });
+        continue;
+      }
+      const { who, channel, uid, turn, text, reply, held } = one;
       this.attach.drop(held);
-      if (who === dropFor) releaseAttached(held);
-      else keepFailed({ text, reply, ...settledAttached(held), who, place: this.placeOf(channel), uid: this.uids.get(channel), turn, key: crypto.randomUUID(), after: null });
+      keepFailed({ text, reply, ...settledAttached(held), who, place: this.placeOf(channel), uid, turn, key: crypto.randomUUID(), after: null });
     }
+  }
+
+  private dropParked(which: (one: Parked) => boolean = () => true) {
+    const gone = this.parked.filter(which);
+    if (gone.length === 0) return;
+    this.parked = this.parked.filter((one) => !gone.includes(one));
+    for (const { held } of gone) {
+      this.attach.drop(held);
+      releaseAttached(held);
+    }
+    this.forgetEmpty();
+  }
+
+  dropOthers() {
+    if (this.joins.size === 0 && !this.leaving) this.dropParked((one) => !this.isMine(one));
+  }
+
+  leftGroup() {
+    this.maySay(false);
+    this.dropParked((one) => this.isMine(one));
   }
 
   showChannel(next: string) {
@@ -2284,6 +2328,7 @@ export class ChatRoom {
   }
 
   dropChannel(name: string) {
+    this.dropParked((one) => one.channel === name);
     this.tails.delete(name);
     this.unheld.delete(name);
     this.newestAsks.delete(name);
@@ -2317,9 +2362,12 @@ export class ChatRoom {
     }
   }
 
-  putKept(channels: { name: string; uid?: string }[]) {
+  putKept(channels: { name: string; uid?: string }[], maySay: boolean) {
     const nameOf = (uid?: string) => channels.find((one) => uid && one.uid === uid)?.name;
     for (const out of this.carried) out.channel = nameOf(out.uid) ?? out.channel;
+    const there = (one: Parked) => (one.uid ? nameOf(one.uid) : channels.find(({ name }) => name === one.channel)?.name);
+    this.dropParked((one) => this.isMine(one) && (!maySay || !there(one)));
+    for (const one of this.parked) one.channel = there(one) ?? one.channel;
     placeKept((uid) => {
       const name = nameOf(uid);
       return name && this.placeOf(name);
@@ -2934,6 +2982,12 @@ export function refaceLines(name: string, avatar: number | null) {
 store.sub(shieldLocksAtom, () => {
   for (const room of rooms.values()) room.relock();
 });
+
+const dropLeftBoxes = () => {
+  if (store.get(meAtom) || surelyNobody()) for (const room of rooms.values()) room.dropOthers();
+};
+store.sub(accountAtom, dropLeftBoxes);
+onNobody(dropLeftBoxes);
 
 export function findServerChat(server: string): ChatRoom | undefined {
   return rooms.get(chatRoomKey(server));
