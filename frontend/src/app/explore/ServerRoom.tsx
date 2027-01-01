@@ -149,6 +149,7 @@ import {
   tellEnd,
   tellPageError,
   withError,
+  withoutOwn,
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
@@ -2309,7 +2310,7 @@ function ManageDialog({
 
   const tell: Tell = (next) => {
     if (next === null) return hush();
-    if (next.over) return setTold((now) => withoutUnsaved(now, next, phone));
+    if (next.over) return setTold((now) => (next.whats.length === 0 ? withoutOwn(now, next.of ?? {}, form.current) : withoutUnsaved(now, next, phone)));
     if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const open = form.current;
     const sights = { line: lineInSight(line.current), form: lineInSight(formLine.current, line.current?.parentElement) };

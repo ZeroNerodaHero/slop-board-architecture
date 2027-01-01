@@ -14384,6 +14384,31 @@ for (const by of ['the keys', 'the button'] as const)
       assert.deepEqual([keptNow(), isHiddenNow(), inWindow()], [{ 'only looks': ['red'], 'presses everyone': [], 'adds blue': ['blue', 'red'] }[then], false, ''])
     })
 
+for (const by of ['the keys', 'the button'] as const)
+  for (const own of [false, true])
+    test(`settings: a save that has nothing to send and finds no other one out leaves the line of another channel${own ? ' and ends the one of its own' : ''}, saved by ${by}`, async () => {
+      await openOne()
+      if (own) {
+        lost = [/one\/cooldown$/, () => says(403, { error: 'not allowed' })]
+        await pickAndSave('channel-cooldown-30')
+        await pass(300)
+      }
+      await press('channel-cancel')
+      await press('channel-open-two')
+      lost = [/two\/cooldown$/, () => says(403, { error: 'not allowed' })]
+      await pickAndSave('channel-cooldown-30')
+      await pass(300)
+      lost = null
+      await press('channel-cancel')
+      await press('channel-open-one')
+      const other = '#two cooldown not saved: not allowed'
+      const first = inWindow()
+      const before = puts.length
+      await (by === 'the keys' ? saveKey() : submit('channel-name'))
+      await pass(300)
+      assert.deepEqual([first.includes(other), inWindow(), inOpenForm(), puts.length - before], [true, other, '', 0])
+    })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
