@@ -246,3 +246,16 @@ test('words read in a form stay out of the notice of a later refusal, also when 
   const later = told.withUnsaved(withoutUnsaved(asked, asks, false), ofNews, null, away)
   assert.deepEqual([names(later), later.line.unsaved?.named], [['news cooldown'], ['music name', 'news cooldown']])
 })
+
+test('a reason two parts of a line share stays with the other part when one of them is over', () => {
+  const LOST = 'could not reach the server'
+  const both = { whats: ['channel visibility', 'channel name'], whys: [LOST], each: [LOST, LOST], alone: false, of: { music: '#music' } }
+  const over = { whats: ['channel visibility'], whys: [LOST], alone: false, of: { music: '#music' } }
+  const left = withoutUnsaved(withUnsaved(NOTHING_TOLD, both, true), over, false).line.unsaved
+  assert.deepEqual([left?.whats, left?.whys, left?.each], [['channel name'], [LOST], [LOST]])
+  const three = { ...both, whats: [...both.whats, 'channel cooldown'], whys: [LOST, 'not allowed'], each: [LOST, LOST, 'not allowed'] }
+  const two = withoutUnsaved(withUnsaved(NOTHING_TOLD, three, true), over, false).line.unsaved
+  assert.deepEqual([two?.whats, two?.whys, two?.each], [['channel name', 'channel cooldown'], [LOST, 'not allowed'], [LOST, 'not allowed']])
+  const last = withoutUnsaved(withUnsaved(NOTHING_TOLD, { ...both, each: [LOST, 'not allowed'], whys: [LOST, 'not allowed'] }, true), over, false).line.unsaved
+  assert.deepEqual([last?.whats, last?.whys], [['channel name'], ['not allowed']])
+})
