@@ -3336,6 +3336,102 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([...lit('seers-everyone'), ...shown()], [false, false, true, false])
   })
 
+  const pickAnew = async (...ids: string[]) => {
+    await press('channel-seers-everyone')
+    for (const id of ids) await press(`channel-role-${id}`)
+  }
+  for (const end of ['is stored', 'gets no answer', 'is refused'])
+    test(`everyone and then red and blue, saved after the second try ${end}, are all that is stored, saved by ${by}`, async () => {
+      withThree({ roles: ['blue', 'red'] })
+      await openOne()
+      await LEFT_TO_THEM[2]![2](save)
+      const held = waits.length
+      breaksOnce()
+      slow = null
+      for (const { go } of waits.splice(0, held)) go()
+      slow = /^PUT /
+      await pass(300)
+      await pickAnew('red', 'blue')
+      if (end === 'gets no answer') lost = [/^PUT /, noLink]
+      if (end === 'is refused') lost = [/^PUT /, () => says(403, { error: 'not allowed' })]
+      await answerAll()
+      lost = null
+      await pass(1000)
+      parts.length = 0
+      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), [false, true, true, false])
+      await save()
+      await pass(1000)
+      assert.deepEqual([[...seers.at(-1)!].sort(), [...parts.at(-1)!.add].sort(), parts.at(-1)!.remove, inWindow(), isDone()], [['blue', 'red'], ['blue', 'red'], ['green'], '', true])
+    })
+
+  for (const third of ['before it is lost', 'after it was lost'])
+    test(`everyone and then red pressed while the second try is out goes out as pressed when it is saved ${third}, saved by ${by}`, async () => {
+      withThree({ roles: ['blue', 'red'] })
+      await openOne()
+      await LEFT_TO_THEM[2]![2](save)
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      await pickAnew('red')
+      if (third === 'before it is lost') await save()
+      breaksOnce()
+      await answerAll()
+      await pass(1000)
+      if (third === 'after it was lost') await save()
+      await pass(1000)
+      assert.deepEqual([seers.at(-1), parts.at(-1)!.add, [...parts.at(-1)!.remove].sort(), inWindow(), isDone()], [['red'], ['red'], ['blue', 'green'], '', true])
+    })
+
+  for (const hides of [true, false])
+    test(`everyone and then the roles the form opened with are sent when another owner ${hides ? 'hid' : 'opened'} the channel, saved by ${by}`, async () => {
+      await repeatLost(['red', 'blue', 'green'], hides, () => pickAnew('red', 'blue', 'green'))
+      assert.deepEqual([shown(), lit('seers-everyone')], [[true, true, true], [false]])
+      await save()
+      await pass(1000)
+      assert.deepEqual([[...seers.at(-1)!].sort(), [...parts.at(-1)!.add].sort(), parts.at(-1)!.remove, isDone()], [['blue', 'green', 'red'], ['blue', 'green', 'red'], [], true])
+    })
+
+  for (const picks of [['red', 'blue'], ['red']])
+    for (const first of ['', 'everyone pressed before the save too, '])
+      for (const [end, heard] of [['', null], [', the lost try arrived', ['green', 'blue']], [', the first save arrived late', ['green']], [', all taken off by another owner but red', ['red']]] as const)
+        test(`everyone and then ${picks.join(' and ')} pressed while the second try is out is the whole pick${end}, ${first}saved by ${by}`, async () => {
+          const pick = async (ids: string[]) => {
+            await press('channel-seers-everyone')
+            for (const id of ids) await press(`channel-role-${id}`)
+          }
+          if (first) {
+            withThree({ roles: ['red', 'green'] })
+            await openOne()
+            slow = /^PUT /
+            await pick(['blue'])
+            await save()
+            await pick(['red', 'blue'])
+            await save()
+            breaksOnce()
+            const held = waits.splice(0)
+            slow = null
+            for (const { go } of held) go()
+            slow = /^PUT /
+            await pass(300)
+            await pick(picks)
+            lost = [/^PUT /, noLink]
+            await answerAll()
+            lost = null
+            await pass(1000)
+            parts.length = 0
+            puts.length = 0
+          } else await waitsAfterRepeat({ roles: ['blue', 'red'] }, 2, save, () => pick(picks))
+          assert.match(inWindow(), /^channel visibility not saved: /)
+          const lights = [false, true, picks.includes('blue'), false]
+          assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), lights)
+          if (heard) await elsewhere({ roles: [...heard] })
+          assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), lights)
+          await save()
+          await pass(1000)
+          const { add, remove } = parts.at(-1)!
+          assert.deepEqual([rolePuts().length, [...seers.at(-1)!].sort(), [...add].sort(), remove.includes('green'), remove.includes('blue'), inWindow(), isDone()], [1, [...picks].sort(), [...picks].sort(), true, !picks.includes('blue'), '', true])
+        })
+
   for (const when of ['before she presses it', 'after she pressed it'])
     test(`everyone pressed after a lost repeat opens the channel, also when another owner changed the roles ${when}, saved by ${by}`, async () => {
       await repeatLost(['red', 'blue', 'green'], false)
