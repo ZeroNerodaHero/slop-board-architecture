@@ -2028,6 +2028,17 @@ function withOpenAgain(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   return item && isRest && !inDoubt && isOpenToAll(room, item) ? settledOn({ ...now, opened: true, unhides: false, forAll: false }, item) : now;
 }
 
+function withAbove(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  const { roles, was, given = [] } = draft;
+  const above = room.roles.filter((role) => !reaches(room, role.perms)).map((role) => role.id);
+  if (draft.picked?.seers !== true || roles.length === 0 || above.length === 0) return draft;
+  const kept = keptIds(room, item).filter((id) => above.includes(id));
+  const isSame = (ids: string[]) => above.every((id) => ids.includes(id) === kept.includes(id));
+  if (isSame(roles) && isSame(was.roles)) return draft;
+  const onPage = (ids: string[]) => [...ids.filter((id) => !above.includes(id)), ...kept];
+  return { ...draft, roles: onPage(roles), was: { ...was, roles: onPage(was.roles) }, given: onPage(given) };
+}
+
 function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { was, tried } = draft;
   if (draft.picked?.seers !== true || (draft.onItsWay?.isPast && draft.roles.length === 0) || !isOpenToAll(room, item) || !tried.seers.includes('everyone') || (was.roles.length === 0 && !was.hidden && !draft.forAll)) return draft;
@@ -2614,7 +2625,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const lineOf = ({ uid, from }: ChannelDraft) => turnKey(server, `channel ${uid ?? from}`);
   const withPickOverAll = (now: ChannelDraft, here: GroupRoom): ChannelDraft => {
     const item = channelOf(here.channels, now);
-    return item ? withRoleAfterAll(now, here, item) : now;
+    return item ? withAbove(withRoleAfterAll(now, here, item), here, item) : now;
   };
   const withStood = (one: ChannelDraft): ChannelDraft => ({ ...settledOf(one), stood: stoodForAll.has(one.roles) });
   const titled = (held: ChannelDraft, item: Channel, title: string) => ({ [held.uid ?? channelTitle(item.name, item)]: title });

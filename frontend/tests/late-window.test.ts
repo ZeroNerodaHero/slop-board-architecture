@@ -3401,6 +3401,35 @@ for (const by of ['the keys', 'the button']) {
       })
 }
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  const aboveHer = (roles: string[]) => {
+    withThree({ roles: roles.filter((id) => id !== 'yellow') })
+    room = { ...room, mine: false, owner: false, perms: { ...room.perms, ban: false }, roles: [...room.roles.map((one) => ({ ...one, perms: { ...PERMS, ban: false } })), role('yellow')] } as never
+    byOther({ roles })
+  }
+  for (const starts of [[], ['red'], ['green', 'yellow']])
+  for (const [what, theirs, later] of [
+    ['gives it', ['red', 'yellow'], null],
+    ['gives it alone', ['yellow'], null],
+    ['gives it and takes it back', ['red', 'yellow'], ['red']]
+  ] as [string, string[], string[] | null][])
+    test(`a role above her is shown as it is stored and neither sent nor removed when another owner ${what} after she picked everyone and two roles in a channel kept to ${starts.join(' and ') || 'nobody'}, saved by ${by}`, async () => {
+      aboveHer(starts)
+      await openOne()
+      for (const id of ['seers-everyone', 'role-red', 'role-blue']) await press(`channel-${id}`)
+      await elsewhere({ roles: theirs })
+      if (later) await elsewhere({ roles: later })
+      assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-yellow'), propsAt('channel-role-yellow')['aria-disabled']], [[false, true, true, !later], true])
+      parts.length = 0
+      await save()
+      await pass(1000)
+      const { add, remove } = parts.at(-1)!
+      assert.deepEqual([add.includes('blue'), add.includes('yellow'), remove.includes('yellow'), parts.length, inWindow()], [true, false, false, 1, ''])
+      if (by === 'the keys') assert.deepEqual([lit('role-red', 'role-blue', 'role-yellow'), keys.save!.dirty], [[true, true, !later], false])
+    })
+}
+
 const LOST_REPEATS = [
   ['a role put in the place of the one she left', { roles: ['blue', 'red'] }, 2, 'blue', 'green'],
   ['a role beside hers in a hidden channel', { hidden: true }, 3, 'red', 'blue']
