@@ -8196,8 +8196,8 @@ test('channel window: the name the page shows is not sent once the older rename 
   await shutOne(SHUT.edit)
 })
 
-for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['the keys', saveKey]] as const)
-  test(`channel window: a save by ${how} that has nothing left to send stays open and shows the name somebody else gave`, async () => {
+for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['the keys', saveKey]] as const) {
+  const nothingLeft = async () => {
     await nameLate()
     await pressAgain('name', 'second')
     await shutOne(SHUT.edit)
@@ -8219,10 +8219,28 @@ for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['
     assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['news', false])
     await save()
     await pass(500)
-    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], true, []])
-    assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['garden', true])
-    await shutOne(SHUT.edit)
+    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], true, ['channel-edit-status: channel name not saved: changed somewhere else']])
+    assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled, keys.save!.dirty], ['garden', false, true])
+  }
+
+  test(`channel window: a save by ${how} that has nothing left to send stays open and shows the name somebody else gave`, async () => {
+    await nothingLeft()
+    await save()
+    await pass(500)
+    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], false, []])
   })
+
+  test(`channel window: a name typed again after a save by ${how} had nothing left to send is sent`, async () => {
+    await nothingLeft()
+    type('channel-edit-name', 'gardens')
+    type('channel-edit-name', 'garden')
+    assert.equal(propsAt('channel-edit-submit').disabled, true)
+    type('channel-edit-name', 'news')
+    await save()
+    await pass(500)
+    assert.deepEqual([windowSent().map(({ name }) => name), stage.shown], [['news'], []])
+  })
+}
 
 test('channel window: a rename without an answer that the page showed since is no reason to send the next name somebody else gave', async () => {
   await nameLate()
