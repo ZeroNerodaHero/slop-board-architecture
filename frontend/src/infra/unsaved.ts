@@ -87,11 +87,21 @@ function eachOf(unsaved: Unsaved): string[] | null {
   return each.length === parts.length ? each : null;
 }
 
-function eachTogether(now: Unsaved, next: Unsaved): string[] | null {
+const reasonsOf = (each: string[]): string[] => together(each.filter(Boolean), []);
+
+function eachTogether(now: Unsaved, next: Unsaved, of: Titles): { each: string[]; whys: string[] } | null {
   const [before, after] = [eachOf(now), eachOf(next)];
   if (!before || !after) return null;
-  const why = new Map([...partsOf(now).map((part, i) => [part, before[i] ?? ''] as const), ...partsOf(next).map((part, i) => [part, after[i] ?? ''] as const)]);
-  return [...why.values()];
+  const why = new Map(partsOf(now).map((part, i) => [part, before[i] ?? '']));
+  const kept: string[] = [];
+  partsOf(next).forEach((part, i) => {
+    const older = why.get(part);
+    if (older !== undefined && !Object.hasOwn(of, channelIn(part))) kept.push(older);
+    why.set(part, after[i] ?? '');
+  });
+  const each = [...why.values()];
+  const replaced = before.filter((one) => !each.includes(one) && !kept.includes(one));
+  return { each, whys: together(now.whys, next.whys).filter((one) => !replaced.includes(one)) };
 }
 
 export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
@@ -99,8 +109,8 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   const undone = [...(now.undone ?? []), ...(next.undone ?? [])];
   const of = (now.of ?? next.of) && { ...now.of, ...next.of };
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
-  const each = named && of && eachTogether(now, next);
-  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(each && { each }) };
+  const merged = named && of && eachTogether(now, next, of);
+  return { whats: together(now.whats, next.whats), whys: merged ? merged.whys : together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(merged && { each: merged.each }) };
 }
 
 export function namedByChannel(unsaved: Unsaved): Unsaved {
@@ -171,14 +181,14 @@ export function inPartOrder(unsaved: Unsaved): Unsaved {
   const isChannel = named ? Object.hasOwn(of, first) : first === 'channel' && Object.keys(of).length < 2;
   if (!isChannel || !areOfOne(parts)) return unsaved;
   const ofEach = each?.length === parts.length ? byPart(parts, each) : null;
-  const reasons = ofEach ? together(ofEach.filter(Boolean), whys) : byPart(parts, whys);
+  const reasons = ofEach ? reasonsOf(ofEach) : byPart(parts, whys);
   return { ...unsaved, whats: byPart(parts, whats), whys: reasons, ...(named && { named: byPart(parts, named) }), ...(ofEach && { each: ofEach }) };
 }
 
 export function partsTold(unsaved: Unsaved): { text: string; what: string } | null {
   const { of, named, each = [] } = unsaved;
   const parts = partsOf(unsaved);
-  if (!of || parts.length < 3 || each.length !== parts.length || new Set(each.filter(Boolean)).size < 2 || !areOfOne(parts)) return null;
+  if (!of || parts.length < 3 || each.length !== parts.length || reasonsOf(each).length < 2 || !areOfOne(parts)) return null;
   const { text, what } = partsText(parts, each);
   return { text, what: named ? titled(what, of) : what };
 }
