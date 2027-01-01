@@ -20,7 +20,7 @@ interface Out {
 interface Saves {
   stored: number;
   words?: string;
-  arriving?: { value?: string; isShown?: () => boolean; seen?: boolean };
+  arriving?: { value?: string; isShown?: () => boolean };
   out: Set<Out>;
   last: Map<number, Out>;
   mayLand: Map<number, Out>;
@@ -125,8 +125,7 @@ export function isOwnWord(at: string[], field: string, shown: string): boolean {
 export function shownAsStored(): void {
   for (const of of saves.values()) {
     const { mayLand, words, arriving } = of;
-    if (arriving?.isShown?.()) arriving.seen = true;
-    else if (arriving?.seen) of.arriving = undefined;
+    if (!arriving?.isShown?.()) of.arriving = undefined;
     const newer = [...mayLand.values()].filter(({ value, isShown }) => value !== words && isShown?.());
     const first = Math.min(...[...mayLand.values()].filter(({ value }) => newer.some((one) => one.value === value)).map(({ n }) => n));
     for (const [n, one] of mayLand) if (isLanded(one) || (newer.length > 0 && n < first)) mayLand.delete(n);
