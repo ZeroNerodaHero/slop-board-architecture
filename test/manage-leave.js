@@ -545,10 +545,16 @@ CASES['channel visibility: a role taken back in a hidden channel while its save 
   await it.press('#channel-save');
   it.at.slow = null;
   it.at.held.splice(0)[0]();
-  await it.page.locator('#group-manage-error').filter({ hasText: 'pick everyone or a role' }).first().waitFor({ timeout: 4000 }).catch(() => undefined);
+  const told = it.page.locator(`${it.phone ? 'dialog' : 'p'}#group-manage-error`, { hasText: 'pick everyone or a role' });
+  await told.waitFor({ state: 'visible', timeout: 4000 });
   await wait(200);
-  same([seers(), it.at.came.length, it.told.some((words) => words.includes('pick everyone or a role'))], [[false, ['r1']], 1, true], 'who sees it, the saves that came, and whether it is told');
-  same(await lit(), [], 'what is picked after it was told');
+  same([seers(), it.at.came.length, await told.isVisible()], [[false, ['r1']], 1, true], 'who sees it, the saves that came, and whether the words are in sight');
+  const mark = () => it.page.locator('#group-manage li[data-channel="music"] [aria-label^="only "]').getAttribute('aria-label', { timeout: 4000 });
+  same([await lit(), await mark()], [['channel-role-r1'], 'only helpers'], 'what is picked after it was told, and what its row reads');
+  if (it.phone) await it.press('dialog#group-manage-error button:text-is("ok")');
+  await it.press('#channel-cancel');
+  await it.page.locator('#channel-form').waitFor({ state: 'detached' });
+  same([await mark(), it.at.came.length], ['only helpers', 1], 'what the row reads after cancel, and the saves that came');
 };
 CASES['a late ban: older than the last read of the group it changes nothing, a newer one takes the member off the list'] = async (it) => {
   const { room } = it.at;
