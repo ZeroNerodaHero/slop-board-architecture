@@ -1616,6 +1616,8 @@ function takenBackIds(open: ChannelDraft, roles: string[]): string[] {
 
 const stillAsks = (open: ChannelDraft): boolean => (open.picked?.seers === 'shown' && open.tried.seers.length > 0) || (open.landed === true && open.picked?.seers === true && seersPicked(open) === 'hidden');
 
+const isMidQuestion = ({ picked, asked, tried }: ChannelDraft): boolean => picked?.seers === 'shown' || (asked === true && picked?.seers === true && tried.seers.length > 0);
+
 const isKeptByOthers = (open: ChannelDraft, room: GroupRoom): boolean => {
   const item = channelOf(room.channels, open);
   return item !== undefined && seersPicked(open) === 'hidden' && keptIds(room, item).length > 0 && seersOwed(open, room, item) === null;
@@ -2439,7 +2441,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const keepsName = draft.typed && (!draft.nameTouched || (draft.nameTouched === 'over a save' && isOwnWord(nameAt(room, draft), 'name', draftItem.name)));
     const isOver = !isOut && isUntickOver(draft, keptIds(room, draftItem));
     const held = isOver ? { ...settledOn(draft, draftItem), tried: { ...draft.tried, seers: [] } } : draft;
-    setDraft(untouchedChannel(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
+    setDraft(untouchedChannel(draft) && !isMidQuestion(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
