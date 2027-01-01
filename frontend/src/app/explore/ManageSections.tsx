@@ -3534,7 +3534,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const stored = channelOf(roomNow(room).channels, now);
       return now.picked?.seers === true && !open.picked?.seers && !(now.opened && now.roles.length === 0) && !(stored && seersPicked(now) === seersWord(keptIds(roomNow(room), stored), stored.hidden));
     };
-    const noted = (edit: (now: ChannelDraft) => ChannelDraft) => (now: ChannelDraft): ChannelDraft => withAddsIn(now, edit(now), [...(seers?.change?.add ?? []), ...takenAgain()]);
+    const noted = (edit: (now: ChannelDraft) => ChannelDraft) => (now: ChannelDraft): ChannelDraft => withAddsIn(now, edit(now), [...(seers?.change?.add ?? seers?.roles ?? []), ...takenAgain()]);
     const withLater = (now: ChannelDraft) => renewed(withPickOverAll({ ...now, saved: true }, roomNow(room)), roomNow(room));
     if (ends.some((end) => end.status === 'rejected')) {
       const isStored = (field: ChannelField) => isSent(field) && (field === 'seers' ? seersEnd : cooldownEnd).status === 'fulfilled' && !left.includes(field);

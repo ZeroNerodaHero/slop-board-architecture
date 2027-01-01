@@ -21279,6 +21279,47 @@ for (const by of ['the keys', 'the button'])
     })
 
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const mine of [['red'], ['red', 'blue']])
+    for (const gone of ['red', 'blue', 'green']) {
+      const isSpent = mine.includes(gone)
+      test(`a whole list of ${mine.join(' and ')} in doubt ${isSpent ? 'can no longer land' : 'can still land'} once ${gone} is deleted, so everyone pressed after it ${isSpent ? 'is nothing to save' : 'is sent'}, saved by ${by}`, async () => {
+        withThree({ roles: ['red'] })
+        await openOne()
+        await press('channel-seers-everyone')
+        slow = /^PUT /
+        await saveKey()
+        for (const id of mine) await press(`channel-role-${id}`)
+        await saveKey()
+        breaksOnce()
+        for (const { go } of waits.splice(0)) go()
+        await pass(300)
+        lost = [/^PUT /, noLink]
+        await answerAll()
+        lost = null
+        slow = null
+        assert.deepEqual([puts, parts], [['one/roles []', `one/roles ${JSON.stringify(mine)}`], []])
+        await mayOrder(false)
+        await roleDeleted(gone)
+        type('channel-name', 'news')
+        await saveKey()
+        await pass(1000)
+        await pageNamed('news', [])
+        await mayOrder(true)
+        await press('channel-seers-everyone')
+        assert.deepEqual([lit('seers-everyone'), keys.save!.dirty], [[true], !isSpent])
+        puts.length = 0
+        parts.length = 0
+        await save()
+        await pass(1000)
+        assert.deepEqual([puts, parts], isSpent ? [[], []] : [['news/roles []'], [undefined]])
+        assert.deepEqual([has('channel-name'), has('channel-name') && keys.save!.dirty], [by === 'the keys', false])
+      })
+    }
+}
+
+
 const UNSAVED_PICKS: [string, () => Promise<unknown>, boolean][] = [
   ['settings ask who sees it', () => askedOverEveryone(), true],
   ['a role waits', () => roleWaits(), true],
