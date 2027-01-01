@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 await import('./alias.ts');
-const { offPlace, resizedNow, rowOnScreen, shiftToStay } = await import('../src/infra/keep-place.ts');
+const { noteCut, offPlace, resizedNow, rowOnScreen, shiftToStay } = await import('../src/infra/keep-place.ts');
 
 const run = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ id: `${from + i}` }));
 const without = (lines: { id: string }[], from: number, to = from) => lines.filter(({ id }) => Number(id) < from || Number(id) > to);
@@ -34,6 +34,8 @@ function chat(rows: { id: string; top: number; bottom: number }[]) {
   const drawn = () => all;
   return {
     scrollTop: 500,
+    scrollHeight: 1000,
+    clientHeight: 100,
     getBoundingClientRect: () => ({ top: 10, bottom: 110, height: 100 }),
     querySelectorAll: drawn,
     querySelector: (at: string) => drawn().find(({ dataset }) => at.includes(`"${dataset.id}"`)) ?? null
@@ -81,11 +83,42 @@ test('the line of a jump counts as on screen by the place it is held at', () => 
   assert.equal(rowOnScreen(chat([{ id: 'c', top: 130, bottom: 150 }]), 'c'), null);
 });
 
-test('a list cut short at its end does not carry the line of a jump along, a scroll of the reader does', () => {
-  const el = chat(jumped);
-  const was = resizedNow(el, 0, 'top', rowOnScreen(el, 'c'));
-  const cut = Object.assign(chat([{ id: 'c', top: 147, bottom: 167 }]), { scrollTop: 393, scrollHeight: 493, clientHeight: 100 });
-  assert.equal(offPlace(cut, was), 107);
-  const turned = Object.assign(chat([{ id: 'c', top: 130, bottom: 150 }]), { scrollTop: 303, scrollHeight: 900, clientHeight: 100 });
-  assert.equal(offPlace(turned, was), 0);
+Object.assign(globalThis, { getComputedStyle: () => ({ transform: '' }), DOMMatrixReadOnly: class { m42 = 0; } });
+const becomes = (el: HTMLElement, scrollTop: number, scrollHeight: number, c: number) => Object.assign(el, chat([{ id: 'c', top: c, bottom: c + 20 }]), { scrollTop, scrollHeight });
+
+for (const [whose, held] of [['of a jump', 'c'], ['being read', null]] as const) {
+  const rests = () => {
+    const el = Object.assign(chat([{ id: 'c', top: 40, bottom: 60 }]), { scrollHeight: 650 });
+    return { el, was: resizedNow(el, 0, 'top', rowOnScreen(el, held)) };
+  };
+
+  test(`a list cut short at its end does not carry the line ${whose} along, a scroll of the reader does`, () => {
+    const cut = rests();
+    assert.equal(offPlace(becomes(cut.el, 350, 450, -10), cut.was), -50);
+    const turned = rests();
+    assert.equal(offPlace(becomes(turned.el, 400, 650, 140), turned.was), 0);
+  });
+
+  test(`a cut is known also when the list scrolls by itself before anybody looks, and a second cut is added to it: the line ${whose}`, () => {
+    const { el, was } = rests();
+    noteCut(becomes(el, 350, 450, -10));
+    becomes(el, 290, 450, 50);
+    Object.assign(el, { corrected: (el as unknown as { corrected: number }).corrected - 60 });
+    assert.equal(offPlace(el, was), 10);
+    assert.equal(offPlace(becomes(el, 200, 300, 0), was), -40);
+  });
+}
+
+test('a list pulled past its end and let go is no cut', () => {
+  const el = Object.assign(chat([{ id: 'c', top: 40, bottom: 60 }]), { scrollTop: 550, scrollHeight: 650 });
+  const was = resizedNow(el);
+  for (const scrollTop of [580, 570, 550]) noteCut(Object.assign(el, { scrollTop }));
+  assert.equal(offPlace(el, was), 0);
+});
+
+test('a line being read that the end of the list no longer carries is not owed', () => {
+  const el = Object.assign(chat([{ id: 'c', top: 40, bottom: 60 }]), { scrollHeight: 650 });
+  const was = resizedNow(el);
+  assert.equal(offPlace(becomes(el, 470, 570, 70), was), 0);
+  assert.equal(offPlace(becomes(el, 470, 590, 70), was), 20);
 });

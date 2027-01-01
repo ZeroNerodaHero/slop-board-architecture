@@ -21,6 +21,8 @@ function chat(margin = 18) {
   const row = { dataset: { id: 'read' }, getBoundingClientRect: () => ({ top: 582 + world.grown + world.margin - world.scroll + lifted() }) };
   const el = {
     corrected: 0,
+    scrollHeight: 9000,
+    clientHeight: 400,
     get scrollTop() {
       return world.scroll;
     },

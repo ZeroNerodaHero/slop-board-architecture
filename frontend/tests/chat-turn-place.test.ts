@@ -593,6 +593,72 @@ for (const by of [-23, 39])
     cardsGo()
   })
 
+const NEAR_END = 50
+const closesNearEnd = (steps: (close: (height: number) => void) => void) => {
+  const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
+  const comes = (n: number, embed: object | null) => act(() => talks.onWire({ type: 'embed', id: line(n).id, embed }, 'talk'))
+  const shown = [0, 1, 2]
+  shown.forEach((n) => comes(n, { url: 'https://a.example/', title: 'a page' }))
+  globalThis.opened = { from: 5, by: CARD * shown.length }
+  log().scrollTop = log().scrollHeight
+  scrolled()
+  readAt(log().scrollHeight - VIEW - NEAR_END)
+  assert.equal(gap(), NEAR_END)
+  steps((height) => {
+    comes(shown.shift()!, null)
+    globalThis.opened = { from: 5, by: globalThis.opened.by - height }
+    log().scrollTop = log().scrollTop
+  })
+  cardsRest()
+}
+
+test('previews that close above the screen near the newest line leave the line being read in place', () => {
+  closesNearEnd((close) => {
+    for (let i = 0; i < 3; i += 1) {
+      close(CARD)
+      measured()
+      draw(1 + i)
+    }
+  })
+  assert.equal(gap(), NEAR_END)
+  assert.equal(store.get(room.pausedAtom), true)
+  cardsGo()
+})
+
+test('a list that corrects itself right after the cut, before anybody looked, leaves the line being read in place', () => {
+  closesNearEnd((close) => {
+    close(CARD)
+    const el = log() as unknown as { steps?: () => void; corrected?: number; scrollTop: number }
+    el.steps?.()
+    const was = el.scrollTop
+    el.scrollTop -= 30
+    el.corrected = (el.corrected ?? 0) + el.scrollTop - was
+  })
+  assert.equal(gap(), NEAR_END)
+  cardsGo()
+})
+
+test('news of the end that comes of a cut does not pull the chat down, a reader who gets there goes on with it', () => {
+  closesNearEnd((close) => {
+    close(CARD)
+    act(() => globalThis.nearEnd(true))
+    assert.equal(store.get(room.pausedAtom), true, 'the cut is no way down')
+  })
+  act(() => globalThis.nearEnd(false))
+  assert.equal(gap(), NEAR_END)
+  assert.equal(store.get(room.pausedAtom), true)
+  closesNearEnd((close) => {
+    close(CARD)
+    measured()
+    draw(1)
+    log().scrollTop = log().scrollHeight
+    scrolled()
+    act(() => globalThis.nearEnd(true))
+  })
+  assert.equal(store.get(room.pausedAtom), false)
+  cardsGo()
+})
+
 test('previews that open one after another do not scroll the chat under a finger or a wheel, and are paid once it rests', () => {
   const row = new FakeElement('p')
   const hands = {

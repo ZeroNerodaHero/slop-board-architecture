@@ -80,7 +80,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, payResized, placeIn, type Resized, resizedNow, rowOnScreen, shiftToStay, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, noteCut, offPlace, payResized, placeIn, type Resized, resizedNow, rowOnScreen, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { fingerInGlide, forgetScroll, GLIDE_MS, glidesOn, handOn, keepFocus, noteScrollUp, pressing, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
@@ -977,18 +977,6 @@ const ChatLog = memo(function ChatLog({
     };
   }, [touch, repin, settle]);
 
-  const holdResized = useCallback((was: Resized, ends?: () => boolean) => {
-    const el = scroller.current;
-    const list = el?.querySelector<HTMLElement>(ROWS);
-    if (!el || !list) return;
-    unshift.current?.stop();
-    const running = holding.current;
-    running?.stop();
-    const byHand = !landedOn.current && (handOn(el) || turning(el));
-    if (running && !byHand && !turnsFree(el) && !ends?.()) payResized(el, was);
-    holding.current = { was, ends, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
-  }, []);
-
   const dropListAim = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
@@ -1017,6 +1005,7 @@ const ChatLog = memo(function ChatLog({
       unhook.current = null;
       if (!el) return;
       wide.current = el.clientWidth;
+      Object.assign(el, { steps: () => noteCut(el) });
       if (following.current) endAimed.current = performance.now();
       const markBack = () => {
         const most = el.scrollHeight - el.clientHeight;
@@ -1213,6 +1202,28 @@ const ChatLog = memo(function ChatLog({
     if (el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX) reachEnd();
   }, [isAway, reachEnd]);
 
+  const owesAway = useCallback(() => {
+    const el = scroller.current;
+    if (!el || !holding.current) return false;
+    return el.scrollHeight - el.scrollTop - el.clientHeight - (offPlace(el, holding.current.was) ?? 0) > FOLLOW_PX;
+  }, []);
+
+  const holdResized = useCallback((was: Resized, ends?: () => boolean) => {
+    const el = scroller.current;
+    const list = el?.querySelector<HTMLElement>(ROWS);
+    if (!el || !list) return;
+    unshift.current?.stop();
+    const running = holding.current;
+    running?.stop();
+    const byHand = !landedOn.current && (handOn(el) || turning(el));
+    if (running && !byHand && !turnsFree(el) && !ends?.()) payResized(el, was);
+    const done = () => {
+      holding.current = null;
+      if (cameDown.current) rests();
+    };
+    holding.current = { was, ends, stop: keepResized(el, list, was, done, () => turnsFree(el), ends) };
+  }, [rests]);
+
   const land = useCallback(
     (id: string) => {
       stopLanding();
@@ -1316,6 +1327,7 @@ const ChatLog = memo(function ChatLog({
   const onScroll = useCallback(
     (e: SyntheticEvent<HTMLElement>) => {
       const el = e.currentTarget;
+      noteCut(el);
       const rose = el.scrollTop < lastTop.current - 1;
       lastTop.current = el.scrollTop;
       if (following.current && !gliding.current && rose && userScrolling(el) && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) {
@@ -1667,7 +1679,7 @@ const ChatLog = memo(function ChatLog({
         cameDown.current = atBottom;
         justJoined.current = false;
         if (!atBottom) repin();
-        else if (!landing.current && !heldAway(scroller.current)) reachEnd();
+        else if (!landing.current && !heldAway(scroller.current) && !owesAway()) reachEnd();
       }}
       totalListHeightChanged={repin}
       startReached={loadOlder}
