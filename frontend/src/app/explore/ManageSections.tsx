@@ -1477,7 +1477,7 @@ interface ChannelDraft {
   cooldown: number;
   was: { roles: string[]; cooldown: number; hidden?: boolean; theirs?: boolean };
   tried: Tried;
-  picked?: { seers?: true; cooldown?: true };
+  picked?: { seers?: true | 'shown'; cooldown?: true };
   fresh?: boolean;
   typed?: boolean;
   saved?: boolean;
@@ -1597,13 +1597,23 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
   };
 }
 
+const unheard = (tried: string[], roles: string[]): string[] =>
+  tried.filter((word) => (word === 'everyone' ? roles.length > 0 : !idsIn(word).every((id) => roles.includes(id))));
+
 function withKept(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
   if (!item || item.hidden || seersPicked(now) !== 'hidden') return now;
   const roles = keptIds(room, item);
-  const lands = (word: string) => (word === 'everyone' ? roles.length === 0 : idsIn(word).every((id) => roles.includes(id)));
-  const doubts = now.tried.seers.filter((word) => !lands(word));
-  return { ...now, roles, opened: roles.length === 0, unhides: false, saved: true, was: { ...now.was, roles, hidden: false, theirs: false }, tried: { ...now.tried, seers: doubts } };
+  return {
+    ...now,
+    roles,
+    opened: roles.length === 0,
+    unhides: false,
+    saved: true,
+    picked: { ...now.picked, seers: 'shown' },
+    was: { ...now.was, roles, hidden: false, theirs: false },
+    tried: { ...now.tried, seers: unheard(now.tried.seers, roles) }
+  };
 }
 
 function cooldownOwed({ cooldown, was, tried, picked }: ChannelDraft, item: Channel): boolean {
@@ -1643,7 +1653,7 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const { was, tried } = draft;
   const cooldown = item.cooldown ?? 0;
   const roles = keptTo(room, item.name).map((role) => role.id);
-  const isFree = (field: 'seers' | 'cooldown') => !draft.picked?.[field] || (draft.saved === true && tried[field].length === 0);
+  const isFree = (field: 'seers' | 'cooldown') => draft.picked?.[field] !== true || (draft.saved === true && tried[field].length === 0);
   const waits = isFree('cooldown') && draft.cooldown === was.cooldown && cooldown !== was.cooldown;
   const seers = isFree('seers') && !seersChanged(draft) && seersWord(roles, item.hidden) !== seersWord(was.roles, was.hidden);
   if (!waits && !seers) return draft;
@@ -1651,8 +1661,9 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
     ...draft,
     ...(waits && { cooldown }),
     ...(seers && { roles, closed: draft.closed || item.hidden, hidSince: draft.hidSince || (item.hidden && !draft.closed), opened: draft.closed && !item.hidden && roles.length === 0 }),
+    ...(seers && { picked: { ...draft.picked, seers: undefined } }),
     was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
-    tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? [] : tried.seers }
+    tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? unheard(tried.seers, roles) : tried.seers }
   };
 }
 
@@ -1929,6 +1940,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (!open || !draftItem) return;
     const { shown, at = 0 } = asked.current ?? {};
     if (shown && timeNow() - at < DOUBLE_MS && sameOpening(shown, open) && alikeChannel(shown, open)) return;
+    if (open.picked?.seers === 'shown' && seersOwed(open, room, draftItem) === 'send') setDraft({ ...open, picked: { ...open.picked, seers: true } });
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(open.opening, open);

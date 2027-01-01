@@ -2564,6 +2564,85 @@ test('a role taken back after a save without an answer asks for a pick and shows
   assert.deepEqual([puts, has('channel-name')], [['one/roles []'], false])
 })
 
+const askedOverEveryone = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await submit('channel-name')
+  assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], [true, [true, false, false]])
+  await pass(500)
+  puts.length = 0
+  parts.length = 0
+}
+
+for (const [role, shown] of [['red', [false, true, false]], ['blue', [false, false, true]]] as const)
+  test(`after the question the form follows the page to ${role === 'red' ? 'the role in doubt' : "another owner's role"}, and a name saved alone sends only the name`, async () => {
+    await askedOverEveryone()
+    await elsewhere({ roles: [role], hidden: false })
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), shown)
+    await nameAndSave('solo')
+    assert.deepEqual([puts, has('channel-name')], [['one "solo"'], false])
+  })
+
+test('a role picked after the form followed the page takes the role in doubt away too', async () => {
+  await askedOverEveryone()
+  room = { ...room, roles: [...room.roles, role('green')] }
+  await elsewhere({ roles: ['blue'], hidden: false })
+  await press('channel-role-green')
+  await submit('channel-name')
+  assert.deepEqual([puts, parts.at(-1)], [['one/roles ["blue","green"]'], { add: ['blue', 'green'], remove: ['red'] }])
+})
+
+test('after the question the form follows every change of the page, and does not give back a role its owner took away', async () => {
+  await askedOverEveryone()
+  room = { ...room, roles: [...room.roles, role('green')] }
+  await elsewhere({ roles: ['blue'], hidden: false })
+  await elsewhere({ roles: ['green'], hidden: false })
+  assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), [false, false, false, true])
+  await press('channel-role-red')
+  await submit('channel-name')
+  assert.deepEqual(puts, ['one/roles ["green","red"]'])
+})
+
+test('everyone saved again after the question stays wanted when that save gets no answer and the page hears the role in doubt', async () => {
+  await askedOverEveryone()
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await elsewhere({ roles: ['red'], hidden: false })
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+  puts.length = 0
+  await nameAndSave('solo')
+  assert.deepEqual(puts.sort(), ['one "solo"', 'one/roles []'])
+})
+
+test('after the question in a channel another owner opened meanwhile the form follows that owner to the role in doubt, and a name saved alone sends only the name', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await elsewhere({ roles: [], hidden: false })
+  await pickAndSave('channel-role-red')
+  assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red')], [true, [true, false]])
+  await pass(500)
+  await elsewhere({ roles: ['red'] })
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
+  puts.length = 0
+  await nameAndSave('solo')
+  assert.deepEqual([puts, has('channel-name')], [['one "solo"'], false])
+})
+
+test('a pick made after the question stays when the page hears the role in doubt', async () => {
+  await askedOverEveryone()
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['red'], hidden: false })
+  assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+  await submit('channel-name')
+  assert.deepEqual([puts, parts.at(-1)], [['one/roles ["blue"]'], { add: ['blue'], remove: ['red'] }])
+})
+
 test('a role taken back after the save was heard asks for a pick and shows everyone', async () => {
   byOther({ hidden: true })
   await openOne()
