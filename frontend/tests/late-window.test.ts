@@ -3130,6 +3130,39 @@ for (const [answer, gives, sent] of [
       if (answer === 'a role') assert.deepEqual(parts, [{ add: ['blue'], remove: ['red'] }])
     })
 
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves, back] of [
+    ['name', () => nameAndSave('solo'), () => nameAndSave('one')],
+    ['cooldown', () => pickAndSave('channel-cooldown-15'), () => pickAndSave('channel-cooldown-0')]
+  ] as const)
+    for (const [news, heard] of [
+      ['', null],
+      [" and another owner's role is heard", 'blue'],
+      [' and the role in doubt is heard', 'red']
+    ] as const)
+      for (const twice of [false, true])
+        test(`a ${what} put back${twice ? ' and saved twice' : ''} while its save beside the question is out${news} is not the answer, ${how}`, async () => {
+          await askedOverEveryone()
+          slow = /^PUT /
+          await saves()
+          if (heard) await elsewhere({ roles: [heard], hidden: false })
+          await back()
+          if (twice) {
+            await pass(1000)
+            assert.equal(propsAt('channel-save').disabled, false)
+            await submit('channel-name')
+          }
+          if (how === 'at once') breaksOnce()
+          await answerAll()
+          assert.deepEqual(rolePuts(), [])
+          if (heard) return
+          assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red'), inWindow()], [true, [true, false], 'channel visibility not saved: pick everyone or a role'])
+          puts.length = 0
+          await pass(1000)
+          await submit('channel-name')
+          assert.deepEqual([rolePuts().length, has('channel-name'), inWindow()], [1, false, ''])
+        })
+
 test('a second save alike to a name saved alone keeps the question in the window', async () => {
   await askedOverEveryone()
   slow = /^PUT /
