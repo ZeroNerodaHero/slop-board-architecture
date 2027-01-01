@@ -1492,7 +1492,7 @@ for (const how of ['answered', 'heard first', 'sent at once'] as const) {
     assert.match(String(inManage()), /pick everyone or a role$/)
     await press('channel-seers-everyone')
     await submit('channel-name')
-    assert.deepEqual([puts.map((put) => put.split('/')[1]), has('channel-name')], [['roles []'], false])
+    assert.deepEqual([puts.map((put) => put.split('/')[1]), parts.at(-1), has('channel-name')], [['roles []'], undefined, false])
   })
 
   test(`another role picked in a hidden channel while a save is out takes the place of the first, the save ${how}`, async () => {
@@ -1513,6 +1513,26 @@ const askedToPick = async (how: 'answered' | 'sent at once') => {
   assert.deepEqual([lit('seers-everyone', 'role-red'), String(inManage()).endsWith('pick everyone or a role')], [[false, true], true])
   puts.length = 0
 }
+
+for (const [how, sent] of [
+  ['answered', ['one/roles ["red"]']],
+  ['sent at once', ['one "trio"', 'one/roles ["red"]']]
+] as const)
+  test(`a name typed while a role is taken back in a hidden channel is ${how === 'answered' ? 'not sent with' : 'stored beside'} the question, the first save ${how === 'answered' ? how : 'broken off'}`, async () => {
+    const ends = await redTwice('answered')
+    await press('channel-role-red')
+    type('channel-name', 'trio')
+    await submit('channel-name')
+    if (how === 'sent at once')
+      lost = [ROLES_PUT, () => {
+        lost = null
+        byOther({ roles: ['red'], hidden: false })
+        return noLink()
+      }]
+    await ends()
+    assert.deepEqual([puts.sort(), has('channel-name')], [sent, true])
+    assert.match(String(inManage()), /pick everyone or a role$/)
+  })
 
 for (const how of ['answered', 'sent at once'] as const) {
   test(`the stored role a form shows after it asked for a pick is saved as it is, the save ${how}`, async () => {
@@ -4896,7 +4916,9 @@ const BROKE = () => {
 const PUT_WORDS = /^PUT .*\/channels\/\w+$/
 const NO_REPLY = () => says(502, { error: 'no answer here' })
 const heardAs = async (name: string) => {
-  heard({ what: 'channel_renamed', channel: 'one', name, uid: 'one' })
+  const channel = room.channels.find(({ uid }) => uid === 'one')!.name
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)) }
+  heard({ what: 'channel_renamed', channel, name, uid: 'one' })
   await settle()
 }
 const cooldownToo = async () => {
@@ -4974,7 +4996,6 @@ test('channel window: a rename without an answer is not told when a newer one in
   lost = [PUT_ONE, NO_REPLY]
   second!.go()
   await pass(1000)
-  room = ofOne({ name: 'newer' })
   await heardAs('newer')
   await shut()
   first!.go()
@@ -5058,13 +5079,120 @@ test('channel window: a press of both does not count as stored when the page sho
   heard({ what: 'channel_about', channel: 'news', about: 'words', uid: 'one' })
   await settle()
   slow = null
-  room = ofOne({ name: 'theirs', about: 'words' })
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'theirs', about: 'words' } : one)) }
   lost = [PUT_WORDS, NO_REPLY]
   first!.go()
   await pass(12_000)
   lost = null
   assert.deepEqual([has(SHUT.edit), stage.shown], [true, ['channel-edit-status: save #news: no answer here']])
   await shutOne(SHUT.edit)
+})
+
+test('channel window: a press of both tells its doubt when the page showed one of the two before the save and the group cannot be read', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  await heardAs('news')
+  slow = PUT_WORDS
+  await submit('channel-edit-about')
+  const [first] = waits.splice(0)
+  heard({ what: 'channel_about', channel: 'news', about: 'words', uid: 'one' })
+  await settle()
+  slow = null
+  lost = noAnswer(new RegExp(`${PUT_WORDS.source}|${GROUP_READ.source}`))
+  first!.go()
+  await pass(12_000)
+  lost = null
+  assert.deepEqual([has(SHUT.edit), stage.shown], [true, ['channel-edit-status: save #news: no answer here']])
+  await shutOne(SHUT.edit)
+})
+
+test('channel window: an about without an answer is told when the newer one got none either and only another channel shows its words, channels without a uid', async () => {
+  room = { ...room, channels: room.channels.map((one) => ({ ...one, uid: undefined })) as never }
+  await editLate()
+  await shutOne(SHUT.edit)
+  await press('channel-edit-one')
+  type('channel-edit-about', 'later')
+  await submit('channel-edit-about')
+  const [first, second] = waits.splice(0)
+  slow = null
+  lost = [new RegExp(`${PUT_WORDS.source}|${GROUP_READ.source}`), BROKE]
+  second!.go()
+  await pass(12_000)
+  await shutOne(SHUT.edit)
+  lost = null
+  store.set(waitingAtom, [])
+  heard({ what: 'channel_about', channel: 'two', about: 'later' })
+  await settle()
+  lost = noAnswer(new RegExp(`${PUT_WORDS.source}|${GROUP_READ.source}`))
+  first!.go()
+  await pass(12_000)
+  lost = null
+  assert.match(JSON.stringify(store.get(waitingAtom)), /no answer here/)
+})
+
+test('channel window: a rename without an answer is told when only a channel of another group shows the newer name', async () => {
+  await nameLate()
+  await shutOne(SHUT.edit)
+  const [first] = waits.splice(0)
+  await settingsRenames('newer')
+  const [second] = waits.splice(0)
+  slow = null
+  lost = [PUT_ONE, BROKE]
+  second!.go()
+  await pass(500)
+  await pass(12_000)
+  await shut()
+  store.set(waitingAtom, [])
+  await move('/home')
+  store.set(roomAtom, { ...roomOf('moss'), channels: [channelOf('general'), channelOf('newer', { uid: 'one' })] } as never)
+  lost = noAnswer(new RegExp(`${PUT_WORDS.source}|${GROUP_READ.source}`))
+  first!.go()
+  await pass(12_000)
+  lost = null
+  assert.match(JSON.stringify(store.get(waitingAtom)), /no answer here/)
+})
+
+test('channel window: a rename left unwritten is told when it is an older one in settings that got no answer and is heard as stored', async () => {
+  const { older, newer } = await settingsThenWindow(false)
+  await shutOne(SHUT.edit)
+  lost = [PUT_ONE, BROKE]
+  older.go()
+  await pass(12_000)
+  await heardAs('news')
+  lost = leftBehind()
+  newer.go()
+  await pass(500)
+  lost = null
+  assert.match(toldNow(), /changed somewhere else/)
+})
+
+test('channel window: a rename left unwritten is told when the same name typed in a second opening of settings is refused behind a cooldown', async () => {
+  await nameLate()
+  await shutOne(SHUT.edit)
+  const [first] = waits.splice(0)
+  await settingsRenames('newer')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  const [second] = waits.splice(0)
+  type('channel-name', 'newer')
+  await heardAs('newer')
+  await cooldownToo()
+  slow = null
+  await heardAs('theirs')
+  lost = [PUT_WORDS, () => {
+    lost = [PUT_WORDS, () => says(409, { error: 'name taken' })]
+    return NO_REPLY()
+  }]
+  second!.go()
+  await pass(12_000)
+  await shut()
+  lost = leftBehind()
+  first!.go()
+  await pass(500)
+  lost = null
+  assert.match(toldNow(), /changed somewhere else/)
 })
 
 test('channel window: a rename left unwritten is told when a doubt in settings gave way to a rename pressed while another opening saved a cooldown', async () => {

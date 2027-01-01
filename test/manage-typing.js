@@ -2607,7 +2607,7 @@ const TWO = {
   about: ['about', 'group-about', null, '#group-about ~ * button, #group-about ~ button', ['PUT /garden/about', { about: 'a place to talk' }], '#group-about', (field) => field.value, 'a place to talk'],
   'owner role': ['roles', 'owner-role-name', 'role-row-owner', '#owner-role-save', ['PUT /garden/owner-role', { name: 'boss' }], '#group-roles [data-owner]', wordsIn, 'boss', '#owner-role-cancel'],
   color: ['about', null, null, '#group-color-save', ['PUT /garden/color', { color: '#3fb950' }], '#group-color', (field) => field.value, '#3fb950'],
-  'who sees a channel': ['channels', null, 'channel-open-music', '#channel-save', ['PUT /garden/channels/music/roles', { add: [], remove: ['r1'] }], '#group-manage li[data-channel="music"]', (row) => /everyone/.test(row.textContent), true, '#channel-cancel', '#channel-seers-everyone', (button) => button.ariaPressed, 'true']
+  'who sees a channel': ['channels', null, 'channel-open-music', '#channel-save', ['PUT /garden/channels/music/roles', { roles: [], add: [], remove: ['r1'] }], '#group-manage li[data-channel="music"]', (row) => /everyone/.test(row.textContent), true, '#channel-cancel', '#channel-seers-everyone', (button) => button.ariaPressed, 'true']
 };
 const PICKS = { color: '[data-swatch="#f85149"]', 'who sees a channel': '#channel-role-r1' };
 for (const [what, [tab, id, row, save, [path, body], place, read, theirs, cancel, part, readPart, theirPart]] of Object.entries(TWO))
