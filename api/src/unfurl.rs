@@ -320,7 +320,7 @@ async fn json_page(api: Url, parse: fn(&[u8], &Url) -> Option<Page>) -> Option<P
 async fn html_page(url: &Url) -> Option<Page> {
     let want = Want { types: &HTML_TYPES, accept: "text/html,application/xhtml+xml;q=0.9", cap: PAGE_CAP, overflow: Overflow::Truncate };
     match ssrf::fetch(url.clone(), &want).await {
-        Ok(got) => Some(og::parse(&String::from_utf8_lossy(&got.body), &got.url)),
+        Ok(got) => tokio::task::spawn_blocking(move || og::parse(&String::from_utf8_lossy(&got.body), &got.url)).await.ok(),
         Err(why) => {
             log::info!("unfurl: {} {why:?}", url.host_str().unwrap_or("?"));
             None

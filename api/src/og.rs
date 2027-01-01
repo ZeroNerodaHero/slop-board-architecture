@@ -282,21 +282,17 @@ fn strip_tags(raw: &str) -> String {
     while let Some(lt) = rest.find('<') {
         out.push_str(&rest[..lt]);
         let after = &rest[lt + 1..];
-        let tagish = after.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?');
-        match (tagish, after.find('>')) {
-            (true, Some(gt)) => {
-                out.push(' ');
-                rest = &after[gt + 1..];
-            }
-            (true, None) => {
-                rest = &rest[lt..];
-                break;
-            }
-            _ => {
-                out.push('<');
-                rest = after;
-            }
+        if !after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
+            out.push('<');
+            rest = after;
+            continue;
         }
+        let Some(gt) = after.find('>') else {
+            rest = &rest[lt..];
+            break;
+        };
+        out.push(' ');
+        rest = &after[gt + 1..];
     }
     out.push_str(rest);
     out
@@ -533,6 +529,15 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(strip_tags(&open), open);
         assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_long_title_is_cut_to_its_length() {
+        let signs = "<".repeat(512 * 1024);
+        let start = std::time::Instant::now();
+        let page = parse(&format!("<title>{signs}"), &base());
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+        assert_eq!(page.title, Some(format!("{}\u{2026}", "<".repeat(TITLE_CHARS - 1))));
     }
 
     #[test]
