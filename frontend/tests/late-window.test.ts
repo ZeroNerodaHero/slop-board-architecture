@@ -8596,6 +8596,90 @@ for (const presses of [false, true])
     assert.deepEqual(puts, ['one/roles ["red"]', 'one/roles ["red","blue"]', 'one "news"'])
   })
 
+const asksNext = async () => {
+  slow = null
+  puts.length = 0
+  await nameAndSave('second')
+  await pass(500)
+  assert.match(inWindow(), /pick everyone or a role$/)
+}
+
+for (const [what, id] of [['everyone', 'seers-everyone'], ['the last role taken off', 'role-red']])
+  for (const hides of [true, false])
+    test(`settings: ${what} stored beside a name ${hides ? 'leaves the form open and the next save asks when another owner hides the channel' : 'closes the form when another owner keeps the channel to a role'} before the name is stored`, async () => {
+      byOther({ roles: ['red'] })
+      await openOne()
+      slow = /^PUT /
+      await press(`channel-${id}`)
+      await nameAndSave('news')
+      byOther({ roles: [], hidden: false })
+      waits.splice(0)[0]!.go()
+      await pass(300)
+      await elsewhere(hides ? { roles: [], hidden: true } : { roles: ['blue'] })
+      await answerAll()
+      assert.deepEqual([has('channel-name'), stage.shown], [hides, []])
+      if (!hides) return
+      assert.deepEqual(lit('seers-everyone', 'role-red'), [false, false])
+      await asksNext()
+    })
+
+for (const [what, from, ids, change] of [
+  ['a role pressed on and off in a channel hidden from the start', { roles: [], hidden: true }, ['role-red', 'role-red'], null],
+  ['a role pressed on and off, and another owner keeps the channel to a role,', {}, ['role-red', 'role-red'], { roles: ['blue'] }],
+  ['a role pressed off and on, and another owner opens the channel,', { roles: ['red'] }, ['role-red', 'role-red'], { roles: [] }],
+  ['a cooldown changed and put back, and another owner sets one,', { cooldown: 15 }, ['cooldown-30', 'cooldown-15'], { cooldown: 60 }]
+] as const)
+  test(`settings: ${what} while a name is saved closes the form`, async () => {
+    byOther(from as unknown as ByOther)
+    await openOne()
+    slow = /^PUT /
+    await nameAndSave('news')
+    for (const id of ids) await press(`channel-${id}`)
+    if (change) await elsewhere(change as unknown as ByOther)
+    await answerAll()
+    assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  })
+
+test('settings: an untouched form sent at once with a cooldown from before cancel closes when another owner sets a later one', async () => {
+  const held = await carriedAtOnce(() => pickAndSave('channel-cooldown-15'), () => nameAndSave('news'))
+  const [name, ...others] = [...held].sort((a) => (a.ask.endsWith('/one') ? -1 : 1))
+  await goAll(others, 300)
+  await elsewhere({ cooldown: 60 })
+  await goAll([name!])
+  assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+})
+
+test('settings: the last role taken off and saved alone leaves the form open and the next save asks when the answer says the channel is hidden', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await submit('channel-name')
+  byOther({ roles: [], hidden: true })
+  lost = [/\/roles$/, () => says(200, { channel: 'one', roles: [], hidden: true })]
+  waits.splice(0)[0]!.go()
+  await pass(300)
+  lost = null
+  assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red')], [true, [false, false]])
+  await asksNext()
+})
+
+test('settings: the last role taken off while a name is saved stays in the open form when the hiding is not drawn yet as the name is stored, and the next save asks', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await press('channel-role-red')
+  const off = store.sub(roomAtom, () => {
+    off()
+    byOther({ roles: [], hidden: true })
+    keptAs('news')
+  })
+  await answerAll()
+  assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red')], [true, [false, false]])
+  await asksNext()
+})
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 

@@ -1773,9 +1773,16 @@ function followed(from: ChannelDraft, room: GroupRoom): ChannelDraft {
 }
 
 function isSettled(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): boolean {
-  const isAsked = now.picked?.seers === true && seersPicked(now) === 'hidden' && !(press.picked?.seers && seersPicked(press) === 'hidden');
+  const seen = followed({ ...now, saved: false }, room);
+  const isAsked = seen.picked?.seers === true && seersPicked(seen) === 'hidden' && (seen.hidSince === true || seen.tried.seers.length > 0) && !(press.picked?.seers && seersPicked(press) === 'hidden');
   if (isAsked) return false;
-  return alikeChannel(followed({ ...now, saved: false }, room), followed({ ...press, saved: false }, room));
+  return alikeChannel(now, press) || alikeChannel(seen, followed({ ...press, saved: false }, room));
+}
+
+function hiddenAfterAll(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const isStored = press.picked?.seers === true && seersPicked(press) === 'everyone' && !seersChanged(now) && seersPicked(now) === 'everyone';
+  if (!isStored || !channelOf(room.channels, now)?.hidden) return now;
+  return { ...now, roles: [], opened: false, closed: true, hidSince: true, picked: { ...now.picked, seers: true } };
 }
 
 function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles: string[]; change?: SeersChange } {
@@ -2399,7 +2406,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       if (seers && isLater(next)) return withLater(next);
       return seers ? withSent(next, seers.roles) : notSent(next);
     };
-    inOpen((now) => withName(asStored(now)));
+    inOpen((now) => hiddenAfterAll(withName(asStored(now)), from('seers'), roomNow(room)));
     if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 };
     if (!stay && turnedDown.length === 0) setDraft((now) => (now && sameOpening(now, open) && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)) ? null : now));
@@ -2543,6 +2550,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (why !== null) failed(why);
         else {
           last.current = { draft: open, saved: unsent.length === 0 && turnedDown.length === 0 && !beside, beside };
+          if (orders) inOpen((now) => hiddenAfterAll(now, open, roomNow(room)));
           if (!stay && turnedDown.length === 0 && !(beside && asksNow(open))) close();
         }
         if (left.length > 0 && same()) showStored(open, left);
