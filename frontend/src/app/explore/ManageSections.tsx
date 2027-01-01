@@ -1930,6 +1930,7 @@ function renewed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
     ...(seers && { stillAdds: draft.stillAdds?.filter((id) => !roles.includes(id)) }),
     ...(seers && { forAll: false, cleared: undefined, sentOver: undefined, picked: { ...draft.picked, seers: asks ? true : undefined }, stoodOpen: false }),
     ...(seers && { lostPick: undefined }),
+    ...(seers && !draft.lent && { touched: undefined }),
     ...(seers && draft.lostPick && item.hidden && { hidSince: true, picked: { ...draft.picked, seers: true } }),
     was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
     tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? rebased(draft, roles) : tried.seers }
@@ -2992,7 +2993,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isWhole = (now: ChannelDraft) => !!now.cleared && now.cleared !== open.cleared && now.roles.length > 0;
     const whole = (now: ChannelDraft) => ({ ...now, was: { ...now.was, roles: [...new Set([...now.was.roles.filter((id) => !now.roles.includes(id)), ...pageRoles()])] }, rests: undefined, touched: now.roles });
     const withSent = (draft: ChannelDraft, roles: string[]): ChannelDraft => {
-      if (isWhole(draft)) return whole(withSeers({ ...draft, rests: undefined }, roles, open.roles));
+      if (isWhole(draft)) {
+        const stored = withSeers({ ...draft, rests: undefined }, roles, open.roles);
+        const isAll = [roles, pageRoles()].every((ids) => seersWord(ids) === seersWord(draft.roles));
+        return isAll ? { ...stored, cleared: undefined } : whole(stored);
+      }
       const lit = litOf();
       if (lit === open.roles || draft.roles !== open.roles) return withSeers(draft, formRoles(roles), open.roles, unlit, isDark(open));
       const stays = at.seers === before.length;
