@@ -2888,6 +2888,66 @@ test('a role that waits still waits after another one was ticked on and off', as
   assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
 })
 
+const renameLost = async () => {
+  lost = [/^PUT /, noLink]
+  await nameAndSave('solo')
+  await pass(12_000)
+  lost = null
+}
+const lostThenAsked = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await renameLost()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await submit('channel-name')
+  assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red')], [true, [true, false]])
+  assert.match(inWindow(), /pick everyone or a role$/)
+  await pass(600)
+}
+
+for (const byKey of [false, true])
+  for (const [when, asks] of [
+    ['before the question', lostThenAsked],
+    ['beside the question', async () => {
+      await askedOverEveryone()
+      await renameLost()
+    }]
+  ] as const)
+    test(`the shown name saved again after a rename without an answer ${when} is sent alone and is not the answer${byKey ? ', by key' : ''}`, async () => {
+      await asks()
+      puts.length = 0
+      type('channel-name', 'one')
+      await (byKey ? saveKey() : submit('channel-name'))
+      await pass(1000)
+      assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red')], [['one "one"'], true, [true, false]])
+      assert.match(inWindow(), /pick everyone or a role$/)
+      puts.length = 0
+      await submit('channel-name')
+      await pass(500)
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles []'], false, ''])
+    })
+
+test('the shown name saved again after a rename without an answer is sent alone beside a role that waits', async () => {
+  await roleWaits()
+  lost = [/^PUT /, noLink]
+  await nameKeyed('solo')
+  await pass(12_000)
+  lost = null
+  puts.length = 0
+  await nameKeyed('one')
+  await pass(1000)
+  assert.deepEqual([puts, lit('role-blue'), keys.save!.dirty], [['one "one"'], [true], true])
+  await saveKey()
+  await pass(1000)
+  assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+})
+
 for (const by of ['the keys', 'the button'])
   for (const arrived of [false, true])
     test(`a role swapped for another owner's while it was taken off and ticked again waits beside it when the repeat gets no answer${arrived ? ' and had arrived' : ''}, saved by ${by}`, async () => {
