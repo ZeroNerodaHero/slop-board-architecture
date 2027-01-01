@@ -17693,3 +17693,106 @@ for (const how of ['in turn', 'heard before the connection breaks', 'heard durin
         if (by === 'the keys') assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], [[false, false, true], false])
       })
   }
+
+const redWithNoAnswer = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  puts.length = 0
+}
+const redOnAndOff = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  puts.length = 0
+}
+for (const how of ['in turn', 'at once'])
+  for (const [from, starts] of [['a role that got no answer', redWithNoAnswer]] as const)
+    for (const [what, change, name] of [['name', () => type('channel-name', 'solo'), 'solo'], ['cooldown', () => press('channel-cooldown-15'), 'one']] as const)
+      for (const by of ['the button', 'the keys'])
+        test(`settings that first ask after ${from} still ask with nothing lit when another owner hides the channel while the ${what} is out, ${how}, saved by ${by}`, async () => {
+          await starts()
+          slow = /^PUT /
+          await change()
+          await (by === 'the keys' ? saveKey() : submit('channel-name'))
+          await elsewhere({ roles: [], hidden: true })
+          if (how === 'at once') breaksOnce()
+          await answerAll()
+          await pass(600)
+          const asks = [[], true, [false, false, false], 'channel visibility not saved: pick everyone or a role']
+          const seen = () => [rolePuts(), has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), inWindow()]
+          assert.deepEqual(seen(), asks)
+          room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)) }
+          puts.length = 0
+          await submit('channel-name')
+          await pass(600)
+          assert.deepEqual([...seen(), puts], [...asks, []])
+        })
+
+for (const how of ['in turn', 'at once'])
+  for (const asked of [false, true])
+    for (const by of ['the button', 'the keys'])
+      test(`a name that waits behind a cooldown asks nothing when everyone was stored and lit before another owner hides the channel, ${asked ? 'after an older question, ' : ''}${how}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        byOther({ hidden: true })
+        await openOne()
+        await press('channel-seers-everyone')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-role-red')
+        await press('channel-role-red')
+        if (asked) {
+          await submit('channel-name')
+          await pass(600)
+        }
+        slow = /^PUT /
+        await press('channel-cooldown-15')
+        await save()
+        await type('channel-name', 'solo')
+        await save()
+        await elsewhere({ roles: [], hidden: false })
+        waits.splice(0, 1)[0]!.go()
+        await pass(300)
+        assert.deepEqual(lit('seers-everyone'), [true])
+        await elsewhere({ roles: [], hidden: true })
+        if (how === 'at once') breaksOnce()
+        await answerAll()
+        assert.deepEqual([has('channel-name'), inWindow()], [by === 'the keys', ''])
+      })
+
+const everyoneHeard = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: false })
+  puts.length = 0
+}
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the button', 'the keys'])
+    for (const [what, change] of [['name', () => type('channel-name', 'solo')], ['cooldown', () => press('channel-cooldown-15')]] as const)
+      for (const [news, kept] of [['hides the channel', { roles: [] as string[], hidden: true }], ['keeps the channel to a role', { roles: ['blue'], hidden: false }]] as const)
+        for (const when of ['before she saves', 'while it is out'])
+          for (const [from, starts] of [['and a role ticked on and off', redOnAndOff], ['without an answer, heard after a role ticked on and off', everyoneHeard]] as const)
+            test(`nothing is asked when everyone is stored ${from}, and another owner ${news} ${when}, a ${what} saved ${how} by ${by}`, async () => {
+              await starts()
+              const moss = () => elsewhere({ roles: [...kept.roles], hidden: kept.hidden })
+              if (when === 'before she saves') await moss()
+              slow = /^PUT /
+              await change()
+              await (by === 'the keys' ? saveKey() : submit('channel-name'))
+              if (when === 'while it is out') await moss()
+              if (how === 'at once') breaksOnce()
+              await answerAll()
+              await pass(600)
+              assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], by === 'the keys', ''])
+              if (by === 'the keys') assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], [[false, false, !kept.hidden], false])
+            })
