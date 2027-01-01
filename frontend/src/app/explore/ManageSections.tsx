@@ -2260,7 +2260,7 @@ function asShown(now: ChannelDraft): ChannelDraft {
 
 function withEnds(now: ChannelDraft, endOf: (field: ChannelField) => SavesEnd, room: GroupRoom): ChannelDraft {
   const { onItsWay, ...rest } = now;
-  const next = rest.behindOwn && !rest.picked?.seers ? { ...rest, behindOwn: false, closed: false } : rest;
+  const next = rest.behindOwn && (!rest.picked?.seers || rest.roles.length > 0) ? { ...rest, behindOwn: false, closed: false } : rest;
   const item = channelOf(room.channels, now);
   if (!onItsWay || !item) return next;
   const keeps = (field: 'seers' | 'cooldown') => onItsWay[field] && !now.picked?.[field] && endOf(field) === 'not stored';
@@ -2476,7 +2476,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const cooldowns = so.flatMap(({ owed: { cooldown } }) => cooldown ?? []);
     const ends = fieldsOut(key);
     const tried = { seers: lists.map((roles) => seersWord(roles)), cooldown: cooldowns };
-    const isBehindOwn = !made.closed && !!shown.seers?.change && was.roles.some((id) => !lists.at(-1)?.includes(id));
+    const isBehindOwn = !made.closed && !!shown.seers?.change && shown.seers.roles.length > 0 && was.roles.some((id) => !lists.at(-1)?.includes(id));
     if (!ends) return made;
     const same = sameAccount();
     void ends.then((endOf) => same() && inOpening(made)((now) => withEnds(now, endOf, roomNow(room))));

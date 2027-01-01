@@ -12998,6 +12998,52 @@ for (const by of ['the keys', 'the button'] as const)
         assert.deepEqual([parts, puts.filter((put) => put.includes(`/${part} `)).length], [[{ add, remove }], part === 'roles' ? 1 : 0])
       })
 
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['in turn', 'at once'] as const) {
+    test(`settings: the last role taken off shows everyone in the form opened again while that save is out, and a name saved there closes it, ${at}, saved by ${by}`, async () => {
+      const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+      storing = true
+      byOther({ roles: ['red'] })
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await save()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      assert.deepEqual([lit('seers-everyone', 'role-red'), seenAs('one')], [[true, false], 'everyone'])
+      type('channel-name', 'news')
+      await submit('channel-name')
+      if (at === 'at once') breaksOnce()
+      await answeredInOrder()
+      await pass(1500)
+      assert.deepEqual([puts.filter((put) => put.includes('"news"')).length, keptNow(), isHiddenNow(), inWindow(), has('channel-name')], [1, [], false, '', false])
+    })
+
+    test(`settings: the last roles taken off light everyone once the save from before cancel is stored, and the channel is everyone's, ${at}, saved by ${by}`, async () => {
+      const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+      storing = true
+      withThree({ roles: ['red', 'blue'] })
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-blue')
+      await save()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-role-green')
+      await saveKey()
+      if (at === 'at once') breaksOnce()
+      await answeredInOrder()
+      await pass(1500)
+      assert.deepEqual([keptNow(), lit('role-red', 'role-blue', 'role-green')], [['green', 'red'], [true, false, true]])
+      await press('channel-role-green')
+      await press('channel-role-red')
+      assert.deepEqual([lit('seers-everyone', 'role-red', 'role-green'), seenAs('one')], [[true, false, false], 'everyone'])
+      await save()
+      await pass(1000)
+      assert.deepEqual([keptNow(), isHiddenNow(), inWindow()], [[], false, ''])
+    })
+  }
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
