@@ -84,9 +84,13 @@ const partsOf = ({ whats, named = whats }: Unsaved): string[] => named;
 
 function eachOf(unsaved: Unsaved): string[] | null {
   const parts = partsOf(unsaved);
-  const { whys, each = whys.length === 1 ? parts.map(() => whys[0] ?? '') : [] } = unsaved;
+  const { whys, of } = unsaved;
+  const shared = whys.length === 1 ? (whys[0] ?? '') : '';
+  const { each = shared || !of ? parts.map(() => shared) : [] } = unsaved;
   return each.length === parts.length ? each : null;
 }
+
+const keptOf = ({ of, whys, kept = [] }: Unsaved): string[] => (of ? kept : whys);
 
 const reasonsOf = (each: string[]): string[] => together(each.filter(Boolean), []);
 
@@ -94,7 +98,7 @@ function eachTogether(now: Unsaved, next: Unsaved, of: Titles): { each: string[]
   const [before, after] = [eachOf(now), eachOf(next)];
   if (!before || !after) return null;
   const why = new Map(partsOf(now).map((part, i) => [part, before[i] ?? '']));
-  const kept = together(now.kept ?? [], next.kept ?? []);
+  const kept = together(keptOf(now), keptOf(next));
   partsOf(next).forEach((part, i) => {
     const older = why.get(part);
     if (older !== undefined && !Object.hasOwn(of, channelIn(part))) kept.push(older);
