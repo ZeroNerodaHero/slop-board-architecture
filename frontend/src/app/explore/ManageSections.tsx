@@ -2362,6 +2362,15 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (refusedForSure(err) && !leftUnwritten(err)) refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
   }
 
+  function tellReplaced(press: Press, open: ChannelDraft, item: Channel, refused: [ChannelField, unknown][]) {
+    for (const [field, err] of refused) {
+      const own = channelParts(open, roomNow(room), item).filter((part) => part.field === field && !part.stored());
+      if (own.length === 0) continue;
+      press.owes(own.map((part) => ({ ...part, owed: true })), true);
+      press.failed(err, field);
+    }
+  }
+
   async function sendAtOnce(asked: ChannelDraft, open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: Turn<ChannelDraft>): Promise<void> {
     const all = [...before.map((one) => ({ ...settledOf(one), stood: stoodForAll.has(one.roles), refused: [...refusedOf(one).keys()] })), { ...open, refused: [...refusedOf(asked).keys()] }];
     const { owed, at, owing, askedBy, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item);
@@ -2491,6 +2500,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (asideBefore) press.overtaken('seers');
     for (const field of turnedDown) press.failed(refused.get(field), field);
     tellUnsent(press, open, keptBack.filter((field) => !isRefused(field)));
+    tellReplaced(press, open, item, (['seers', 'cooldown'] as const).filter((field) => refused.has(field) && owed[field] !== undefined && carried(field)).map((field) => [field, refused.get(field)]));
     if (!same()) return;
     const inDoubt = (next: ChannelDraft, tried: string[], end: PromiseSettledResult<unknown>): ChannelDraft => {
       const own = (seersPicked(from('seers')) === 'hidden' ? owed.seers?.change?.remove : owed.seers?.roles) ?? [];
