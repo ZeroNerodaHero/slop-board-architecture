@@ -227,7 +227,7 @@ test('a press or the page going clears every error of the page, and nothing else
   down()
 })
 
-const { namedByChannel, refusalWords, undone, withMore } = await import('../src/infra/unsaved.ts')
+const { inPartOrder, namedByChannel, refusalWords, undone, withMore } = await import('../src/infra/unsaved.ts')
 const { Unknown } = await import('../src/infra/press.ts')
 const not = (doing: string, what: string | undefined, why = 'no answer') => undone(doing, what, new Error(why))
 
@@ -324,6 +324,30 @@ test('a channel renamed between two saves that are not stored is named once, by 
     assert.equal(refusalWords(withMore(save('#music', 'u2'), save('#songs', 'u2 name')), away).lead, '#songs not saved')
     assert.equal(refusalWords(withMore(unknown('#music'), unknown('#songs')), away).text, 'save #songs: no answer')
   }
+})
+
+test('the reasons of the parts of one channel stand in the order of the parts, whichever save was refused first', () => {
+  const part = (what: string, why: string) => namedByChannel({ whats: [`channel ${what}`], whys: [why], alone: true, of: { u2: '#music' } })
+  const save = (what: string, why: string) => undone('saved', `u2 ${what}`, new Error(why), undefined, { u2: '#music' })
+  for (const away of [false, true]) {
+    const parts = refusalWords(withMore(part('name', 'name taken'), part('cooldown', 'not allowed')), away)
+    assert.deepEqual([parts.what, parts.text], ['#music cooldown and name', 'not saved: not allowed, name taken'])
+    const saves = refusalWords(withMore(save('name', 'name taken'), save('about', 'too long')), away)
+    assert.deepEqual([saves.lead, saves.text], ['#music about and name not saved', 'not saved: too long, name taken'])
+  }
+})
+
+test('the line of open settings keeps the order of a channel with its reasons, and leaves a role as it came', () => {
+  const line = (whats: string[], each: string[]) => {
+    const { whats: inOrder, whys, each: ofEach } = inPartOrder({ whats, whys: [...new Set(each.filter(Boolean))], each, alone: false })
+    return [inOrder, whys, ofEach]
+  }
+  assert.deepEqual(line(['channel name', 'channel visibility', 'channel cooldown'], ['a', 'b', 'a']), [['channel visibility', 'channel cooldown', 'channel name'], ['b', 'a'], ['b', 'a', 'a']])
+  assert.deepEqual(line(['channel name', 'channel visibility', 'channel cooldown'], ['a', '', 'b'])[1], ['b', 'a'])
+  assert.deepEqual(line(['channel name', 'channel cooldown'], ['a', 'b']), [['channel cooldown', 'channel name'], ['b', 'a'], ['b', 'a']])
+  assert.deepEqual(line(['role name', 'role cooldown'], ['a', 'b']), [['role name', 'role cooldown'], ['a', 'b'], ['a', 'b']])
+  const two = withMore({ whats: ['channel name'], whys: ['a'], alone: false, of: { u2: '#music' } }, { whats: ['channel cooldown'], whys: ['b'], alone: false, of: { u3: '#songs' } })
+  assert.deepEqual(inPartOrder(two), two)
 })
 
 test('a field and a press of one group are two notices, in the order they came, on its page and after it', () => {
