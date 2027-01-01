@@ -230,7 +230,8 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     if (uid && uid !== uidAt(ask)) return says(409, { error: 'that channel has changed', code: 'channel_changed' })
     const had = room.roles.filter((one) => (one.channels as string[]).includes(ask.split('/').at(-2)!)).map((one) => one.id)
     const kept = add ? [...had.filter((id) => !remove.includes(id) && !add.includes(id)), ...add] : roles
-    const hidden = !!add && kept.length === 0 && room.channels.some((one) => one.name === ask.split('/').at(-2) && (one as { hidden?: boolean }).hidden === true)
+    const wasHidden = room.channels.some((one) => one.name === ask.split('/').at(-2) && (one as { hidden?: boolean }).hidden === true)
+    const hidden = !!add && kept.length === 0 && (wasHidden || (had.length > 0 && roles.length > 0))
     return says(200, { channel: ask.split('/').at(-2), roles: kept, ...(hidden && { hidden }) })
   }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
@@ -3615,6 +3616,54 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual(parts.at(-1)?.add, ['green'])
   })
 }
+
+for (const by of ['the keys', 'the button'])
+  for (const lostAgain of [false, true])
+    test(`the last role of a channel, unticked while the repeat is out after another owner took the other one off, is taken off alone when that repeat gets no answer, and the next save asks${lostAgain ? ', also when its own save was lost first' : ''}, saved by ${by}`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      const shown = () => lit('seers-everyone', 'role-red', 'role-blue')
+      withThree({ roles: ['blue', 'red'] })
+      await openOne()
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['blue'] })
+      slow = /^PUT /
+      await save()
+      await press('channel-role-blue')
+      await save()
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      assert.equal(waits.length, 1)
+      await press('channel-role-blue')
+      const loses = async () => {
+        lost = [/^PUT /, noLink]
+        await answerAll()
+        lost = null
+        assert.match(inWindow(), /could not reach the server$/)
+        assert.deepEqual([shown(), keys.save!.dirty], [[false, false, false], true])
+      }
+      await loses()
+      if (lostAgain) {
+        slow = /^PUT /
+        puts.length = 0
+        await save()
+        await loses()
+        assert.deepEqual(puts, ['one/roles ["blue"]', 'one/roles ["blue"]'])
+      }
+      slow = /^PUT /
+      parts.length = 0
+      puts.length = 0
+      await save()
+      await answerAll()
+      assert.deepEqual([puts, parts, inWindow()], [['one/roles ["blue"]'], [{ add: [], remove: ['blue'] }], ''])
+      byOther({ roles: [], hidden: true })
+      assert.deepEqual(has('channel-name') && shown(), [false, false, false])
+      parts.length = 0
+      await nameAndSave('second')
+      await pass(500)
+      assert.match(inWindow(), /pick everyone or a role$/)
+      assert.deepEqual(parts, [])
+    })
 
 for (const by of ['the keys', 'the button'])
   for (const arrived of [false, true])

@@ -1887,6 +1887,8 @@ function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles
   return { roles, change: change && mayBeOpen ? { ...change, add: roles } : change };
 }
 
+const listSent = (open: ChannelDraft, roles: string[], room: GroupRoom, item: Channel): string[] => (open.emptied && roles.length === 0 && !open.opened ? keptIds(room, item) : roles);
+
 function seersPart({ roles, was, tried, opened, given, touched = [] }: ChannelDraft): SeersChange | undefined {
   if (roles.length === 0 && opened) return undefined;
   const before = [was.roles, ...tried.seers.map(idsIn)];
@@ -2440,7 +2442,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       seers &&
         whileOut(from('seers'), savedInRoom(
           server,
-          setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')),
+          setChannelRoles(server, item.name, listSent(from('seers'), seers.roles, live, item), item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
         )).then((end) => (dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
@@ -2535,11 +2537,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
             const gone = held.length > 0 || isHidden ? next.roles.filter((id) => open.was.roles.includes(id) && ![...held, ...touched, ...(seers.change?.add ?? [])].includes(id)) : [];
             const lent = lentBeside(held).filter((id) => !touched.includes(id));
             const lit = [...next.roles.filter((id) => !gone.includes(id) && (again.includes(id) || !lent.includes(id))), ...theirs];
-            const roles = lit.length === 0 ? next.roles : lit;
+            const emptied = lit.length === 0 && held.length > 0;
+            const roles = lit.length === 0 && !emptied ? next.roles : lit;
             const was = [...new Set([...next.was.roles, ...theirs])].filter((id) => !again.includes(id) && (roles === next.roles || ![...lent, ...gone].includes(id)));
             const given = held.filter((id) => !again.includes(id) && !touched.includes(id) && roles.includes(id));
             const tried = isHidden && !seers.change?.add.length ? { ...next.tried, seers: own } : withPage(held);
-            return { ...next, roles, was: { ...next.was, roles: was }, sentOver: overOf(next), tried, lent, given, touched };
+            return { ...next, emptied, roles, was: { ...next.was, roles: was }, sentOver: overOf(next), tried, lent, given, touched };
           }
           const page = stored ? keptIds(roomNow(room), stored) : before;
           const lit = [...new Set([...page, ...again])];
@@ -2687,7 +2690,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           await orTried(
             whileOut(open, savedInRoom(
               server,
-              setChannelRoles(server, open.from, kept, open.uid, part, turnOf('seers')),
+              setChannelRoles(server, open.from, listSent(open, kept, live, item), open.uid, part, turnOf('seers')),
               () => false,
               ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
             )),
@@ -2793,7 +2796,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const stays = isHome ? `${name} stays everyone's` : null;
       const sendsSeers = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'hidden';
       const own = open.closed && (sendsSeers || !open.was.hidden || open.tried.seers.length > 0 || keptTo(room, name).length > 0);
-      const everyone = open.roles.length === 0 && (open.opened === true || !(item.hidden || own));
+      const everyone = open.roles.length === 0 && (open.opened === true || !(item.hidden || own || (open.emptied && keptTo(room, name).length > 0)));
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
         <li
