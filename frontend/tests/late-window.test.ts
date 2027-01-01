@@ -7271,6 +7271,42 @@ for (const [what, answers, sent, words] of [
     assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[...sent], true, words])
   })
 
+const ROLE_GONE: [RegExp, () => Response] = [/^PUT .*\/roles$/, () => says(404, { error: 'no such role', code: 'role_gone' })]
+const deletes = (id: string) => (room = { ...room, roles: room.roles.filter((one) => one.id !== id) })
+for (const how of ['in turn', 'at once'])
+  for (const news of ['heard before the save', 'not heard'])
+    for (const [where, starts, picks, litAfter, next] of [
+      ["everyone's", {}, ['channel-role-red'], [true, false], []],
+      ['hidden', { hidden: true }, ['channel-role-red'], [false, false], []],
+      ['kept to blue and swapped', { roles: ['blue'] }, ['channel-role-blue', 'channel-role-red'], [false, true], []],
+      ["everyone's, beside blue", {}, ['channel-role-red', 'channel-role-blue'], [false, true], ['roles ["blue"]']]
+    ] as [string, ByOther, string[], boolean[], string[]][])
+      test(`settings: a picked role that was deleted does not hold up the cooldown and the name, and is not sent again: a channel ${where}, ${how}, ${news}`, async () => {
+        byOther(starts)
+        await openOne()
+        for (const pick of picks) await press(pick)
+        await picksCooldown(30)()
+        deletes('red')
+        if (news === 'heard before the save') {
+          heard({ what: 'unrole', id: 'red' })
+          await pass(300)
+        }
+        lost = how === 'in turn' ? ROLE_GONE : [/^PUT /, () => {
+          lost = ROLE_GONE
+          throw new TypeError('Failed to fetch')
+        }]
+        await nameAndSave('news')
+        await pass(1000)
+        lost = null
+        assert.deepEqual([puts.slice(-2).sort(), has('channel-name')], [['one "news"', 'one/cooldown 30'], true])
+        assert.match(inWindow(), /^(channel visibility not saved: )?no such role$/)
+        assert.deepEqual(lit('seers-everyone', 'role-blue'), litAfter)
+        puts.length = 0
+        await nameAndSave('second')
+        await pass(500)
+        assert.deepEqual([puts.map((put) => put.replace('news', 'one').replace('one/', '')), has('channel-name'), inWindow()], [[...next, 'one "second"'], false, ''])
+      })
+
 const BREAKS: [RegExp, () => Response] = [/^PUT /, () => {
   lost = null
   throw new TypeError('Failed to fetch')

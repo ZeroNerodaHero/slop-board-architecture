@@ -51,6 +51,7 @@ import {
   type Page,
   type PageAsk,
   refusedForSure,
+  roleGone,
   type RolePart,
   type RolePerms,
   LEFT_WORDS,
@@ -1746,6 +1747,17 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   };
 }
 
+function withoutGone(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const isHere = (id: string) => room.roles.some((role) => role.id === id);
+  if (draft.roles.every(isHere)) return draft;
+  const { was } = draft;
+  const roles = draft.roles.filter(isHere);
+  const tried = { ...draft.tried, seers: draft.tried.seers.filter((word) => idsIn(word).every(isHere)) };
+  if (roles.length > 0) return { ...draft, roles, tried };
+  const before = was.hidden || was.theirs ? [] : was.roles.filter(isHere);
+  return { ...draft, roles: before, tried, forAll: false, unhides: false, opened: draft.closed === true && !was.hidden && before.length === 0, was: { ...was, roles: before }, picked: { ...draft.picked, seers: undefined } };
+}
+
 function withEveryone(draft: ChannelDraft): ChannelDraft {
   const { was, tried } = draft;
   return {
@@ -2256,6 +2268,15 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (fields.length > 0 && here && !channelOf(here.channels, open)) press.gone();
   }
 
+  async function dropGone(open: ChannelDraft) {
+    const same = sameAccount();
+    const inOpen = inOpening(open);
+    const here = roomNow(room);
+    const known = here.roles.map((role) => role.id);
+    const after = open.roles.every((id) => known.includes(id)) ? await readAgain(room) : here;
+    if (same()) inOpen((now) => withoutGone(now, after));
+  }
+
   const refusedOf = (press: ChannelDraft): Map<ChannelField, unknown> => refusals.current.get(press) ?? new Map<ChannelField, unknown>();
 
   function noteUnanswered(open: ChannelDraft, err: unknown) {
@@ -2403,6 +2424,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       return { ...next, picked: { ...next.picked, seers: 'shown' }, tried: { ...next.tried, seers: now && !now.hidden ? unheard(all, keptIds(roomNow(room), now)) : all } };
     };
     const [, seersEnd, cooldownEnd, nameEnd] = ends;
+    const isGone = seersEnd.status === 'rejected' && roleGone(seersEnd.reason);
     const nameStored = name !== undefined && isBehind() && nameEnd.status === 'fulfilled' && !left.includes('name');
     const withName = (now: ChannelDraft): ChannelDraft => (nameStored && cleanName(now.name) === name ? { ...now, name, from: name, typed: false } : now);
     const isNext = () => {
@@ -2471,6 +2493,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       if (isNext()) return sendNext();
       if (asks) showKept(open);
       if (left.length > 0) showStored(open, left);
+      if (isGone) await dropGone(open);
       return;
     }
     const asStored = (draft: ChannelDraft): ChannelDraft => {
@@ -2546,6 +2569,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const left: ChannelField[] = [];
     const turnedDown: ChannelField[] = [];
     const whys = new Map<ChannelField, unknown>();
+    let gone: Promise<void> | undefined;
     const tells = (field: ChannelField, err: unknown) => {
       whys.set(field, err);
       press.failed(err, field);
@@ -2563,6 +2587,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           if (!now || !hasLanded(open, field, roomNow(room), now)) {
             noteRefusal(asked, field, err);
             turnedDown.push(field);
+            if (roleGone(err)) gone = dropGone(open);
             return tells(field, err);
           }
           return press.done(field);
@@ -2649,6 +2674,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         for (const [field, err] of whys) press.failed(err, field);
         tellUnsent(press, open, unsent);
       }
+      await gone;
       settled(open);
     }
   }
