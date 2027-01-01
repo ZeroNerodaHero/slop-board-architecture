@@ -1,18 +1,36 @@
 export interface CopyPlace {
   clipboard?: Pick<Clipboard, 'writeText'> | null;
   document?: Document | null;
-  host?: Element | null;
 }
 
-function here(host?: Element | null): CopyPlace {
+function here(): CopyPlace {
   return {
-    host,
     clipboard: typeof navigator === 'undefined' ? null : navigator.clipboard,
     document: typeof document === 'undefined' ? null : document
   };
 }
 
-export function copyByCommand(text: string, doc: Document | null | undefined, host?: Element | null): boolean {
+function takesFocus(area: HTMLTextAreaElement, doc: Document): boolean {
+  return [doc.body, ...[...doc.querySelectorAll('dialog[open]')].reverse()].some((host) => {
+    host.appendChild(area);
+    area.focus({ preventScroll: true });
+    return doc.activeElement === area;
+  });
+}
+
+function keepsPlace(doc: Document): () => void {
+  const back = doc.activeElement as HTMLInputElement | null;
+  const { anchorNode, anchorOffset = 0, focusNode, focusOffset = 0 } = doc.getSelection() ?? {};
+  return () => {
+    back?.focus?.({ preventScroll: true });
+    if (typeof back?.selectionStart === 'number') return;
+    const selection = doc.getSelection();
+    if (anchorNode?.isConnected && focusNode?.isConnected) selection?.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    else selection?.removeAllRanges();
+  };
+}
+
+export function copyByCommand(text: string, doc: Document | null | undefined): boolean {
   if (!doc?.body) return false;
   const area = doc.createElement('textarea');
   area.value = text;
@@ -25,37 +43,33 @@ export function copyByCommand(text: string, doc: Document | null | undefined, ho
   area.style.height = '1px';
   area.style.opacity = '0';
   area.style.pointerEvents = 'none';
-  const back = doc.activeElement as HTMLElement | null;
-  (host ?? doc.body).appendChild(area);
+  const putBack = keepsPlace(doc);
   let ok = false;
   try {
-    area.focus({ preventScroll: true });
-    area.select();
-    area.setSelectionRange(0, text.length);
-    ok = doc.execCommand('copy');
+    if (takesFocus(area, doc)) {
+      area.select();
+      area.setSelectionRange(0, text.length);
+      ok = doc.execCommand('copy');
+    }
   } catch {
     ok = false;
   }
   area.remove();
-  back?.focus?.({ preventScroll: true });
+  putBack();
   return ok;
-}
-
-export function copyInside(text: string, host: Element | null): Promise<boolean> {
-  return copyText(text, here(host));
 }
 
 export function copyText(text: string, place: CopyPlace = here()): Promise<boolean> {
   const write = place.clipboard?.writeText;
-  if (!write) return Promise.resolve(copyByCommand(text, place.document, place.host));
+  if (!write) return Promise.resolve(copyByCommand(text, place.document));
   let sent: Promise<void>;
   try {
     sent = write.call(place.clipboard, text);
   } catch {
-    return Promise.resolve(copyByCommand(text, place.document, place.host));
+    return Promise.resolve(copyByCommand(text, place.document));
   }
   return Promise.resolve(sent).then(
     () => true,
-    () => copyByCommand(text, place.document, place.host)
+    () => copyByCommand(text, place.document)
   );
 }

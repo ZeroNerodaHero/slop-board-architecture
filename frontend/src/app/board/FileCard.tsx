@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
 import { FileGone, fileSize, paintPdfDoc, readText } from '@/app/board/files'
 import { Failed } from '@/app/home/phone-lists'
 import type { PostFile } from '@/contracts/model'
-import { copyInside } from '@/infra/copy-text'
+import { copyText } from '@/infra/copy-text'
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote'
 import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -77,8 +77,8 @@ function Copy({ text }: { text: string }) {
         type="button"
         aria-label="copy"
         className={ICON}
-        onClick={(e) => {
-          void copyInside(text, e.currentTarget.closest('dialog')).then((ok) => {
+        onClick={() => {
+          void copyText(text).then((ok) => {
             setCopied(ok)
             window.clearTimeout(timer.current)
             timer.current = window.setTimeout(() => setCopied(null), 1200)
