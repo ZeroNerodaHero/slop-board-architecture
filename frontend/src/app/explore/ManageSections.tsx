@@ -1935,6 +1935,8 @@ function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
 }
 
 function hiddenSince(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  if (draft.lent && draft.emptied === 'by the page' && draft.hidSince && !item.hidden && draft.roles.length > 0 && draft.roles.every((id) => draft.given?.includes(id)))
+    return { ...draft, closed: false, hidSince: false, hid: true, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles: draft.roles, hidden: false } };
   if (draft.lent && draft.emptied === 'by the page' && draft.roles.length === 0 && !draft.opened) {
     if (item.hidden && !(draft.picked?.seers && draft.closed)) return { ...draft, closed: true, hidSince: true, picked: { ...draft.picked, seers: true } };
     if (isOpenToAll(room, item) && (draft.hidSince || draft.picked?.seers)) return { ...draft, closed: false, hidSince: false, hid: true, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles: [], hidden: false } };
@@ -3009,7 +3011,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
               return {
                 ...next,
                 roles: [],
-                emptied: lent.length > 0 && 'by the page',
+                emptied: (isHidden || lent.length > 0) && 'by the page',
                 closed: isHidden || next.closed,
                 opened: !isHidden && next.closed === true,
                 hidSince: isHidden,
@@ -3020,7 +3022,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                 sentOver: overOf(next),
                 stillAdds: isHidden ? undefined : seers.change?.add.filter((id) => !held.includes(id)),
                 tried: lent.length > 0 || (isHidden && seers.change?.add.length) ? withPage(held) : { ...next.tried, seers: own },
-                ...(lent.length > 0 ? { lent, given: [], touched } : { lent: undefined, given: undefined, touched: undefined })
+                ...(isHidden || lent.length > 0 ? { lent, given: [], touched } : { lent: undefined, given: undefined, touched: undefined })
               };
             const roles = lit;
             const was = [...new Set([...next.was.roles, ...theirs])].filter((id) => !again.includes(id) && (roles === next.roles || ![...lent, ...gone].includes(id)));
