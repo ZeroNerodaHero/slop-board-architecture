@@ -3862,6 +3862,112 @@ for (const how of ['in turn', 'at once'])
     assert.deepEqual([rolePuts().length, has('channel-name')], [1, false])
   })
 
+for (const how of ['in turn', 'at once'])
+  for (const [ends, gives] of [
+    ['refused', () => says(409, { error: 'name taken' })],
+    ['not answered', noLink]
+  ] as const)
+    for (const [what, saves, back] of [
+      ['name', () => nameAndSave('solo'), async () => type('channel-name', 'one')],
+      ['cooldown', () => pickAndSave('channel-cooldown-15'), () => press('channel-cooldown-0')]
+    ] as const)
+      test(`the second click of a double click does not answer the question when another ${what} is ${ends} between the two, ${how}`, async () => {
+        await askedOverEveryone(0)
+        slow = /^PUT /
+        await saves()
+        await back()
+        await pass(20)
+        await submit('channel-name')
+        assert.equal(waits.length, 1)
+        if (how === 'at once') {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+          for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(10)
+        }
+        slow = null
+        lost = [/^PUT /, gives]
+        for (const { go } of waits.splice(0)) go()
+        await settle()
+        await settle()
+        lost = null
+        await pass(20)
+        await submit('channel-name')
+        await pass(20)
+        assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+        assert.match(inWindow(), /pick everyone or a role/)
+        await pass(600)
+        await press('channel-seers-everyone')
+        await submit('channel-name')
+        assert.deepEqual([rolePuts(), has('channel-name')], [['one/roles []'], false])
+      })
+
+const endsAtOnceOr = async (how: string) => {
+  if (how === 'at once') {
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(10)
+  }
+  slow = null
+  for (const { go } of waits.splice(0)) go()
+  await settle()
+  await settle()
+}
+const holdsTheClick = async () => {
+  puts.length = 0
+  await submit('channel-name')
+  await pass(20)
+  assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+  assert.match(inWindow(), /pick everyone or a role/)
+  assert.deepEqual(puts, [])
+  await pass(600)
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  assert.equal(rolePuts().length, 1)
+}
+for (const how of ['in turn', 'at once'])
+  for (const when of ['while her name is out', 'right after her name is stored'])
+    test(`the second click of a double click does not answer the question when another owner's cooldown is heard ${when}, ${how}`, async () => {
+      await askedOverEveryone()
+      slow = /^PUT /
+      await nameAndSave('solo')
+      const news = async () => {
+        byOther({ roles: [], hidden: false, cooldown: 15 })
+        if (when !== 'while her name is out') room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name: 'solo' } : one)) }
+        heard({ what: 'seers' })
+        await pass(200)
+      }
+      if (when === 'while her name is out') await news()
+      await endsAtOnceOr(how)
+      if (when !== 'while her name is out') await news()
+      await pass(50)
+      await holdsTheClick()
+    })
+
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves] of [
+    ['name', () => nameAndSave('solo')],
+    ['cooldown', () => pickAndSave('channel-cooldown-15')]
+  ] as const)
+    test(`the second click of a double click does not answer the question when the api leaves her ${what} for another owner's, ${how}`, async () => {
+      await askedOverEveryone()
+      slow = /^PUT /
+      await saves()
+      byOther({ roles: [], hidden: false, ...(what === 'cooldown' && { cooldown: 60 }) })
+      if (how === 'at once') {
+        breaksOnce()
+        waits.splice(0, 1)[0]!.go()
+        for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(10)
+      }
+      lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+      slow = null
+      for (const { go } of waits.splice(0)) go()
+      await settle()
+      await settle()
+      lost = null
+      await pass(50)
+      await holdsTheClick()
+    })
+
 test('a name put back and saved right after the save that changed it ends is sent, also when it was saved just before', async () => {
   await askedOverEveryone()
   await nameAndSave('solo')
