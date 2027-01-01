@@ -568,6 +568,31 @@ CASES['channel visibility: a role taken back in a hidden channel while its save 
   same([await mark(), it.at.came.length], ['only helpers', 1], 'what the row reads after cancel, and the saves that came');
   if (!it.phone) same(await it.page.locator('p#group-manage-error').textContent(), '', 'the line once its question was cancelled');
 };
+CASES['channel visibility: the question of a save she left for another tab is a notice over settings that names the channel'] = async (it) => {
+  it.at.room.channels[1].hidden = true;
+  await it.into('channels');
+  await says(it, [['seers', {}]]);
+  await it.page.locator('#channel-open-music', { hasText: 'hidden' }).waitFor();
+  await it.press('#channel-open-music');
+  it.at.slow = 'on its way';
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  if (it.phone) await it.page.goBack();
+  await it.into('roles');
+  await it.page.locator('#channel-form').waitFor({ state: 'detached' });
+  it.at.slow = null;
+  it.at.held.splice(0)[0]();
+  const notice = it.page.locator('#group-action-error');
+  await notice.filter({ hasText: 'pick everyone or a role' }).waitFor();
+  await wait(300);
+  if (process.env.SHOT) await it.page.screenshot({ path: `${process.env.SHOT}-${it.phone ? 390 : 1280}.png` });
+  same([(await notice.innerText()).includes('#music visibility'), await it.page.locator('#group-manage').isVisible(), await it.page.locator('#group-manage-error', { hasText: 'visibility' }).count()], [true, true, 0], 'whether the notice names the channel, settings are up, and the lines about it');
+  await it.press('#group-action-error button:text-is("ok")');
+  await notice.waitFor({ state: 'detached' });
+};
 CASES['a late ban: older than the last read of the group it changes nothing, a newer one takes the member off the list'] = async (it) => {
   const { room } = it.at;
   const shown = async (want, what) => {
@@ -1508,7 +1533,7 @@ async function longList(it) {
   };
 }
 
-CASES['a refused role of the form before cancel: a notice tells it when the next save closes the form low in a long list of channels'] = async (it) => {
+CASES['a refused role of the form before cancel: nothing is told once the save that took it off is stored and closes the form'] = async (it) => {
   if (it.phone) return;
   const answers = await longList(it);
   await it.press('#channel-open-room29');
@@ -1521,9 +1546,8 @@ CASES['a refused role of the form before cancel: a notice tells it when the next
   await answers(0, 403, { error: "you can't say who sees a channel" });
   await answers(1, 200, { roles: [], hidden: false });
   await it.page.locator('#channel-form').waitFor({ state: 'detached' });
-  await it.page.locator('#group-manage-notice').waitFor({ timeout: 3000 });
-  const said = await it.page.locator('#group-manage-notice').textContent();
-  same(said.includes("you can't say who sees a channel"), true, `what the notice says: ${said}`);
+  await wait(1000);
+  same([await it.page.locator('#group-manage-notice').count(), (await it.page.locator('#group-manage-error').allTextContents()).join('')], [0, ''], 'the notice and the line');
 };
 for (const place of ['in sight', 'scrolled away'])
   CASES[`a refusal of another channel: it stands over the page with its name, the one of the open channel in its form, the form ${place}`] = async (it) => {
