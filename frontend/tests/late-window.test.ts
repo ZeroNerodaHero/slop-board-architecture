@@ -7781,6 +7781,80 @@ test('settings: a role picked while the save that keeps the question from before
   assert.deepEqual(lit('role-blue'), [true])
 })
 
+const OTHER_PICKS = [
+  ['everyone', {}, 'role-red', ['seers-everyone']],
+  ['the role that was lit, pressed off and on,', { roles: ['red'] }, 'seers-everyone', ['role-red', 'role-red']]
+] as const
+
+for (const [what, kept, first, again] of OTHER_PICKS)
+  for (const [how, answer] of [
+    ['got no answer', () => says(502, { error: 'no answer here' })],
+    ['was refused', () => says(403, { error: 'not your channel' })]
+  ] as const)
+    for (const named of [false, true])
+      test(`settings: ${what} saved${named ? ' with a name' : ''} in the form opened again still tells that the save before cancel ${how}`, async () => {
+        byOther(kept as unknown as ByOther)
+        await openOne()
+        slow = /^PUT /
+        await pickAndSave(`channel-${first}`)
+        await press('channel-cancel')
+        await press('channel-open-one')
+        for (const id of again) await press(`channel-${id}`)
+        if (named) await nameAndSave('news')
+        else await submit('channel-name')
+        lost = [/\/roles$/, () => {
+          lost = null
+          return answer()
+        }]
+        await answerAll()
+        await pass(500)
+        assert.match(JSON.stringify([stage.shown, inWindow()]), /channel visibility not saved/)
+        assert.equal(puts.filter((put) => put.includes('"news"')).length, named ? 1 : 0)
+      })
+
+test('settings: everyone saved in the form opened again tells that the role from before cancel got no answer when another owner keeps the channel to a role meanwhile', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await pickAndSave('channel-seers-everyone')
+  await elsewhere({ roles: ['blue'] })
+  lost = [/\/roles$/, () => {
+    lost = null
+    return says(502, { error: 'no answer here' })
+  }]
+  await answerAll()
+  await pass(500)
+  assert.match(JSON.stringify([stage.shown, inWindow()]), /channel visibility not saved/)
+})
+
+for (const at of ['in turn', 'at once'] as const)
+  test(`settings: everyone saved in the form opened again is not counted as stored while a role from before cancel may still arrive, ${at}`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-role-red')
+    await pickAndSave('channel-role-red')
+    await press('channel-cancel')
+    await elsewhere({ roles: [], hidden: false })
+    await press('channel-open-one')
+    await press('channel-role-blue')
+    await press('channel-seers-everyone')
+    await nameAndSave('news')
+    if (at === 'at once') breaksOnce()
+    else
+      lost = [/\/roles$/, () => {
+        lost = null
+        return says(502, { error: 'no answer here' })
+      }]
+    await answerAll()
+    await pass(500)
+    assert.match(JSON.stringify([stage.shown, inWindow()]), /channel visibility not saved/)
+    assert.equal(puts.at(-1), 'one "news"')
+  })
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
