@@ -53,7 +53,8 @@ test('thread page quote number reaches only inside its own post on phones', () =
   const postNo = between(thread, 'function PostNo', 'function PostWhen')
   assert.match(postNo, /className="relative shrink-0 [^"]*max-md:after:absolute max-md:after:-inset-x-1\.5 max-md:after:-bottom-1 max-md:after:-top-\[11px\] max-md:after:content-\[''\]"/)
   assert.doesNotMatch(postNo, /-inset-y-3\.5|-inset-x-2 /)
-  assert.match(thread, /op \? 'py-2' : 'py-1\.5'/)
+  assert.match(thread, /postPad\(op\)/)
+  assert.match(readFileSync(new URL('../src/app/board/shapes.ts', import.meta.url), 'utf8'), /op \? 'py-2' : 'py-1\.5'/)
 })
 
 test('board title reaches 44px on phones', () => {

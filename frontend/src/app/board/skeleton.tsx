@@ -1,21 +1,38 @@
-import { SideBones, storedListWidth } from '@/app/board/ThreadSidebar'
-import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { fillCount, useBoneRoom } from '@/app/board/bone-fill'
+import {
+  CATALOG_GRID,
+  lastAt,
+  LIST,
+  LIST_FOOT,
+  LIST_LAST,
+  LIST_LEAD,
+  LIST_REPLY,
+  LIST_ROW,
+  LIST_SIZES,
+  LIST_TEXT,
+  LIST_THUMB,
+  PHONE_POST_HEAD,
+  PHONE_POST_SIZES,
+  PHONE_POST_WORDS,
+  PHONE_SUBJECT,
+  phonePost,
+  POST,
+  POST_SIZES,
+  POST_TEXT,
+  postPad,
+  TILE,
+  tileCols,
+  wordsAt
+} from '@/app/board/shapes'
+import { SidebarBones } from '@/app/board/side-bones'
+import { TileBone, WordBones } from '@/app/board/tile-bone'
+import { useViewPrefs } from '@/app/board/view-prefs'
+import { Bone, PULSE, Skeleton } from '@/shared-components/Skeleton'
+import { cn } from '@/utils/cn'
 
 export const STAGE = 'flex h-full min-h-0 items-stretch gap-6 overflow-clip max-md:block max-md:h-[calc(var(--vvh,100dvh)-var(--banner-h,0px)-var(--title-row,3.5rem)-1rem)]'
 
 export const PHONE_STAGE = 'relative h-[calc(var(--vvh,100dvh)-var(--banner-h,0px)-var(--title-row,3.5rem))] overflow-hidden'
-
-const TILES = 12
-const ROWS = 8
-const POSTS = 6
-
-function listView(): boolean {
-  try {
-    return localStorage.getItem('boards:view') === 'list'
-  } catch {
-    return false
-  }
-}
 
 export function TitleBone() {
   return (
@@ -25,16 +42,72 @@ export function TitleBone() {
   )
 }
 
-function TileBones() {
+const PANE = 'h-full overflow-hidden'
+const BAR = 'pointer-events-none overflow-y-scroll [&::-webkit-scrollbar-thumb]:bg-transparent'
+
+function TileBones({ threads }: { threads: number | null }) {
+  const { ref, room, wide, rem } = useBoneRoom<HTMLDivElement>()
+  const { count, over } = fillCount(room / Math.min(1, rem), { ...TILE, cols: tileCols(wide) }, threads)
   return (
-    <div className="p-1">
-      <ul id="board-skeleton-grid" className="grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6">
-        {Array.from({ length: TILES }, (_, i) => (
-          <li key={i} className="min-w-0">
-            <Bone className="h-[150px] w-full rounded-none" />
-            <Bone className="mt-1 h-4 w-20" />
-            <Bone className="mt-0.5 h-[19px] w-3/4" />
-            <Bone className="mt-0.5 h-[29px] w-full" />
+    <div ref={ref} data-bone-room className={cn(PANE, over && BAR)}>
+      <div className="p-1">
+        <ul id="board-skeleton-grid" className={cn(CATALOG_GRID, PULSE)}>
+          {Array.from({ length: count }, (_, i) => (
+            <li key={i} className="min-w-0">
+              <TileBone />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+function ReplyBone() {
+  return (
+    <div className={LIST_REPLY}>
+      <div className={cn('min-w-0 flex-1', PULSE)}>
+        <span className="flex h-4 items-center">
+          <Bone still className="h-3 w-32" />
+        </span>
+        <span className="mt-px flex h-[17px] items-center">
+          <Bone still className="h-3 w-1/3" />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function RowBones({ threads }: { threads: number | null }) {
+  const { ref, room, rem } = useBoneRoom<HTMLDivElement>()
+  const { count, over } = fillCount(room / Math.min(1, rem), LIST_SIZES, threads)
+  return (
+    <div ref={ref} data-bone-room className={cn(PANE, over && BAR)}>
+      <ul id="board-skeleton-grid" className={LIST}>
+        {Array.from({ length: count }, (_, i) => (
+          <li key={i}>
+            <div className={cn(LIST_ROW, 'border-l-secondaryStroke')}>
+              <div className={cn(LIST_LEAD, PULSE)}>
+                <Bone still className={cn('shrink-0 rounded-card', LIST_THUMB)} />
+                <div className="min-w-0 flex-1">
+                  <span className="flex h-[18px] items-center">
+                    <Bone still className="h-3.5 w-1/3" />
+                  </span>
+                  <WordBones lines={['w-2/5', 'w-1/4']} className={LIST_TEXT} />
+                  <span className={LIST_FOOT}>
+                    <Bone still className="my-0.5 h-3 w-20" />
+                    <Bone still className="ml-auto h-3 w-32" />
+                  </span>
+                </div>
+              </div>
+              {lastAt(i) > 0 && (
+                <div className={LIST_LAST}>
+                  {Array.from({ length: lastAt(i) }, (_, at) => (
+                    <ReplyBone key={at} />
+                  ))}
+                </div>
+              )}
+            </div>
           </li>
         ))}
       </ul>
@@ -42,32 +115,26 @@ function TileBones() {
   )
 }
 
-function RowBones() {
-  return (
-    <ul id="board-skeleton-grid">
-      {Array.from({ length: ROWS }, (_, i) => (
-        <li key={i} className="border-b border-primaryStroke last:border-b-0">
-          <div className="border border-transparent px-2 py-3">
-            <Bone className="h-5 w-1/2" />
-            <Bone className="mt-1 h-6 w-full" />
-            <Bone className="ml-auto mt-1 h-4 w-16" />
-          </div>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 export function PhoneThreadBones() {
+  const { ref, room, rem } = useBoneRoom<HTMLDivElement>()
+  const { count } = fillCount(room / Math.min(1, rem), PHONE_POST_SIZES)
   return (
     <Skeleton id="thread-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2">
-        <Bone className="my-0.5 h-[22px] w-3/4" />
-        <Bone className="mt-2 h-4 w-32" />
-        <Bone className="mb-3 mt-2 h-16 w-full rounded-card" />
-        {Array.from({ length: POSTS }, (_, i) => (
-          <Bone key={i} className="h-[60px] w-full shrink-0 rounded-card" />
-        ))}
+      <div data-bone-room className="min-h-0 flex-1 overflow-hidden px-2">
+        <WordBones lines={['w-3/4']} className={cn(PHONE_SUBJECT, PULSE)} />
+        <div ref={ref}>
+          {Array.from({ length: count }, (_, i) => (
+            <div key={i} className={cn(PHONE_POST_WORDS, phonePost(i === 0))}>
+              <div className={PULSE}>
+                <span className={PHONE_POST_HEAD}>
+                  <Bone still className="h-3 w-24" />
+                  <Bone still className="ml-auto h-3 w-10" />
+                </span>
+                <WordBones lines={wordsAt(i)} />
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
       <div className="shrink-0 border-t border-primaryStroke bg-backgroundSecondary p-2">
         <Bone className="h-10 w-full" />
@@ -77,43 +144,44 @@ export function PhoneThreadBones() {
 }
 
 export function ThreadBones() {
+  const { ref, room, rem } = useBoneRoom<HTMLDivElement>()
+  const { count } = fillCount(room / Math.min(1, rem), POST_SIZES)
   return (
     <Skeleton id="thread-skeleton" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-hidden px-1 pt-2">
-        {Array.from({ length: POSTS }, (_, i) => (
-          <div key={i}>
-            <Bone className="h-4 w-32" />
-            <Bone className="mt-2 h-4 w-3/4" />
-            <Bone className="mt-1.5 h-4 w-1/2" />
+      <div ref={ref} data-bone-room className={cn('min-h-0 flex-1 px-1', BAR)}>
+        {Array.from({ length: count }, (_, i) => (
+          <div key={i} className={cn(POST, postPad(i === 0))}>
+            <div className={PULSE}>
+              <span className="flex h-[21px] items-center gap-1.5 pr-[6.5rem]">
+                <Bone still className="h-5 w-5" />
+                <Bone still className="h-3.5 w-20" />
+                <Bone still className="ml-auto h-3 w-[70px]" />
+              </span>
+              <WordBones lines={wordsAt(i)} className={cn(POST_TEXT, 'block')} />
+            </div>
           </div>
         ))}
       </div>
-      <div className="shrink-0 border-t border-primaryStroke px-2 py-1.5 bubble:border-transparent max-md:pb-2">
-        <Bone className="h-11 w-full max-md:h-10" />
+      <div className="shrink-0 border-t border-primaryStroke px-2 pb-2 pt-1.5 bubble:border-transparent">
+        <Bone className="h-[42px] w-full bubble:rounded-bubble" />
       </div>
     </Skeleton>
   )
 }
 
-export function BoardBones({ open, archive }: { open: boolean; archive: boolean }) {
+export function BoardBones({ open, archive, threads }: { open: boolean; archive: boolean; threads: number | null }) {
+  const { view } = useViewPrefs()
   if (!open) {
     return (
       <Skeleton className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {!archive && listView() ? <RowBones /> : <TileBones />}
+        {!archive && view === 'list' ? <RowBones threads={threads} /> : <TileBones threads={threads} />}
       </Skeleton>
     )
   }
   return (
     <>
       <div className="relative flex h-full min-h-0 min-w-0 shrink-0 flex-col max-lg:hidden">
-        <Skeleton
-          id="board-skeleton-sidebar"
-          style={{ width: storedListWidth() }}
-          className="h-full min-h-0 overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary px-1 pt-1"
-        >
-          <Bone className="mx-1 mb-3 h-4 w-16" />
-          <SideBones />
-        </Skeleton>
+        <SidebarBones />
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:h-full">
         <ThreadBones />

@@ -8,6 +8,7 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import { PostEmbeds } from '@/app/board/post-embeds'
 import { quoteIdsOf } from '@/app/board/post-format'
 import { PostText } from '@/app/board/quotes'
+import { PHONE_POST_HEAD, PHONE_POST_WORDS, PHONE_SUBJECT, phonePost } from '@/app/board/shapes'
 import { SharePost } from '@/app/board/share-post'
 import { closeThreadSearch, THREAD_SEARCH_OPENER, ThreadSearchBox, useThreadSearch } from '@/app/board/thread-search'
 import type { Author, Board, Post } from '@/contracts/model'
@@ -54,7 +55,7 @@ export function PhoneThreadBar({ board, place, children }: { board: Board | null
 
 export function PhoneThreadHead({ subject }: { subject: string }) {
   return (
-    <h1 id="thread-title" className="pb-2 pt-2.5 text-[19px] font-bold leading-[1.15] tracking-[-0.02em] [overflow-wrap:anywhere]">
+    <h1 id="thread-title" className={cn(PHONE_SUBJECT, '[overflow-wrap:anywhere]')}>
       {signPieces(subject)}
     </h1>
   )
@@ -146,8 +147,9 @@ export const PhonePost = memo(function PhonePost({
       ref={ref}
       {...handlers}
       className={cn(
-        'group/line relative flow-root text-[13.5px] leading-[1.45] text-textPrimary [-webkit-touch-callout:none] [overflow-wrap:anywhere] [@media(hover:none)]:select-none',
-        post.op ? 'pb-1.5' : 'mt-1.5 rounded-card border border-primaryStroke bg-backgroundSecondary px-2 pb-[9px]',
+        PHONE_POST_WORDS,
+        'group/line relative flow-root text-textPrimary [-webkit-touch-callout:none] [overflow-wrap:anywhere] [@media(hover:none)]:select-none',
+        phonePost(post.op),
         !post.op && (lit || pressed) && 'bg-backgroundTertiary',
         !post.op && lit && 'border-primaryBlue'
       )}
@@ -179,7 +181,7 @@ export const PhonePost = memo(function PhonePost({
           }
         />
       </span>
-      <header className="flex h-[30px] items-center gap-1.5 whitespace-nowrap">
+      <header className={cn(PHONE_POST_HEAD, 'whitespace-nowrap')}>
         <span className="flex min-w-0 items-center gap-1.5">
           <Poster author={post.author} />
         </span>

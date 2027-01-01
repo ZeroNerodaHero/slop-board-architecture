@@ -2,6 +2,7 @@ import { RiLockLine, RiPushpinLine } from '@remixicon/react'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { fillCount, useBoneRoom } from '@/app/board/bone-fill'
 import { CatalogTile, NoThreads, OpText } from '@/app/board/catalog'
 import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
@@ -9,6 +10,8 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import { NewThreadButton } from '@/app/board/new-thread-button'
 import { type ListSpot, lookOf, spotAt, spotTop } from '@/app/board/phone-spot'
 import { useFilters } from '@/app/board/prefs'
+import { CARD, CARD_PICTURE, CARD_TEXT, CARD_TITLE, CARD_WORDS, CARDS, cardSizes, COLUMNS, ROW, ROW_SIZES, ROW_TEXT, ROW_THUMB, ROW_TITLE, ROW_WORDS, TILE, wordsAt } from '@/app/board/shapes'
+import { TileBone, WordBones } from '@/app/board/tile-bone'
 import { ViewMenu } from '@/app/board/view-menu'
 import { type PhoneView, useViewPrefs } from '@/app/board/view-prefs'
 import { PhoneSearchField, usePhoneSearch } from '@/app/search/phone-search'
@@ -18,19 +21,12 @@ import { keptPlaces } from '@/infra/kept-tops'
 import { cardSide } from '@/infra/thumb'
 import { PhoneBar, TIGHT_BUTTON } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
-import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { Bone, PULSE, Skeleton } from '@/shared-components/Skeleton'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 import { shortCount } from '@/utils/count'
 
 const MORE_PX = 600
-const BONES = 7
-const ROW = 'flex min-h-[88px] w-full gap-2.5 border-b border-primaryStroke p-2.5'
-const CARDS = 'flex flex-col gap-2.5 p-2.5'
-const CARD = 'block overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary'
-const CARD_PICTURE = 'aspect-[3/2] w-full min-[560px]:aspect-[5/2]'
-const CARD_WORDS = 'flex flex-col gap-1.5 p-3'
-const COLUMNS = 'grid grid-cols-2 gap-x-2.5 gap-y-4 p-2.5'
 
 const spots = keptPlaces<ListSpot>('board-spots')
 
@@ -80,55 +76,55 @@ export function PhoneBoardBar({
   )
 }
 
-function RowBones() {
-  return Array.from({ length: BONES }, (_, i) => (
-    <div key={i} className={ROW}>
-      <Bone className="h-[68px] w-[68px] shrink-0 rounded-card" />
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <Bone className="h-4 w-2/3" />
-        <Bone className="h-4 w-full" />
-        <Bone className="mt-auto h-3 w-1/2" />
+function RowBone({ i }: { i: number }) {
+  return (
+    <div className={ROW}>
+      <Bone still className={cn(ROW_THUMB, PULSE)} />
+      <span className={cn(ROW_WORDS, PULSE)}>
+        <WordBones lines={['w-2/3']} className={ROW_TITLE} />
+        <WordBones lines={wordsAt(i)} className={ROW_TEXT} />
+        <span className="mt-auto flex h-[14px] items-center">
+          <Bone still className="h-3 w-1/2" />
+        </span>
       </span>
     </div>
-  ))
+  )
 }
 
-function CardBones() {
+function CardBone({ i }: { i: number }) {
   return (
-    <div className={CARDS}>
-      {Array.from({ length: BONES }, (_, i) => (
-        <div key={i} className={CARD}>
-          <Bone className={cn(CARD_PICTURE, 'rounded-none')} />
-          <span className={CARD_WORDS}>
-            <Bone className="h-5 w-2/3" />
-            <Bone className="h-10 w-full" />
-            <Bone className="mt-1 h-3.5 w-1/2" />
-          </span>
-        </div>
-      ))}
+    <div className={CARD}>
+      <Bone still className={cn(CARD_PICTURE, 'rounded-none', PULSE)} />
+      <span className={cn(CARD_WORDS, PULSE)}>
+        <WordBones lines={['w-2/3']} className={CARD_TITLE} />
+        <WordBones lines={wordsAt(i)} className={CARD_TEXT} />
+        <span className="mt-1 flex h-4 items-center">
+          <Bone still className="h-3 w-1/2" />
+        </span>
+      </span>
     </div>
   )
 }
 
-function ColumnBones() {
-  return (
-    <div className={COLUMNS}>
-      {Array.from({ length: BONES * 2 }, (_, i) => (
-        <div key={i} className="min-w-0">
-          <Bone className="mb-1 h-[150px] w-full rounded-none" />
-          <Bone className="h-4 w-20" />
-          <Bone className="mt-0.5 h-[19px] w-3/4" />
-          <Bone className="mt-0.5 h-[29px] w-full" />
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function Bones({ view }: { view: PhoneView }) {
+function Bones({ view, threads }: { view: PhoneView; threads: number | null }) {
+  const { ref, room, wide, rem } = useBoneRoom<HTMLDivElement>()
+  const sizes = view === 'cards' ? cardSizes(wide) : view === 'columns' ? { ...TILE, gap: 16 } : ROW_SIZES
+  const places = Array.from({ length: fillCount(room / Math.min(1, rem), sizes, threads).count }, (_, i) => i)
   return (
     <Skeleton id="board-skeleton-grid">
-      {view === 'cards' ? <CardBones /> : view === 'columns' ? <ColumnBones /> : <RowBones />}
+      <div ref={ref} className={cn(LIST[view], view === 'columns' && PULSE)}>
+        {places.map((i) =>
+          view === 'cards' ? (
+            <CardBone key={i} i={i} />
+          ) : view === 'columns' ? (
+            <div key={i} className="min-w-0">
+              <TileBone />
+            </div>
+          ) : (
+            <RowBone key={i} i={i} />
+          )
+        )}
+      </div>
     </Skeleton>
   )
 }
@@ -136,8 +132,8 @@ function Bones({ view }: { view: PhoneView }) {
 export function PhoneBoardBones() {
   const { phone } = useViewPrefs()
   return (
-    <div className="h-full overflow-hidden">
-      <Bones view={phone} />
+    <div data-bone-room className="h-full overflow-hidden">
+      <Bones view={phone} threads={null} />
     </div>
   )
 }
@@ -166,13 +162,13 @@ function Row({ card }: { card: ThreadCard }) {
         className={`${ROW} rounded-control hover:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue bubble:rounded-none`}
       >
         {(card.thumb || card.video) && (
-          <span className="relative block h-[68px] w-[68px] shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary">
+          <span className={cn(ROW_THUMB, 'relative block overflow-hidden border border-secondaryStroke bg-backgroundTertiary')}>
             <LeadThumb src={card.thumb} video={card.video} side={160} mark="sm" />
           </span>
         )}
-        <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-          <span className="text-[15px] font-bold leading-[1.2] [overflow-wrap:anywhere]">{signPieces(card.subject || `no.${card.opNum}`)}</span>
-          <span className="line-clamp-2 text-[13px] leading-[1.42] text-textSecondary [overflow-wrap:anywhere]">
+        <span className={ROW_WORDS}>
+          <span className={cn(ROW_TITLE, '[overflow-wrap:anywhere]')}>{signPieces(card.subject || `no.${card.opNum}`)}</span>
+          <span className={cn(ROW_TEXT, 'line-clamp-2 text-textSecondary [overflow-wrap:anywhere]')}>
             <OpText text={card.opText ?? card.excerpt} />
           </span>
           <Counts card={card} className="mt-auto" />
@@ -201,8 +197,8 @@ const Card = memo(function Card({ card }: { card: ThreadCard }) {
         </span>
       )}
       <span className={CARD_WORDS}>
-        <span className="text-[1.0625rem] font-bold leading-[1.25] [overflow-wrap:anywhere]">{signPieces(card.subject || `no.${card.opNum}`)}</span>
-        <span className={cn('text-sm leading-[1.45] text-textSecondary [overflow-wrap:anywhere]', pictured ? 'line-clamp-3' : 'line-clamp-6')}>
+        <span className={cn(CARD_TITLE, '[overflow-wrap:anywhere]')}>{signPieces(card.subject || `no.${card.opNum}`)}</span>
+        <span className={cn(CARD_TEXT, 'text-textSecondary [overflow-wrap:anywhere]', pictured ? 'line-clamp-3' : 'line-clamp-6')}>
           <OpText text={card.opText ?? card.excerpt} />
         </span>
         <Counts card={card} className="mt-1 text-xs leading-4" />
@@ -223,6 +219,7 @@ function Thread({ card, view, color }: { card: ThreadCard; view: PhoneView; colo
 export function PhoneBoard({
   place,
   hue,
+  threads,
   loading: asking,
   failed,
   cards,
@@ -233,6 +230,7 @@ export function PhoneBoard({
 }: {
   place: string
   hue: number
+  threads: number
   loading: boolean
   failed: boolean
   cards: ThreadCard[]
@@ -305,6 +303,7 @@ export function PhoneBoard({
     <div
       ref={scroller}
       id="phone-board"
+      data-bone-room
       onScroll={(e) => {
         keep(e.currentTarget)
         loadNext()
@@ -312,7 +311,7 @@ export function PhoneBoard({
       className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {loading ? (
-        <Bones view={view} />
+        <Bones view={view} threads={threads} />
       ) : cards.length === 0 ? (
         <NoThreads id="phone-board-empty" total={failed ? null : total} />
       ) : (
