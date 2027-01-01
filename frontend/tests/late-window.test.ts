@@ -16422,3 +16422,33 @@ for (const [from, asks] of [["everyone's", () => askedOverEveryone()], ['hidden'
       await submit('channel-name')
       assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['one/roles []'], false, ''])
     })
+
+for (const how of ['in turn', 'at once'])
+  for (const [from, asks] of [["everyone's", () => askedOverEveryone()], ['hidden', shownOverHidden]] as const)
+    for (const [what, saves] of ONE_PART) {
+      const answers = async (role: string, heard: string, also = () => {}) => {
+        await asks()
+        slow = /^PUT /
+        await saves()
+        await press(`channel-role-${role}`)
+        also()
+        const hears = () => elsewhere({ roles: [heard], hidden: false })
+        if (how === 'at once') await heldTwice(hears)
+        else await hears()
+        puts.length = 0
+        await answerAll()
+      }
+      for (const role of ['red', 'blue'])
+        test(`${role} pressed as the answer and stored while a ${what} is out closes the form of a channel that was ${from}, ${how}`, async () => {
+          await answers(role, role)
+          assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), stage.shown], [[], false, '', []])
+        })
+      test(`a role pressed as the answer and stored while a ${what} is out keeps the form open over a name typed since, of a channel that was ${from}, ${how}`, async () => {
+        await answers('red', 'red', () => type('channel-name', 'news'))
+        assert.deepEqual([rolePuts(), has('channel-name'), propsAt('channel-name').value], [[], true, 'news'])
+      })
+      test(`a role pressed as the answer stays lit when another one is stored while a ${what} is out over a channel that was ${from}, ${how}`, async () => {
+        await answers('blue', 'red')
+        assert.deepEqual([rolePuts(), has('channel-name'), propsAt('channel-role-blue')['aria-pressed'], propsAt('channel-save').disabled], [[], true, true, false])
+      })
+    }

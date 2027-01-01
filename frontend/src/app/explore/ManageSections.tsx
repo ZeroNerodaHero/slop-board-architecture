@@ -2020,6 +2020,14 @@ function isSettled(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): boo
   return (!isSend && alikeChannel(now, press)) || alikeChannel(seen, followed({ ...press, saved: false }, room));
 }
 
+function isAnswerStored(press: ChannelDraft, now: ChannelDraft, room: GroupRoom): boolean {
+  const item = channelOf(room.channels, now);
+  const isOverQuestion = press.aside === true || press.asked === true || (press.picked?.seers === true && seersPicked(press) === 'hidden');
+  if (!item || !isOverQuestion || !sameOpening(press, now) || isWaiting(now, room) || now.picked?.seers !== true || now.roles.length === 0) return false;
+  if (cleanName(now.name) !== cleanName(press.name) || now.cooldown !== press.cooldown) return false;
+  return seersPicked(now) === seersWord(keptIds(room, item), item.hidden);
+}
+
 function hiddenAfterAll(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): ChannelDraft {
   const isTurned = now.hidSince === true && seersPicked(now) === 'hidden' && now.was.roles.length === 0;
   const isStored = press.picked?.seers === true && seersPicked(press) === 'everyone' && (isTurned || (!seersChanged(now) && seersPicked(now) === 'everyone'));
@@ -3007,7 +3015,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     });
     if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 && !tellsGone };
-    if (!stay && turnedDown.length === 0 && replaced.length === 0 && !tellsGone) closeForm(open, (now) => (now && sameOpening(now, open) && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || answeredSince(open, inRoom(now)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)) ? null : now));
+    if (!stay && turnedDown.length === 0 && replaced.length === 0 && !tellsGone) closeForm(open, (now) => (now && (isAnswerStored(open, now, roomNow(room)) || (sameOpening(now, open) && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || answeredSince(open, inRoom(now)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)))) ? null : now));
     if (aside || asks) showTheirs(open);
     if (left.length > 0) showStored(open, left);
   }
@@ -3044,7 +3052,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const clean = cleanName(open.name);
     const inOpen = inOpening(open);
     let drawn = open;
-    const close = () => closeForm(open, (now) => (now && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || answeredSince(open, inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
+    const close = () => closeForm(open, (now) => (now && (isAnswerStored(open, now, roomNow(room)) || (withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || answeredSince(open, inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)))) ? null : now));
     if (waited) {
       const before = last.current;
       const owesName = before?.saved === true && open.typed === true && (nameOwed(open, live, item, turn.pressed.n) || mayStillCome(nameAt(room, open), 'name', clean));
