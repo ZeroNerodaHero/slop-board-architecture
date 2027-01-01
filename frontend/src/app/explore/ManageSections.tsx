@@ -78,7 +78,7 @@ import { allHeld, inTurn, pressedNow, pressedOn, type Turn } from '@/infra/in-tu
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
-import { forgetDoubt, mayStillCome, mayStillLand, ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
+import { forgetDoubt, isOwnWord, mayStillCome, mayStillLand, ownPress, stillWaits, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
 import { type OpenForm } from '@/infra/refusal-told';
@@ -1517,7 +1517,7 @@ interface ChannelDraft {
   gone?: { word: string; why: unknown };
   fresh?: boolean;
   typed?: boolean;
-  nameTouched?: boolean;
+  nameTouched?: 'at rest' | 'over a save';
   saved?: boolean;
   tappedWait?: boolean;
 }
@@ -2330,7 +2330,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
   if (draft && draftItem && draftItem.name !== draft.from) {
     const isOut = saving?.draft.opening === draft.opening;
-    const keepsName = draft.typed && (!draft.nameTouched || isOut);
+    const keepsName = draft.typed && (!draft.nameTouched || (draft.nameTouched === 'over a save' && isOwnWord(nameAt(room, draft), 'name', draftItem.name)));
     setDraft(untouchedChannel(draft) && !isOut ? null : { ...draft, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
@@ -2436,11 +2436,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     asked.current = null;
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
     const isPick = (open.picked?.seers === 'shown' || isResting(open)) && !isAside && seersOwed(open, room, draftItem) === 'send';
-    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const isBeside = (!isVoice(draftItem) && cooldownOwed(open, draftItem)) || seersOwed(open, room, draftItem) !== null;
+    const savesName = open.nameTouched !== undefined && nameOwed(open, room, draftItem) && (!isBeside || stillWaits(nameAt(room, open), 'name', cleanName(open.name)));
+    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
-    if (isPick || isGone || open.tapped || open.tappedWait) setDraft(isGone ? { ...shown, rests: undefined } : shown);
+    if (isPick || isGone || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
-      ? { ...open, ...UNTAPPED, aside: true, picked: { ...open.picked, seers: undefined } }
+      ? { ...shown, aside: true, picked: { ...open.picked, seers: undefined } }
       : isAnswer(shown)
         ? { ...shown, forAll: true }
         : { ...shown };
@@ -2908,8 +2910,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const close = () => closeForm(open, (now) => (now && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || answeredSince(open, inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
     if (waited) {
       const before = last.current;
-      const isOverOlder = before?.saved === true && open.typed === true && mayStillLand(nameAt(room, open), 'name', clean, turn.pressed.n);
-      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open) && !open.forAll && !isOverOlder) {
+      const owesName = before?.saved === true && open.typed === true && (nameOwed(open, live, item, turn.pressed.n) || mayStillCome(nameAt(room, open), 'name', clean));
+      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open) && !open.forAll && !owesName) {
         const asks = orders && (open.aside || before.beside);
         if (!before.saved && !asks) return;
         press.owes(asks ? channelParts(open, live, item).filter((part) => part.field === 'seers').map(asQuestion) : [], !before.saved);
@@ -3082,8 +3084,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const savedOver = (now: ChannelDraft): boolean => now.onItsWay?.seers !== undefined && wantedOf.current.get(now.opening)?.picked?.seers === true;
   const pickedAfter = (now: ChannelDraft): ChannelDraft => (savedOver(now) ? { ...now, onItsWay: { ...now.onItsWay, seers: undefined }, tried: { ...now.tried, seers: [] } } : now);
   const typedName = (open: ChannelDraft, name: string) => {
-    const isMeant = name !== open.from || open.onItsWay?.name === true || saving?.draft.opening === open.opening || renamedIn.current.has(open.opening);
-    return { name, typed: isMeant || mayStillCome(nameAt(room, open), 'name', cleanName(name)), nameTouched: !isMeant };
+    const isMeant = name !== open.from || open.onItsWay?.name === true || renamedIn.current.has(open.opening);
+    const isOut = saving?.draft.opening === open.opening;
+    const nameTouched = isMeant ? undefined : isOut ? ('over a save' as const) : ('at rest' as const);
+    return { name, typed: isMeant || isOut || mayStillCome(nameAt(room, open), 'name', cleanName(name)), nameTouched };
   };
 
   const keyOf = (name: string) => byName.get(name)?.uid ?? name;
