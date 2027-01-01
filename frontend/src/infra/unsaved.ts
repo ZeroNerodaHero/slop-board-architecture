@@ -161,7 +161,7 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
       if (one?.why === null && one.value === sending.find((part) => part.field === field)?.value) Object.assign(one, { why, unsent: true });
     },
     gone: () => {
-      for (const [field, one] of book.owed) if (mine(one) && one.why === null) book.owed.delete(field);
+      for (const [field, one] of book.owed) if (mine(one) && (one.why === null || one.unsent)) book.owed.delete(field);
     }
   };
 }

@@ -4641,7 +4641,8 @@ test('settings: a role taken back while the power to set it was gone is asked ab
   await press('channel-open-one')
   await pickAndSave('channel-role-blue', 'channel-role-blue')
   await mayOrder(false)
-  await nameAndSave('second')
+  type('channel-name', 'second')
+  await saveKey()
   lost = [/^PUT /, () => {
     lost = null
     throw new TypeError('Failed to fetch')
@@ -4649,6 +4650,7 @@ test('settings: a role taken back while the power to set it was gone is asked ab
   slow = null
   waits.splice(0)[0]!.go()
   await pass(1000)
+  assert.equal(inWindow(), 'channel visibility not saved: not allowed')
   await mayOrder(true)
   await elsewhere({ roles: ['red'], hidden: false })
   await pass(600)
@@ -4656,6 +4658,35 @@ test('settings: a role taken back while the power to set it was gone is asked ab
   await submit('channel-name')
   assert.deepEqual([puts.filter((put) => put.includes('roles')), has('channel-name') && lit('role-red')], [[], [true]])
   assert.match(inWindow(), /pick everyone or a role$/)
+})
+
+test('settings: a role taken back without the power to set it is told as not allowed, and the form does not stay open for the question', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-role-red')
+  await mayOrder(false)
+  await nameAndSave('second')
+  lost = [/^PUT /, () => {
+    lost = null
+    throw new TypeError('Failed to fetch')
+  }]
+  await answerAll()
+  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: not allowed', false])
+})
+
+test('settings: a cooldown held back without the power to set it is not told once its channel is deleted', async () => {
+  await openOne()
+  await picksCooldown(30)()
+  await mayOrder(false)
+  slow = /^PUT /
+  await nameAndSave('news')
+  await nameAndSave('third')
+  room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+  heard({ what: 'unchannel', channel: 'one', uid: 'one' })
+  await answerAll()
+  assert.equal(inWindow(), '')
 })
 
 for (const ends of ['it is sent with the next save', 'it is told though the same is saved again meanwhile'])
