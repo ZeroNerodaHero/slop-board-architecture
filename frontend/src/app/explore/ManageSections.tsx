@@ -3098,8 +3098,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function isRefusedWhole(press: ChannelDraft): boolean {
     const live = roomNow(room);
     const now = channelOf(live.channels, press);
-    const form = openNow.current && lineOf(openNow.current) === lineOf(press) ? inRoom(openNow.current) : null;
-    if (!now || (form && seersOwed(form, live, now) !== null)) return false;
+    if (!now) return false;
     const lists = [...lostLists.current.values()].flat().filter((one) => one.line === lineOf(press));
     return lists.length > 0 && lists.every((one) => addsGone(one, live));
   }

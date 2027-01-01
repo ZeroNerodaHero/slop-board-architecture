@@ -5997,6 +5997,17 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(stage.shown, [])
     })
 
+  test(`the line of a lost save goes when a role it adds is deleted, also while another role is lit and not saved yet, saved by ${by}`, async () => {
+    await addStillOut(false, 7, false, ['green', 'yellow'])
+    await press('channel-role-blue')
+    await roleDeleted('yellow')
+    assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [only('blue'), '', true])
+    storing = true
+    await save()
+    await pass(1000)
+    assert.deepEqual([rolesKept(), inWindow()], [['blue'], ''])
+  })
+
   test(`everyone pressed stays a pick while a lost save that adds a role can still land, also when a role of another lost save is deleted, saved by ${by}`, async () => {
     await addStillOut(false)
     room = { ...room, roles: [...room.roles, role('yellow')] }
