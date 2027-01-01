@@ -3310,7 +3310,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const landsLate = (open: ChannelDraft): boolean => mayLandLate(open) || (picksNothing(open) && aListLands(open, true));
 
   const partsOf = (open: ChannelDraft, here: GroupRoom, item: Channel, n?: number): Part[] =>
-    channelParts(open, here, item, n).map((part) => (part.field === 'seers' ? { ...part, mayLand: () => aListLands(open, false) } : part));
+    channelParts(open, here, item, n).map((part) => (part.field === 'seers' ? { ...part, mayLand: () => aListLands(open, false), whyLate: (why: string) => (why === PICK_WHO ? messageOf(unanswered.current.get(lineOf(open)) ?? new Error(why)) : why) } : part));
 
   const isStillOut = (open: ChannelDraft, live: GroupRoom, item: Channel, n: number): boolean => orders && (picksNothing(open) || standsAside(open, live) || maySetRoles(open)) && seersOwed(open, live, item, n) === null && landsLate(open);
 

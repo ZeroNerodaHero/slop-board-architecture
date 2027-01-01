@@ -6527,8 +6527,8 @@ for (const by of ['the keys', 'the button']) {
     await press('channel-role-blue')
   }
 
-  const wholeListLost = async () => {
-    withThree({ roles: ['red', 'green'] })
+  const wholeListLost = async (starts: ByOther = { roles: ['red', 'green'] }) => {
+    withThree(starts)
     numbered(7)
     await openOne()
     slow = /^PUT /
@@ -6620,6 +6620,28 @@ for (const by of ['the keys', 'the button']) {
         assert.equal(inWindow(), '')
       }
       assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
+    })
+
+  for (const [what, then, told] of [
+    ['tells that the server could not be reached', null, [[NOTED], ['#one visibility']]],
+    ['tells nothing once that list arrived', { roles: ['blue'], hidden: false }, [[], []]],
+    ['tells nothing once everyone is pressed as the answer and stored', 'everyone', [[], []]]
+  ] as [string, ByOther | 'everyone' | null, string[][]][])
+    test(`closing settings over the question of a hidden channel with a lost list of roles ${what}, saved by ${by}`, async () => {
+      await wholeListLost({ roles: [], hidden: true })
+      await press('channel-role-blue')
+      puts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), lit('seers-everyone', 'role-blue'), inWindow()], [[], [false, false], 'channel visibility not saved: pick everyone or a role'])
+      numbered(9)
+      storing = true
+      if (then === 'everyone') {
+        await press('channel-seers-everyone')
+        await save()
+        await pass(1000)
+      } else if (then) await elsewhere(then)
+      assert.deepEqual(await closesTold(), told)
     })
 
   for (const ends of ['is told when settings are closed without a save', 'is not told when that list arrived before settings are closed'])
