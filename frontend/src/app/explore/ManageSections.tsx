@@ -2283,7 +2283,7 @@ function besideTheirs(draft: ChannelDraft, room: GroupRoom, item: Channel): Chan
   const isBefore = draft.isSent || draft.cleared || draft.onItsWay?.seers || draft.onItsWay?.isPast || draft.instead || draft.lent || draft.touched || draft.stillAdds?.length || draft.tried.seers.length > 0;
   const isShut = draft.emptied || draft.forAll || was.hidden || item.hidden;
   const above = room.roles.filter((role) => !reaches(room, role.perms)).map((role) => role.id);
-  const wasOpen = draft.beside !== undefined || was.roles.every((id) => above.includes(id) && draft.given?.includes(id));
+  const wasOpen = draft.beside !== undefined || was.roles.every((id) => above.includes(id));
   if (draft.picked?.seers !== true || isBefore || isShut || isResting(draft) || !wasOpen || roles.length === 0) return draft;
   const kept = keptIds(room, item);
   if (seersWord(kept) === seersWord(beside)) return draft;
