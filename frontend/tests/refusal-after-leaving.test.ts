@@ -295,13 +295,18 @@ test('two saves of one channel name it once, with both parts, or alone when one 
 
 test('fields of channels told after settings closed: one channel is named once, two are both named, more parts are changes', () => {
   const save = (channel: string, ...parts: string[]) => namedByChannel({ whats: parts.map((part) => `channel ${part}`), whys: ['not allowed'], alone: true, of: [channel] })
-  const what = (...all: ReturnType<typeof refused>[]) => refusalWords(all.reduce((now, next) => withMore(now, next)), false).what
+  const all = (saves: ReturnType<typeof refused>[]) => saves.reduce((now, next) => withMore(now, next))
+  const what = (...saves: ReturnType<typeof refused>[]) => refusalWords(all(saves), false).what
+  const away = (...saves: ReturnType<typeof refused>[]) => refusalWords(all(saves), true).what
   assert.equal(what(save('#music', 'visibility', 'cooldown')), '#music visibility and cooldown')
   assert.equal(what(save('#music', 'visibility'), save('#music', 'cooldown')), '#music visibility and cooldown')
   assert.equal(what(save('#music', 'visibility', 'cooldown', 'name')), '#music changes')
   assert.equal(what(save('#music', 'cooldown'), save('#songs', 'name')), '#music cooldown not saved and #songs name')
   assert.equal(what(save('#music', 'cooldown'), save('#songs', 'visibility', 'name')), 'changes')
-  assert.equal(what(save('#music', 'cooldown'), refused('about')), '#music cooldown and about')
+  assert.equal(what(save('#music', 'cooldown'), refused('about')), 'channel cooldown and about')
+  assert.equal(what(refused('about'), save('#music', 'cooldown')), 'about and channel cooldown')
+  assert.equal(away(save('#music', 'cooldown'), refused('about')), '#music cooldown not saved and about')
+  assert.equal(away(save('#music', 'cooldown'), refused('about'), refused('color')), 'changes')
 })
 
 test('a field and a press of one group are two notices, in the order they came, on its page and after it', () => {

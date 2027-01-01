@@ -9,6 +9,7 @@ export interface Unsaved {
   alone: boolean;
   undone?: Undone[];
   of?: string[];
+  named?: string[];
 }
 
 export interface Undone {
@@ -74,12 +75,13 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   if (!now) return next;
   const undone = [...(now.undone ?? []), ...(next.undone ?? [])];
   const of = together(now.of ?? [], next.of ?? []);
-  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of.length > 0 && { of }) };
+  const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
+  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of.length > 0 && { of }), ...(named && { named }) };
 }
 
 export function namedByChannel(unsaved: Unsaved): Unsaved {
   const [channel] = unsaved.of ?? [];
-  return channel ? { ...unsaved, whats: unsaved.whats.map((what) => channel + what.slice(what.indexOf(' '))) } : unsaved;
+  return channel ? { ...unsaved, named: unsaved.whats.map((what) => channel + what.slice(what.indexOf(' '))) } : unsaved;
 }
 
 export function namesOf(whats: string[]): string {
@@ -92,10 +94,11 @@ export function namesOf(whats: string[]): string {
 
 const channelIn = (what: string): string => what.split(' ')[0] ?? '';
 
-function fieldsOf({ whats, of = [] }: Unsaved): string {
-  const [first = '', second = ''] = whats;
-  const apart = whats.length === 2 && channelIn(first) !== channelIn(second) && [first, second].every((what) => of.includes(channelIn(what)));
-  return apart ? `${first} not saved and ${second}` : namesOf(whats);
+function fieldsOf({ whats, named = whats, of = [] }: Unsaved, away: boolean): string {
+  const [first = '', second = ''] = named;
+  const ofChannels = named.every((what) => of.includes(channelIn(what)));
+  if (named === whats || (!ofChannels && !away)) return namesOf(whats);
+  return named.length === 2 && channelIn(first) !== channelIn(second) ? `${first} not saved and ${second}` : namesOf(named);
 }
 
 function ofOneChannel(presses: Undone[]): string | null {
@@ -130,7 +133,7 @@ export function refusalWords(unsaved: Unsaved, away: boolean): { text: string; w
       presses.map(({ doing, what, asks, tries }) => tries ?? (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
       []
     );
-  if (presses.length === 0) return { text: unsavedText(unsaved), what: fieldsOf(unsaved) };
+  if (presses.length === 0) return { text: unsavedText(unsaved), what: fieldsOf(unsaved, away) };
   const many = `${words(true).length} changes`;
   if (words(named).length > 2 && presses.some(({ asks, tries }) => asks ?? tries)) return { text: `${many}: ${unsaved.whys.join(', ')}`, ...(named && { lead: many }) };
   if (words(named).length > 2) return { text: unsavedText(unsaved), what: 'changes' };

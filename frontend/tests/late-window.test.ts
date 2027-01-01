@@ -159,7 +159,7 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 const said: string[] = []
 const seers: string[][] = []
 const puts: string[] = []
-const { reloadRoom, roomAtom, savedInRoom } = await import('../src/infra/atoms/room-atoms.ts')
+const { followChannelName, hearChannelName, reloadRoom, roomAtom, savedInRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const wholePuts: { body: Record<string, unknown>; keepalive?: boolean }[] = []
 let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
@@ -7894,14 +7894,35 @@ for (const away of [false, true])
     assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], away ? 'slop' : undefined, '#songs cooldown'])
   })
 
-test('settings closed and the page left, a cooldown refused behind a rename that is stored: the title has the new name', async () => {
+test('settings closed and the page left, a waiting cooldown that finds the channel under another name and is refused: the title has that name', async () => {
+  await openOne()
+  await savedLate(picksCooldown(15))
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await shut()
+  await move('/home')
+  room = ofOne({ name: 'songs' })
+  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#songs cooldown'])
+})
+
+test('channel window: closed and the page left, an older answer that comes late does not bring the old name back', async () => {
+  await arrive('/groups/slop')
+  const called = followChannelName('slop', 'one', 'one')
+  await move('/home')
+  for (const [name, seq] of [['news', 5], ['one', 4]] as const) hearChannelName('slop', 'one', name, seq)
+  assert.equal(called.last(), 'news')
+  called.stop()
+})
+
+test('settings closed and the page left, a cooldown refused behind a rename that is stored, the group cannot be read: the title has the new name', async () => {
   await openOne()
   await savedLate(() => type('channel-name', 'news'))
   await picksCooldown(30)()
   await submit('channel-name')
   await shut()
   await move('/home')
-  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+  await refusedNow([new RegExp(`${COOLDOWN_PUT.source}|${GROUP_READ.source}`), () => says(403, { error: 'not allowed' })])
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#news cooldown'])
 })
 
