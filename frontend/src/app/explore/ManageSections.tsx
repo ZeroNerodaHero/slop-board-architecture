@@ -2019,6 +2019,11 @@ function settledOn(draft: ChannelDraft, item: Channel): ChannelDraft {
   return { ...draft, rests: undefined, lent: undefined, given: undefined, touched: undefined, emptied: undefined, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles: draft.roles, hidden: item.hidden, theirs: false } };
 }
 
+function withoutSeers(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  const now = { ...draft, roles: keptIds(room, item), opened: false, closed: item.hidden, hidSince: false, unhides: false, forAll: false, asked: undefined, landed: undefined, tried: { ...draft.tried, seers: [] } };
+  return settledOn(now, item);
+}
+
 function nothingLeft(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { was, tried, picked, landed } = draft;
   const isOwnStored = landed === true || (!was.hidden && !draft.hidSince);
@@ -2626,7 +2631,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const asksHere = isLit || (isUnanswered && (lineAsks.current?.opening === open.opening || (read.has(open.opening) && (stillAsks(open) || seersPicked(open) === 'hidden'))));
     if (asksHere && !orders) {
       const of = draftItem && titled(open, draftItem, channelTitle(draftItem.name, draftItem));
-      setDraft(null);
+      setDraft(draftItem && canEditChannel(draftItem) ? withoutSeers(open, room, draftItem) : null);
       tell({ ...QUESTION, of, over: true });
       lineAsks.current = null;
       return tell({ ...QUESTION, of, whys: [NO_POWER] });
