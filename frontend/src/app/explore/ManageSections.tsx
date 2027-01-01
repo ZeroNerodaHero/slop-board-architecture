@@ -1561,10 +1561,16 @@ const ownSeers = ({ was, tried }: ChannelDraft): string[] => [...(was.hidden || 
 const seersSent = (open: ChannelDraft, room: GroupRoom, item: Channel): string[] =>
   seersPicked(open) === 'hidden' ? keptIds(room, item).filter((id) => !ownSeers(open).includes(id)) : open.roles;
 
+function takenBackIds(open: ChannelDraft, roles: string[]): string[] {
+  if (!open.picked?.seers || roles.length === 0 || seersChanged(open)) return [];
+  const back = [...new Set(open.tried.seers.flatMap(idsIn))].filter((id) => !open.roles.includes(id));
+  return roles.every((id) => back.includes(id)) ? [] : back;
+}
+
 function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' | 'pick' | null {
   const roles = keptIds(room, item);
   const wanted = seersPicked(open);
-  if (wanted !== 'hidden') return seersChanged(open) || (open.picked?.seers && mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted)) ? 'send' : null;
+  if (wanted !== 'hidden') return seersChanged(open) || (open.picked?.seers && (mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted) || takenBackIds(open, roles).length > 0)) ? 'send' : null;
   if (!open.picked?.seers) return null;
   if (item.hidden) return open.tried.seers.length > 0 ? 'pick' : null;
   if (roles.length === 0) return !open.was.hidden || open.tried.seers.length > 0 ? 'pick' : null;
@@ -1661,9 +1667,12 @@ function followed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
 }
 
 function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles: string[]; change?: SeersChange } {
+  const kept = keptIds(room, item);
+  const back = seersPicked(open) === 'hidden' || mayHaveArrived(open.tried.seers, seersWord(kept, item.hidden), seersPicked(open)) ? [] : takenBackIds(open, kept);
+  if (back.length > 0) return { roles: kept.filter((id) => !back.includes(id)), change: { add: [], remove: back } };
   const roles = seersSent(open, room, item);
   const change = seersPart(open);
-  const mayBeOpen = seersPicked(open) === 'hidden' && open.tried.seers.includes('everyone') && roles.length === keptIds(room, item).length;
+  const mayBeOpen = seersPicked(open) === 'hidden' && open.tried.seers.includes('everyone') && roles.length === kept.length;
   return { roles, change: change && mayBeOpen ? { ...change, add: roles } : change };
 }
 
@@ -1973,6 +1982,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
     const keptBack = unsent.filter((field) => !landed.includes(field));
     const isLanded = (field: 'seers' | 'cooldown') => landed.includes(field) && !carried(field);
+    const formRoles = (roles: string[]) => (carried('seers') ? roles : open.roles);
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
     last.current = null;
@@ -2039,9 +2049,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
               };
         if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
         if (!seers) return isLanded('seers') ? withSeers(next, open.roles, open.roles) : next;
-        if (seersEnd.status === 'fulfilled') return withSeers(next, seers.roles, open.roles, unlit);
+        if (seersEnd.status === 'fulfilled') return withSeers(next, formRoles(seers.roles), open.roles, unlit);
         if (unlit && !carried('seers')) return next;
-        return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(seers.roles), seersEnd) } };
+        return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(formRoles(seers.roles)), seersEnd) } };
       });
       if (asks) showKept(open);
       if (left.length > 0) showStored(open, left);
@@ -2052,7 +2062,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const next = { ...now, was: { ...now.was, cooldown: cooldown ?? (isLanded('cooldown') ? open.cooldown : now.was.cooldown) }, tried: { seers: keptBack.includes('seers') ? now.tried.seers : [], cooldown: keptBack.includes('cooldown') ? now.tried.cooldown : [] } };
       if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
       if (isLanded('seers')) return withSeers(next, open.roles, open.roles);
-      return seers ? withSeers(next, seers.roles, open.roles, unlit) : next;
+      return seers ? withSeers(next, formRoles(seers.roles), open.roles, unlit) : next;
     };
     inOpen(asStored);
     last.current = { draft: sent, saved: keptBack.length === 0 };

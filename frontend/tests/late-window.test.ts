@@ -2258,6 +2258,96 @@ test("a role taken back beside another owner's, sent at once again with a name, 
   assert.deepEqual([puts.filter((put) => put.includes('roles')).at(-1), parts.at(-1)], ['one/roles ["blue"]', { add: [], remove: ['red'] }])
 })
 
+for (const heardAt of ['before the save', 'while the save is out'])
+  for (const how of ['both saves are sent at once', 'the first save got no answer'])
+    test(`a role taken back in a channel everyone saw is taken away beside another owner's role heard ${heardAt}, when ${how}`, async () => {
+      const early = heardAt === 'before the save'
+      await openOne()
+      await press('channel-role-red')
+      if (early) await elsewhere({ roles: ['blue'] })
+      if (how === 'the first save got no answer') {
+        await saveLost('roles', NO_ANSWER[0]![1])
+        if (!early) await elsewhere({ roles: ['blue'] })
+        await pickAndSave('channel-role-red')
+      } else {
+        slow = /^PUT /
+        await submit('channel-name')
+        if (!early) await elsewhere({ roles: ['blue'] })
+        await pickAndSave('channel-role-red')
+        breaksOnce()
+        await answerAll()
+      }
+      assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name'), inWindow()], ['one/roles ["blue"]', { add: [], remove: ['red'] }, false, ''])
+    })
+
+for (const ends of ['is stored', 'gets no answer'])
+  test(`a name saved after a role was taken back beside another owner's in a channel everyone saw does not open it, when the request sent at once ${ends}`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await saveKey()
+    await elsewhere({ roles: ['blue'] })
+    await press('channel-role-red')
+    await saveKey()
+    breaksOnce()
+    if (ends === 'is stored') await answerAll()
+    else {
+      const [first] = waits.splice(0)
+      slow = null
+      let breaks = 2
+      lost = [/^PUT /, () => {
+        breaks -= 1
+        if (breaks === 0) lost = null
+        return noLink()
+      }]
+      first!.go()
+      await pass(1000)
+    }
+    puts.length = 0
+    parts.length = 0
+    type('channel-name', 'news')
+    await saveKey()
+    await pass(500)
+    assert.deepEqual([puts.filter((put) => put.includes('roles')), parts], ends === 'is stored' ? [[], []] : [['one/roles ["blue"]'], [{ add: [], remove: ['red'] }]])
+  })
+
+for (const [heardRole, roles] of [['not heard', ['blue', 'green']], ['heard too', ['blue', 'green', 'red']]] as const)
+  for (const how of ['both saves are sent at once', 'the first save got no answer'])
+    test(`a role taken back in a form opened on a hidden channel that followed to another owner's role is taken away, when that owner adds one more, ${how} and the role is ${heardRole}`, async () => {
+      room = { ...room, roles: [...room.roles, role('green')] }
+      byOther({ hidden: true })
+      await openOne()
+      await elsewhere({ roles: ['blue'], hidden: false })
+      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+      await press('channel-role-red')
+      if (how === 'the first save got no answer') {
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await elsewhere({ roles: [...roles] })
+        await pickAndSave('channel-role-red')
+      } else {
+        slow = /^PUT /
+        await submit('channel-name')
+        await elsewhere({ roles: [...roles] })
+        await pickAndSave('channel-role-red')
+        breaksOnce()
+        await answerAll()
+      }
+      assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name'), inWindow()], ['one/roles ["blue","green"]', { add: [], remove: ['red'] }, false, ''])
+    })
+
+test("another owner's only role is not taken away when it is one of two that were saved without an answer and taken back", async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['red'] })
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual(puts, [])
+})
+
 test('a role taken back in a channel another owner opened meanwhile is asked about when both saves are sent at once', async () => {
   byOther({ hidden: true })
   await openOne()
