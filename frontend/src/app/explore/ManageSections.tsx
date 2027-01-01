@@ -1536,7 +1536,7 @@ const seersPicked = ({ roles, closed, opened }: ChannelDraft): string => seersWo
 const alikeChannel = (a: ChannelDraft, b: ChannelDraft): boolean =>
   cleanName(a.name) === cleanName(b.name) && a.cooldown === b.cooldown && seersPicked(a) === seersPicked(b);
 
-const untouchedChannel = (now: ChannelDraft): boolean => !now.typed && !cooldownChanged(now) && !seersChanged(now);
+const untouchedChannel = (now: ChannelDraft): boolean => !now.typed && !cooldownChanged(now) && !now.touched?.length && !seersChanged(now);
 
 interface Tried {
   seers: string[];
