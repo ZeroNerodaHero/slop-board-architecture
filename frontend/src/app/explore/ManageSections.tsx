@@ -2667,7 +2667,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     clickedAt.current = timeNow();
     asked.current = null;
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
-    const isPick = (open.picked?.seers === 'shown' || isResting(open)) && !isAside && seersOwed(open, room, draftItem) === 'send';
+    const isPick = (open.picked?.seers === 'shown' || (isResting(open) && (orders || !isWaitOver(open, room, draftItem)))) && !isAside && seersOwed(open, room, draftItem) === 'send';
     const isBeside = (!isVoice(draftItem) && cooldownOwed(open, draftItem)) || seersOwed(open, room, draftItem) !== null;
     const savesName = open.nameTouched !== undefined && nameOwed(open, room, draftItem) && (!isBeside || stillWaits(nameAt(room, open), 'name', cleanName(open.name)));
     const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
@@ -2856,6 +2856,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isOver = fields.includes('seers') && item !== undefined && isWaitOver(waiting, now, item);
     for (const field of fields) press.unsent(field, isOver && field === 'seers' ? NO_ROLE : NO_POWER);
     if (fields.includes('seers')) inOpening(waiting)((one) => withoutWait(one, now));
+    const later = wantedOf.current.get(waiting.opening);
+    if (isOver && later) wantedOf.current.set(waiting.opening, { ...later, gone: { word: seersPicked(waiting), why: new Error(NO_ROLE) } });
     if (fields.length > 0 && isDeleted(open)) endsGone(press, open);
   }
 

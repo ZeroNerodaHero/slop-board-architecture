@@ -2908,6 +2908,38 @@ for (const by of ['the keys', 'the button'])
         assert.deepEqual([rolePuts(), puts.at(-1)!.split(' ')[1], inWindow()], [[], '"second"', given ? '' : 'channel visibility not saved: not allowed'])
       })
 
+const roleDeleted = async (id: string) => {
+  room = { ...room, roles: room.roles.filter((one) => one.id !== id) }
+  heard({ what: 'unrole', id, channels_changed: true })
+  await pass(300)
+}
+
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  test(`a deleted waiting role is told as no such role when a second name is saved while the first is out, saved by ${by}`, async () => {
+    await roleWaits()
+    await mayOrder(false)
+    await roleDeleted('blue')
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await save()
+    type('channel-name', 'second')
+    await save()
+    for (let n = 0; n < 4; n += 1) await answerAll()
+    await pass(1000)
+    assert.deepEqual([rolePuts(), puts.at(-1), inWindow()], [[], 'news "second"', 'channel visibility not saved: no such role'])
+  })
+
+  test(`a deleted waiting role is told as no such role and leaves the form when nothing else is saved, by ${by}`, async () => {
+    await roleWaits()
+    await mayOrder(false)
+    await roleDeleted('blue')
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, inWindow(), by === 'the button' || keys.save!.dirty], [[], 'channel visibility not saved: no such role', by === 'the button'])
+  })
+}
+
 const pageNamed = async (name: string, kept: string[]) => {
   room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: kept.includes(one.id) ? [name] : [] })) as never }
   await elsewhere({})
