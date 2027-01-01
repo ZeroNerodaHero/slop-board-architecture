@@ -14670,6 +14670,43 @@ for (const [what, open, id, path, , [first]] of PRESSED)
     assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, what === 'channel' ? 'channel name not saved: not allowed' : 'not allowed'])
   })
 
+const inOpenForm = () => (has('group-manage-form-error') ? String(propsAt('group-manage-form-error').children) : '')
+const TWO_REFUSED: [RegExp, () => Response] = [/^PUT .*two/, () => says(409, { error: 'name taken' })]
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const first of ['the open channel', 'the other channel'])
+    for (const [where, formAt, pageAway, notice] of [
+      ['both places are in sight', 200, false, null],
+      ['the form is scrolled away', 900, false, 'the open channel'],
+      ['the top of the page is scrolled away', 200, true, 'the other channel']
+    ] as const)
+      test(`settings: a refusal of another channel stands over the page with its name, and the one of the open channel in its form: ${first} first, ${where}, saved by ${by}`, async () => {
+        await openOne()
+        await savedLate(picksCooldown(30))
+        await press('channel-cancel')
+        await press('channel-open-two')
+        type('channel-name', 'news')
+        scrolled = pageAway
+        formLineAt = formAt
+        const two = async () => {
+          slow = null
+          lost = TWO_REFUSED
+          await save()
+          lost = null
+        }
+        const seen: unknown[][] = []
+        const tells = async (who: string) => {
+          whats.length = 0
+          await (who === 'the open channel' ? two() : refusedNow())
+          seen.push([who, stage.shown.length > 0])
+        }
+        await tells(first)
+        if (first === 'the other channel') assert.deepEqual([inWindow(), inOpenForm()], ['#one cooldown not saved: not allowed', ''])
+        await tells(first === 'the open channel' ? 'the other channel' : 'the open channel')
+        const last = first === 'the open channel' ? ['#one cooldown not saved: not allowed', 'channel name not saved: name taken'] : ['channel name not saved: name taken', '']
+        assert.deepEqual([inWindow(), inOpenForm()], last)
+        assert.deepEqual(seen.find(([who]) => who === (notice ?? first))?.[1], notice !== null)
+      })
+
 for (const pageAway of [true, false])
   test(`settings: a refused role of the form before cancel is told ${pageAway ? 'by a notice when the line over the page is out of sight' : 'in the line over the page'} once the next save closes the form`, async () => {
     await openOne()

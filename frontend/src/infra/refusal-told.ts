@@ -4,7 +4,7 @@ import { messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
-import { NAMES_THE_PRESS, undone, type Unsaved, withMore } from '@/infra/unsaved';
+import { NAMES_THE_PRESS, namedByChannel, undone, type Unsaved, withMore } from '@/infra/unsaved';
 
 export interface PressError {
   what: string | null;
@@ -17,13 +17,20 @@ export interface Refusal {
 }
 
 type Kind = keyof Refusal;
+type Place = 'line' | 'notice' | 'closed';
+
+interface InForm {
+  opening: number;
+  unsaved: Unsaved;
+  where: Place;
+}
 
 export interface Told {
   line: Refusal;
-  where: Record<Kind, 'line' | 'notice' | 'closed'>;
+  where: Record<Kind, Place>;
   quiet: boolean;
   over?: Unsaved;
-  form?: number;
+  form?: InForm;
 }
 
 export interface OpenForm {
@@ -71,32 +78,61 @@ function without(unsaved: Unsaved | null, { whats, whys }: Unsaved): Unsaved | n
   return left.whats.length > 0 && left.whys.length > 0 ? left : null;
 }
 
+const isNoticed = ({ where, form }: Told): boolean => [...Object.values(where), form?.where].includes('notice');
+
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
-  const noticed = !inSight || Object.values(now.where).includes('notice');
-  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed, ...(kind === 'error' && now.over && { over: now.over }) };
+  const noticed = !inSight || isNoticed(now);
+  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed, ...(now.form && { form: now.form }), ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
 export const withError = (now: Told, error: PressError, inSight: boolean): Told => told(now, { ...now.line, error }, 'error', inSight);
 
-export const withUnsaved = (now: Told, next: Unsaved, inSight: boolean): Told =>
-  told(now, { ...now.line, unsaved: withMore(now.over ? without(now.line.unsaved, now.over) : now.line.unsaved, next) }, 'unsaved', inSight);
+const isAbout = (unsaved: Unsaved, { of = {} }: Unsaved): boolean => Object.keys(of).some((channel) => Object.hasOwn(unsaved.of ?? {}, channel));
+
+const named = (unsaved: Unsaved): Unsaved => (unsaved.named ? unsaved : namedByChannel(unsaved));
+
+const joined = (line: Unsaved | null, form: Unsaved): Unsaved => (!line ? form : isAbout(line, form) ? withMore(line, form) : withMore(named(line), named(form)));
+
+export function inPlace(now: Told, opening: number | null): Told {
+  const { form, ...rest } = now;
+  if (!form || form.opening === opening) return now;
+  const wheres = now.line.unsaved ? [now.where.unsaved, form.where] : [form.where];
+  return { ...rest, line: { ...now.line, unsaved: joined(now.line.unsaved, form.unsaved) }, where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } };
+}
+
+export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
+  const at = inPlace(now, open?.opening ?? null);
+  const left = at.over ? withoutOver(at, at.over) : at;
+  const isOpen = open !== null && Object.hasOwn(next.of ?? {}, open.key);
+  const line = left.line.unsaved;
+  if (!isOpen || (line && isAbout(line, next))) return told(left, { ...at.line, unsaved: withMore(line, open && !isOpen ? named(next) : next) }, 'unsaved', sights.line);
+  const noticed = !sights.form || isNoticed(at);
+  return { line: { ...at.line, unsaved: line }, where: at.where, quiet: noticed, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line' } };
+}
+
+const withoutOver = (now: Told, over: Unsaved): Told => {
+  const { form, ...rest } = now;
+  const left = form && without(form.unsaved, over);
+  if (form && left !== form.unsaved) return { ...rest, ...(left && { form: { ...form, unsaved: left } }) };
+  return now.line.unsaved?.named ? now : { ...now, line: { ...now.line, unsaved: without(now.line.unsaved, over) } };
+};
 
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
-  if (phone || now.where.unsaved === 'notice') return { ...now, over };
-  return { ...now, line: { ...now.line, unsaved: without(now.line.unsaved, over) } };
+  if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return { ...now, over };
+  return withoutOver(now, over);
 }
 
 export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {
+  if (kind === 'error') return { ...now, line: phone ? { ...now.line, error: null } : now.line, where: { ...now.where, error: 'closed' } };
   const { over, ...rest } = now;
-  const isOver = kind === 'unsaved' && over !== undefined;
-  const unsaved = isOver ? without(now.line.unsaved, over) : now.line.unsaved;
-  const where = { ...now.where, [kind]: 'closed' as const };
-  return { ...(isOver ? rest : now), line: phone ? { ...now.line, [kind]: NONE[kind] } : { ...now.line, unsaved }, where };
+  const { form, ...next } = over ? withoutOver(rest, over) : now;
+  return { ...next, line: phone ? { ...next.line, unsaved: null } : next.line, where: { ...next.where, unsaved: 'closed' }, ...(form && !phone && { form: { ...form, where: 'closed' as const } }) };
 };
 
-export function noticeOf({ line, where }: Told, phone: boolean): Refusal {
-  const up = (kind: Kind) => where[kind] === 'notice' || (phone && where[kind] === 'line');
-  return { error: up('error') ? line.error : null, unsaved: up('unsaved') ? line.unsaved : null };
+export function noticeOf({ line, where, form }: Told, phone: boolean): Refusal {
+  const isUp = (at: Place | undefined) => at === 'notice' || (phone && at === 'line');
+  const unsaved = isUp(where.unsaved) ? line.unsaved : null;
+  return { error: isUp(where.error) ? line.error : null, unsaved: form && isUp(form.where) ? joined(unsaved, form.unsaved) : unsaved };
 }
 
 export interface LeftRefusal {
