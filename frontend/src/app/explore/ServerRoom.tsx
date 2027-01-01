@@ -83,7 +83,7 @@ import {
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
-import { presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
+import { channelTitle, presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -140,6 +140,8 @@ import {
   type OpenForm,
   pageErrorOf,
   pageRefusalOf,
+  retitled,
+  toldNow,
   settingsNoticeAtom,
   type Refusal,
   tellAfterLeaving,
@@ -149,7 +151,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, lateOf, namedByChannel, namesOf, partsTold, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { inPartOrder, lateOf, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { inTurn } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -714,6 +716,7 @@ export function ServerPage({ server }: { server: string }) {
   const ownError = pageErrorOf(front, server);
   const actionError = ownError?.error ?? '';
   const refusal = pageRefusalOf(front, server);
+  const refused = refusal && { ...refusal, unsaved: retitled(refusal.unsaved, channelTitles(room)) };
   const setActionError = (text: string) => {
     if (here.current) tellPageError(server, text);
   };
@@ -1289,7 +1292,7 @@ export function ServerPage({ server }: { server: string }) {
         />
       )}
       <TextNotice id="group-action-error" text={actionError} key={ownError?.id} onClose={() => ownError && closeTold(ownError.id)} />
-      {refusal && <RefusalNotice key={refusal.id} refusal={refusal} />}
+      {refused && <RefusalNotice key={refused.id} refusal={refused} />}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
@@ -2186,6 +2189,8 @@ function ManageBodySkeleton() {
   );
 }
 
+const channelTitles = (room: GroupRoom | null | undefined): Titles => Object.fromEntries((room?.channels ?? []).flatMap((item) => (item.uid ? [[item.uid, channelTitle(item.name, item)]] : [])));
+
 function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: string } {
   if (told === null) return { text: '' };
   const unsaved = inPartOrder(told);
@@ -2298,7 +2303,8 @@ function ManageDialog({
     if (!heldBack) heardOf(kind)();
   };
 
-  const shown = inPlace(told, openForm);
+  const named = toldNow(told, channelTitles(room));
+  const shown = inPlace(named, openForm);
   const { error } = shown.line;
   const inLine = lineParts(shown).map((part, _, all) => {
     const { text, what } = wordsOf(part, !error && all.length === 1);
@@ -2317,7 +2323,7 @@ function ManageDialog({
       {formText}
     </p>
   );
-  const owed = noticeOf(told, phone);
+  const owed = noticeOf(named, phone);
   const waits = useAtomValue(frontAtom) !== null && phone;
   const notice = waits ? NOTHING_TOLD.line : owed;
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
