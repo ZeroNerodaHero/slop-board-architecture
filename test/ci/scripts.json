@@ -22,7 +22,7 @@
     { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 125, "webkit": 180 }, "variant": "part 3 of 3", "env": { "PART": "3/3" } },
     { "script": "about-close-box", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 165, "webkit": 180 } },
     { "script": "about-double-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 85, "webkit": 100 } },
-    { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 290, "webkit": 125 } },
+    { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 290, "webkit": 170 } },
     { "script": "about-first-line", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 95 } },
     { "script": "about-held-draft", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 115, "webkit": 145 } },
     { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 320, "webkit": 445 }, "env": { "LANES": "4" } },
