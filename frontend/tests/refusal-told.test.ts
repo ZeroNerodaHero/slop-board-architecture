@@ -288,3 +288,40 @@ test('two questions of two channels that end while their notice is up both go af
   const next = noticeClosed(withUnsaved(ended, refused, false), 'unsaved', false)
   assert.deepEqual([next.line.unsaved?.whats, next.line.unsaved?.of], [refused.whats, refused.of])
 })
+
+const SONGS = { what: null, why: 'delete #songs: no answer here', channel: 'songs', mayLand: true }
+const order = (now: told.Told) => told.lineUnits(now).map(({ error }) => error?.why)
+
+test('a delete that can still be done stands behind the error that is there, and before one that comes later', () => {
+  const late = withError(withError(NOTHING_TOLD, BROKE, null, true), SONGS, null, true)
+  assert.deepEqual([order(late), late.quiet], [[BROKE.why, SONGS.why], false])
+  const early = withError(withError(NOTHING_TOLD, SONGS, null, true), BROKE, null, true)
+  assert.deepEqual([order(early), early.quiet], [[SONGS.why, BROKE.why], false])
+  const again = told.pressedAgain(late, null)
+  assert.deepEqual([order(again), again.quiet], [[SONGS.why], true])
+  assert.deepEqual(order(withError(again, BROKE, null, true)), [SONGS.why, BROKE.why])
+})
+
+test('a delete out of sight has a notice of its own, a phone has all errors in one', () => {
+  const both = withError(withError(NOTHING_TOLD, BROKE, null, true), SONGS, null, false)
+  assert.deepEqual([noticeOf(both, false).error, both.quiet], [SONGS, true])
+  assert.equal(noticeOf(both, true).error?.why, `${errorText(BROKE)}; ${SONGS.why}`)
+  const closed = noticeClosed(both, 'error', false)
+  assert.deepEqual([order(closed), noticeOf(closed, false)], [[BROKE.why, SONGS.why], NONE])
+  assert.deepEqual(order(noticeClosed(both, 'error', true)), [])
+})
+
+test('a delete moves from its form behind the error that is at the top, and is over once it is refused for sure', () => {
+  const inFormNow = told.withErrorInForm(withError(NOTHING_TOLD, BROKE, MUSIC, true), { ...SONGS, channel: 'music' }, MUSIC, true)
+  const moved = told.inPlace(inFormNow, null)
+  assert.deepEqual([order(moved), moved.quiet, moved.errorInForm], [[BROKE.why, SONGS.why], true, undefined])
+  const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', mayLand: false }
+  assert.deepEqual(order(withError(moved, refused, null, true)), ['not allowed'])
+})
+
+test('a delete goes when its channel goes, and nothing else does', () => {
+  const both = withError(withError(NOTHING_TOLD, BROKE, null, true), SONGS, null, true)
+  assert.equal(told.withoutGone(both, () => true), both)
+  const left = told.withoutGone(both, (channel) => channel !== 'songs')
+  assert.deepEqual([order(left), left.quiet, left.deletes], [[BROKE.why], true, undefined])
+})
