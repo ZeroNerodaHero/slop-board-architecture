@@ -31,6 +31,7 @@ interface Press extends How<unknown> {
   cut: AbortController;
   pressed: Pressed;
   sent?: boolean;
+  before?: Press[];
 }
 
 interface Line {
@@ -61,7 +62,8 @@ export function lastHeld<P>(key: string): P | undefined {
 
 export function allHeld<P>(key: string): { held: P; n: number }[] {
   const line = lines.get(key);
-  return [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press?.holds ? [{ held: press.holds() as P, n: press.pressed.n }] : []));
+  const all = [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press ? [...(press.before ?? []), press] : []));
+  return all.flatMap(({ holds, pressed }, i) => (holds && all.findIndex((one) => one.pressed === pressed) === i ? [{ held: holds() as P, n: pressed.n }] : []));
 }
 
 const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: () => sentOnceMore(line, press), pressed: press.pressed, late: waited });
@@ -103,7 +105,7 @@ function sendNow(line: Line, press: Press, before: Press[]): Press {
   };
   const sent = press.go(true, { cut: cut.signal, broke, pressed: press.pressed, late: true, leaving });
   sent.catch(() => undefined);
-  return { ...press, cut, go: () => sent, sent: true };
+  return { ...press, cut, go: () => sent, sent: true, before };
 }
 
 const allNow = (line: Line, all: Press[]): Press[] => (line.each ? all.map((press) => sendNow(line, press, [])) : all.slice(-1).map((press) => sendNow(line, press, [...line.untold, ...all.slice(0, -1)])));

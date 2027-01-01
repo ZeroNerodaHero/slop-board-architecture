@@ -14356,6 +14356,34 @@ for (const by of ['the keys', 'the button'] as const)
         assert.deepEqual([asks, parts.slice(at1).some((part) => part?.remove.includes('green')), keptNow(), inWindow()], [[[], true, 'channel visibility not saved: pick everyone or a role'], false, [end], ''])
       })
 
+for (const by of ['the keys', 'the button'] as const)
+  for (const then of ['only looks', 'presses everyone', 'adds blue'] as const)
+    test(`settings: a role of the first form is lit in a third one opened while both saves before are sent at once, and she ${then}, saved by ${by}`, async () => {
+      const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+      storing = true
+      await openOne()
+      slow = /^PUT /
+      for (const id of ['role-red', 'cooldown-15']) {
+        await press(`channel-${id}`)
+        await save()
+        await press('channel-cancel')
+        if (id === 'role-red') await press('channel-open-one')
+      }
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['roles', 'cooldown'])
+      await press('channel-open-one')
+      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'cooldown-15'), [false, true, false, true])
+      if (then !== 'only looks') {
+        await press(then === 'adds blue' ? 'channel-role-blue' : 'channel-seers-everyone')
+        await save()
+      }
+      await answeredInOrder()
+      await pass(1500)
+      assert.deepEqual([keptNow(), isHiddenNow(), inWindow()], [{ 'only looks': ['red'], 'presses everyone': [], 'adds blue': ['blue', 'red'] }[then], false, ''])
+    })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
@@ -14717,7 +14745,7 @@ for (const [how, roles, told] of [
       assert.deepEqual([inWindow(), has('channel-name')], [told ? here('channel visibility not saved: no answer here') : '', false])
     })
 
-test('settings: a red that got no answer is still told after a blue saved before it, and sent again at once with a later cooldown, is stored', async () => {
+test('settings: a red that got no answer is not told any more once her later save of blue without it is stored, also when it was sent again at once with a later cooldown', async () => {
   const next = async (ms = 300) => {
     waits.splice(0, 1)[0]!.go()
     await pass(ms)
@@ -14758,7 +14786,7 @@ test('settings: a red that got no answer is still told after a blue saved before
   byOther({ cooldown: 60 })
   await answerAll()
   await pass(1000)
-  assert.deepEqual([inWindow(), has('channel-name')], [here('channel visibility not saved: no answer here'), false])
+  assert.deepEqual([rolePuts().at(-1), inWindow(), has('channel-name')], ['one/roles ["blue"]', '', false])
 })
 
 const REMOVAL_LOST: [string, string[], (() => Promise<void>)?][] = [
