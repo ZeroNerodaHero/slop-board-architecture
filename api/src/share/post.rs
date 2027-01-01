@@ -594,6 +594,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_comment_with_odd_signs_is_drawn() {
+        let odd = super::super::tests::ODD;
+        render_post(&art(PostCard { text: odd.into(), ..said() })).unwrap();
+        render_post(&art(PostCard { subject: odd.into(), ..said() })).unwrap();
+    }
+
     struct Bed {
         s: AppState,
         board: Uuid,

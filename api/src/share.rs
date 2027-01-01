@@ -162,7 +162,7 @@ pub(crate) fn attr(text: &str) -> String {
             ']' => out.push_str("&#93;"),
             '{' => out.push_str("&#123;"),
             '}' => out.push_str("&#125;"),
-            c if c.is_control() => out.push(' '),
+            c if c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}') => out.push(' '),
             c => out.push(c),
         }
     }
@@ -2362,6 +2362,23 @@ mod tests {
     fn board_art(card: BoardCard) -> BoardArt {
         let pictures = card.recent.iter().map(|r| r.thumb.map(|_| photo(640, 480))).collect();
         BoardArt { card, pictures, host: "nodentity.xyz".into() }
+    }
+
+    pub(super) const ODD: &str = "odd \u{fffe} signs \u{ffff} here";
+
+    #[test]
+    fn a_board_whose_newest_thread_holds_odd_signs_is_drawn() {
+        let mut board = ai_board();
+        board.recent[0].subject = ODD.into();
+        render_board(&board_art(board)).unwrap();
+    }
+
+    #[test]
+    fn any_sign_there_is_can_stand_on_a_card() {
+        let all: String = (0..=u32::from(char::MAX)).filter_map(char::from_u32).collect();
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"><desc>{}</desc></svg>", attr(&all));
+        assert_eq!(usvg::Tree::from_str(&svg, options()).map(|_| ()).map_err(|e| e.to_string()), Ok(()));
+        assert_eq!(attr("a\u{fffe}b\u{ffff}c\u{fffd}"), "a b c\u{fffd}");
     }
 
     #[test]

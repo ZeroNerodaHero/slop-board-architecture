@@ -730,6 +730,13 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_with_odd_signs_is_drawn() {
+        let odd = super::super::tests::ODD;
+        render_thread(&ThreadArt { card: ThreadCard { text: odd.into(), ..ai() }, lead: None }).unwrap();
+        render_thread(&ThreadArt { card: ThreadCard { subject: odd.into(), ..ai() }, lead: None }).unwrap();
+    }
+
+    #[test]
     fn a_private_board_falls_back_to_the_site_card() {
         let mut card = ai();
         card.board_open = false;
