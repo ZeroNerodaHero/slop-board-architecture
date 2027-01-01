@@ -21,6 +21,8 @@ const channel = { name: 'general', uid: 'u1', home: true, can_delete: false, can
 const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 2, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], public: true, renamed_at: 1, badge_changed_at: 1, channels: [channel] };
 const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
 const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [member('ann', true), member('pal1', false)], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const LINK = { code: 'abc', url: '/join/abc', created_by: 'ann', created_at: 1, uses: 0, max_uses: null, expires_at: null, auto_approve: false, revoked: false };
+const SEALED = { ...room, public: false, shield: { id: 's1', epoch: 1, rotate_since: null, keeper: true, keepers: ['ann'] } };
 const ANSWERS = {
   '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
   '/api/config/turnstile': { enabled: false, siteKey: null },
@@ -31,6 +33,7 @@ const ANSWERS = {
   '/api/groups/garden/messages': { general: [] },
   '/api/groups/garden/emotes': { emotes: [], max: 50, manage: true },
   '/api/groups/garden/join-requests': [],
+  '/api/groups/garden/invites': [LINK],
   '/api/groups/garden/members': { members: room.roster, next: null },
   '/api/notifications': { settings: {}, items: [] },
   '/api/anon-requests': { requests: [] },
@@ -44,7 +47,7 @@ const ANSWERS = {
 };
 const SIZES = { computer: { viewport: { width: 1280, height: 760 } }, phone: { viewport: { width: 390, height: 760 }, hasTouch: true } };
 
-async function open(browser, size, path, broken, sort) {
+async function open(browser, size, path, broken, { sort, sealed } = {}) {
   const at = { broken, asks: 0, faults: [] };
   const context = await browser.newContext({ ...SIZES[size], serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript((by) => {
@@ -59,7 +62,7 @@ async function open(browser, size, path, broken, sort) {
     const { pathname, searchParams } = new URL(route.request().url());
     const later = searchParams.has('cursor');
     const what = later ? 'later part' : pathname;
-    const body = pathname === '/api/boards/tech/archive' ? part(later) : ANSWERS[pathname];
+    const body = pathname === '/api/boards/tech/archive' ? part(later) : sealed && pathname === '/api/groups/garden' ? SEALED : ANSWERS[pathname];
     if (what in at.broken) at.asks += 1;
     const [status, contentType, text] = at.broken[what] ?? [body ? 200 : 404, 'application/json', JSON.stringify(body ?? { error: 'none' })];
     return route.fulfill({ status, contentType, body: text }).catch(() => undefined);
@@ -102,7 +105,7 @@ for (const size of Object.keys(SIZES)) {
   };
   for (const sort of ['bump', 'replies'])
     TESTS[`${size}: a later part of the archive by ${sort} gets a web page, and comes with try again`] = async (start) => {
-      const { page, at } = await start(size, '/board/tech/archive', { 'later part': WEB_PAGE }, sort);
+      const { page, at } = await start(size, '/board/tech/archive', { 'later part': WEB_PAGE }, { sort });
       if (sort === 'bump' || size === 'computer') await until(page, 40, 'at first').then(() => toTheEnd(page));
       const again = await tells(page);
       await until(page, 40, 'behind the notice');
@@ -120,8 +123,21 @@ for (const size of Object.keys(SIZES)) {
     expect(at.asks === 1, `asked ${at.asks} times`);
   };
 }
+for (const size of Object.keys(SIZES))
+  for (const [what, answer] of [['a 502', [502, 'text/html', '<h1>Bad gateway</h1>']], ['a web page', WEB_PAGE]])
+    TESTS[`${size}: the invites get ${what}: they say couldn't load, not that there are none, and come with try again`] = async (start) => {
+      const { page, at } = await start(size, '/groups/garden?manage', { '/api/groups/garden/invites': answer }, { sealed: true });
+      await page.locator('#manage-tab-invites').click();
+      const section = page.locator('#manage-invites-section');
+      await section.getByText(/^(couldn't load|no invites\.)$/).waitFor();
+      expect((await section.getByText("couldn't load").count()) === 1 && (await section.getByText('no invites.').count()) === 0, `it says "${await section.innerText()}"`);
+      at.broken = {};
+      await page.locator('#manage-invites-retry').click();
+      await page.locator('[data-invite=abc]').waitFor();
+      expect((await section.getByText("couldn't load").count()) === 0, 'it still says so');
+    };
 TESTS['phone: a later part of the archive by replies that is gone leaves the threads that came'] = async (start) => {
-  const { page, at } = await start('phone', '/board/tech/archive', { 'later part': GONE }, 'replies');
+  const { page, at } = await start('phone', '/board/tech/archive', { 'later part': GONE }, { sort: 'replies' });
   await until(page, 40, 'the first part');
   await wait(1000);
   expect((await threads(page)) === 40 && at.asks === 1, `${await threads(page)} threads, asked ${at.asks} times`);
