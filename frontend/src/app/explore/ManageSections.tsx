@@ -2792,12 +2792,13 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const same = sameAccount();
     const called = followChannelName(server, name, uid);
     const key = uid ?? channelTitle(name, item);
-    const notDeleted = (err: unknown) => {
-      const told = err instanceof Unknown ? new Unknown(`delete ${key}`, new Error(err.why)) : err;
-      return undone('deleted', key, told, undefined, { [key]: channelTitle(called.here() ?? called.last(), item) });
-    };
+    const titleNow = () => channelTitle(called.here() ?? called.last(), item);
+    const naming = (title: string, err: unknown) => (err instanceof Unknown ? new Unknown(`delete ${title}`, new Error(err.why)) : err);
+    const notDeleted = (err: unknown) => undone('deleted', key, naming(key, err), undefined, { [key]: titleNow() });
     await run(async () => {
-      await presses.deleteChannel(server, name, uid);
+      await presses.deleteChannel(server, name, uid).catch((err: unknown) => {
+        throw naming(titleNow(), err);
+      });
       if (name === channel && same() && here()) navigate(groupPath(server));
     }, 'deleted', undefined, notDeleted).finally(called.stop);
   }
