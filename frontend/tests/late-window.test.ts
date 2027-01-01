@@ -8599,17 +8599,17 @@ const shownAgainLost = async () => {
   puts.length = 0
 }
 
-test('settings: a name saved again without an answer while the page shows it is no reason to send the next name somebody else gave', async () => {
+test('settings: a name saved again without an answer while the page shows it stays a reason to send the name somebody else gave, typed back', async () => {
   await shownAgainLost()
   await heardRenamed('news', 'second')
   await heardRenamed('second', 'garden')
   await press('channel-open-garden')
   type('channel-name', 'other')
   type('channel-name', 'garden')
-  assert.equal(keys.save!.dirty, false)
+  assert.equal(keys.save!.dirty, true)
   await pickAndSave('channel-cooldown-30')
   await pass(1000)
-  assert.deepEqual([puts, has('channel-name')], [['garden/cooldown 30'], false])
+  assert.deepEqual([puts, has('channel-name')], [['garden/cooldown 30', 'garden "garden"'], false])
 })
 
 test('settings: an older rename that may still land is found after the group got a new name', async () => {
