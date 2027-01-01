@@ -59,6 +59,11 @@ export function lastHeld<P>(key: string): P | undefined {
   return last?.holds?.() as P | undefined;
 }
 
+export function allHeld<P>(key: string): P[] {
+  const line = lines.get(key);
+  return [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press?.holds ? [press.holds() as P] : []));
+}
+
 const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: () => sentOnceMore(line, press), pressed: press.pressed, late: waited });
 
 async function runLine(key: string, line: Line, first: Press): Promise<void> {
