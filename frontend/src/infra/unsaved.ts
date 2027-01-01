@@ -28,6 +28,7 @@ export interface Part {
   value: string;
   by?: number;
   owed?: boolean;
+  answers?: string;
   stored: () => boolean;
   untold?: (n: number) => void;
 }
@@ -68,6 +69,8 @@ onAccountLeft(leaveLines);
 onLeaving(linesEnded);
 
 const isOwed = ({ owed = true }: Part): boolean => owed;
+
+const ends = ({ answers, value }: Part, now: Owed | undefined): boolean => answers !== undefined && (!now || now.why === null || now.why === answers || now.value === value);
 
 const together = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])];
 
@@ -156,14 +159,13 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
   };
   return {
     owes: (all) => {
-      const parts = all.filter(isOwed);
       for (const [field, one] of book.owed) {
         if (!mine(one) || (one.by !== by && one.press !== press)) continue;
         letGo(one);
         book.owed.delete(field);
       }
-      sending = parts;
-      for (const part of parts) {
+      sending = all.filter((part) => isOwed(part) || ends(part, book.owed.get(part.field)));
+      for (const part of sending) {
         const now = book.owed.get(part.field);
         if (now && !mine(now)) continue;
         letGo(now);
