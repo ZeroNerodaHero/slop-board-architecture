@@ -12791,6 +12791,45 @@ for (const broke of [true, false])
         assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['news'], ''])
       })
 
+for (const later of ['was refused', 'was refused, typed again once the first one is stored', 'was never sent'] as const)
+  for (const broke of [true, false])
+    for (const byKey of [false, true])
+      test(`settings: a name typed again${broke ? ', its first save sent at once,' : ''} follows another owner's rename when her later rename ${later}, and only the cooldown is sent${byKey ? ', by key' : ''}`, async () => {
+        await openOne()
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await saveKey()
+        if (broke) {
+          lost = [/^PUT /, () => {
+            lost = null
+            throw new TypeError('Failed to fetch')
+          }]
+          waits.splice(0)[0]!.go()
+          await pass(500)
+        }
+        type('channel-name', 'second')
+        await saveKey()
+        if (later !== 'was refused, typed again once the first one is stored') type('channel-name', 'news')
+        if (later === 'was never sent') await saveKey()
+        await heardRenamed('one', 'news')
+        waits.splice(0, 1)[0]!.go()
+        await pass(500)
+        if (later === 'was refused, typed again once the first one is stored') type('channel-name', 'news')
+        slow = null
+        if (later !== 'was never sent') lost = [/^PUT /, () => says(409, { error: 'name taken' })]
+        waits.splice(0).forEach((one) => one.go())
+        await pass(1000)
+        lost = null
+        assert.deepEqual([windowSent().some(({ name }) => name === 'second'), propsAt('channel-name').value, keys.save!.dirty], [later !== 'was never sent', 'news', false])
+        await press('channel-cooldown-30')
+        await heardRenamed('news', 'pond')
+        assert.equal(propsAt('channel-name').value, 'pond')
+        puts.length = 0
+        await (byKey ? saveKey() : submit('channel-name'))
+        await pass(1000)
+        assert.deepEqual([puts, has('channel-name')], [['pond/cooldown 30'], byKey])
+      })
+
 const AFTER_ITS_SAVE: [string, string, () => Promise<void>][] = [
   ['stored by the keys', 'news', () => keyedName('news')],
   ['refused', 'one', () => keyedName('news', true)],

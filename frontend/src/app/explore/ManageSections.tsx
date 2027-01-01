@@ -1942,6 +1942,12 @@ function nameOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number
   return open.typed === true && (name !== item.name || (n === undefined ? mayStillCome(at, 'name', name) : mayStillLand(at, 'name', name, n)));
 }
 
+function restsOnPage(open: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const name = cleanName(open.name);
+  const isShown = channelOf(room.channels, open)?.name === name;
+  return open.typed && !open.nameTouched && isShown && !mayStillCome(nameAt(room, open), 'name', name) ? { ...open, typed: false, staysOn: true } : open;
+}
+
 function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number): Part[] {
   const clean = cleanName(open.name);
   const live = () => channelOf(roomNow(room).channels, open);
@@ -3037,7 +3043,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
     ).finally(called.stop);
     const ended = savesOut(key);
-    if (ended && nameOwed(held, room, draftItem)) ownPress(nameAt(room, held), 'name', cleanName(held.name), pressed, ended);
+    if (ended && nameOwed(held, room, draftItem))
+      void ownPress(nameAt(room, held), 'name', cleanName(held.name), pressed, ended).then(() => {
+        if (same()) inOpening(held)((now) => restsOnPage(now, roomNow(room)));
+      });
   }
 
   const isListOut = (open: ChannelDraft): boolean =>
