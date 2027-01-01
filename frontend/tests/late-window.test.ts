@@ -23050,6 +23050,29 @@ for (const by of ['the keys', 'the button'])
 
 for (const by of ['the keys', 'the button'])
   for (const how of ['in turn', 'at once after a break'])
+    for (const beside of ['name', 'cooldown'])
+      test(`two roles wait and one is deleted: no such role is told once also when a ${beside} is saved while the other role is on its way, sent ${how}, saved by ${by}`, async () => {
+        const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+        await twoWait()
+        await roleDeleted('blue')
+        slow = /^PUT /
+        await save()
+        if (beside === 'name') type('channel-name', 'news')
+        else await press('channel-cooldown-15')
+        await save()
+        if (how !== 'in turn') breaksOnce()
+        for (const { go } of waits.splice(0)) go()
+        await pass(1000)
+        await answerAll()
+        await answerAll()
+        const isClosed = by === 'the button'
+        const title = isClosed ? (beside === 'name' ? '#news' : '#one') : 'channel'
+        assert.deepEqual([parts.at(-1), puts.at(-1), has('channel-name'), inWindow()], [{ add: ['red'], remove: [] }, beside === 'name' ? 'one "news"' : 'one/cooldown 15', !isClosed, `${title} visibility not saved: no such role`])
+        if (!isClosed) assert.deepEqual([lit('role-red'), keys.save!.dirty], [[true], false])
+      })
+
+for (const by of ['the keys', 'the button'])
+  for (const how of ['in turn', 'at once after a break'])
     test(`a second name behind a deleted waiting role ${by === 'the button' ? 'closes the form' : 'leaves the form open and clean'} when it is sent ${how}, saved by ${by}`, async () => {
       const save = by === 'the keys' ? saveKey : () => submit('channel-name')
       await roleWaits()
