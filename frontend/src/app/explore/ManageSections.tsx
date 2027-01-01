@@ -2120,7 +2120,24 @@ function withOlder(draft: ChannelDraft, room: GroupRoom, item: Channel): Channel
 
 function withHeardAdds(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const kept = keptIds(room, item);
-  return draft.stillAdds?.some((id) => kept.includes(id)) ? { ...draft, stillAdds: draft.stillAdds.filter((id) => !kept.includes(id)) } : draft;
+  const { stillAdds = [], roles, was, given = [] } = draft;
+  const heard = stillAdds.filter((id) => kept.includes(id));
+  if (heard.length === 0) return draft;
+  const next = { ...draft, stillAdds: stillAdds.filter((id) => !kept.includes(id)) };
+  const comes = heard.filter((id) => !roles.includes(id));
+  const isKept = draft.forAll === true || seersPicked(draft) === 'hidden';
+  if (!draft.picked?.seers || isKept || comes.length === 0) return next;
+  const pressed = [...roles.filter((id) => !was.roles.includes(id)), ...was.roles.filter((id) => !roles.includes(id))];
+  return {
+    ...next,
+    roles: [...roles, ...comes],
+    opened: false,
+    unhides: false,
+    was: { ...was, roles: [...new Set([...was.roles, ...comes])] },
+    lent: draft.lent ?? [],
+    given: [...new Set([...given, ...(draft.lent ? [] : roles.filter((id) => kept.includes(id) && !pressed.includes(id))), ...comes])],
+    touched: draft.touched ?? pressed
+  };
 }
 
 function followed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
