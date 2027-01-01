@@ -2366,6 +2366,12 @@ const leavesOut =
 
 const sightsOf = (item: Channel | undefined) => ({ name: seenOf(item, 'name'), cooldown: seenOf(item, 'cooldown'), seers: seenOf(item, 'seers') });
 
+function pickedSince(now: ChannelDraft, sent: ChannelDraft, first: boolean): { add: string[]; remove: string[] } {
+  const shown = first ? sent.roles : now.was.roles;
+  const kept = first ? sent.was.roles.filter((id) => sent.roles.includes(id)) : now.was.roles;
+  return { add: now.roles.filter((id) => !shown.includes(id)), remove: kept.filter((id) => !now.roles.includes(id)) };
+}
+
 function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom, first: boolean): ChannelDraft {
   const item = channelOf(room.channels, now);
   if (!item) return now;
@@ -2378,15 +2384,23 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
   };
   if (left.includes('seers')) {
     const closed = now.closed || stored.hidden;
-    const shows = follows('seers', seersPicked(now) === seersPicked(sent));
+    const isByRole = now.picked?.seers === true && !closed && !sent.was.hidden && !now.cleared;
+    const { add, remove } = isByRole ? pickedSince(now, sent, first) : { add: [], remove: [] };
+    const isHers = add.length + remove.length > 0;
+    const isAgain = sent.was.roles.length === 0 && remove.length === 0 && add.length === now.roles.length && add.every((id) => sent.roles.includes(id));
+    const shows = follows('seers', seersPicked(now) === seersPicked(sent) || (isByRole && !isHers)) || (isByRole && !first && !isHers);
+    if (shows) next.picked = { ...next.picked, seers: undefined };
+    if (isHers && !isAgain) next.roles = [...new Set([...stored.roles.filter((id) => !remove.includes(id)), ...add])];
     Object.assign(next, { closed }, shows && { ...UNPRESSED, cleared: undefined, roles: stored.roles, forAll: false, opened: closed && !stored.hidden && stored.roles.length === 0 });
-    if (shows || first || !seersChanged(now) || seersPicked(now) === 'hidden') Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden, theirs: closed && !shows });
+    if (shows || (isHers && !isAgain) || first || !seersChanged(now) || seersPicked(now) === 'hidden') Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden, theirs: closed && !shows });
     Object.assign(next, { askedAt: undefined, gave: undefined });
     next.tried.seers = [];
     next.sentOver = undefined;
   }
   if (left.includes('cooldown')) {
-    if (follows('cooldown', now.cooldown === sent.cooldown)) next.cooldown = stored.cooldown;
+    const isDone = !first && now.picked?.cooldown === true && now.cooldown === now.was.cooldown && now.tried.cooldown.length === 0;
+    if (isDone) next.picked = { ...next.picked, cooldown: undefined };
+    if (isDone || follows('cooldown', now.cooldown === sent.cooldown)) next.cooldown = stored.cooldown;
     next.was.cooldown = stored.cooldown;
     next.tried.cooldown = [];
   }
