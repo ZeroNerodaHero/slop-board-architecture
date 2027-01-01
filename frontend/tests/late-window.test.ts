@@ -4325,12 +4325,12 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([puts, inWindow()], [['one/roles []'], ''])
   })
 
-  const addStillOut = async () => {
+  const addStillOut = async (hidden = true) => {
     withThree({ roles: ['red', 'blue'] })
     await openOne()
     await press('channel-role-red')
     await press('channel-role-green')
-    await elsewhere({ roles: [], hidden: true })
+    await elsewhere({ roles: [], hidden })
     slow = /^PUT /
     await save()
     await press('channel-role-red')
@@ -4345,8 +4345,7 @@ for (const by of ['the keys', 'the button']) {
     await answerAll()
     lost = null
     slow = null
-    const none = [false, false, false, false]
-    assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [none, lostBefore, true])
+    assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [[!hidden, false, false, false], lostBefore, hidden])
   }
   const PICK_ONE = 'channel visibility not saved: pick everyone or a role'
 
@@ -4411,6 +4410,54 @@ for (const by of ['the keys', 'the button']) {
       await pass(1000)
       assert.deepEqual(stage.shown, [])
     })
+
+  for (const how of ['alone', 'in turn', 'at once']) {
+    const saved = how === 'alone' ? 'of nothing' : `of a name sent ${how}`
+    test(`a role she took back that a lost repeat can still give to a channel another owner opened is told until it arrives, after a save ${saved}, saved by ${by}`, async () => {
+      await addStillOut(false)
+      puts.length = 0
+      await savesBeside(how)
+      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+      if (by === 'the keys') assert.deepEqual(allLit(), [true, false, false, false])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [NOTED])
+    })
+
+    test(`a role she took back that a lost repeat gave to a channel another owner opened is lit and no longer told after a save ${saved}, saved by ${by}`, async () => {
+      await addStillOut(false)
+      await elsewhere({ roles: ['green'] })
+      assert.deepEqual(allLit(), [false, false, false, true])
+      puts.length = 0
+      await savesBeside(how)
+      assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
+  }
+
+  test(`a role she took back that a lost repeat can still give to a channel another owner opened is told again by every save of the open form, saved by ${by}`, async () => {
+    await addStillOut(false)
+    for (const name of ['', 'news', '']) {
+      if (name && has('channel-name')) type('channel-name', name)
+      puts.length = 0
+      if (has('channel-name')) await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+    }
+  })
+
+  test(`the line of a lost repeat goes when another owner keeps the opened channel to one role and it gave the other, saved by ${by}`, async () => {
+    await addStillOut(false)
+    await elsewhere({ roles: ['red'] })
+    await savesNothing()
+    assert.equal(inWindow(), lostBefore)
+    await elsewhere({ roles: ['red', 'green'] })
+    if (!has('channel-name')) await press('channel-open-one')
+    await savesNothing()
+    assert.equal(inWindow(), '')
+  })
 
   for (const beside of [false, true])
     test(`everyone does not light by itself when the waiting role is unticked after the repeat was lost and another owner takes the last other one off, and her save asks${beside ? ' and stores the name beside it' : ''}, saved by ${by}`, async () => {

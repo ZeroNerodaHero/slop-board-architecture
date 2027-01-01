@@ -1505,6 +1505,7 @@ interface ChannelDraft {
   given?: string[];
   touched?: string[];
   emptied?: boolean | 'by the page';
+  stillAdds?: string[];
   aside?: boolean;
   cleared?: number;
   tapped?: boolean;
@@ -1724,6 +1725,7 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     given: undefined,
     touched: undefined,
     emptied: undefined,
+    stillAdds: undefined,
     cleared: same ? undefined : now.cleared,
     tapped: undefined,
     sentOver: undefined,
@@ -1884,6 +1886,7 @@ function renewed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
     ...draft,
     ...(waits && { cooldown }),
     ...(seers && { roles, closed: draft.closed || item.hidden, hidSince: draft.hidSince || (item.hidden && !draft.closed), opened: opensTo(draft, item, roles) }),
+    ...(seers && { stillAdds: draft.stillAdds?.filter((id) => !roles.includes(id)) }),
     ...(seers && { forAll: false, cleared: undefined, sentOver: undefined, picked: { ...draft.picked, seers: undefined } }),
     ...(seers && { lostPick: undefined }),
     ...(seers && draft.lostPick && item.hidden && { hidSince: true, picked: { ...draft.picked, seers: true } }),
@@ -2587,7 +2590,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function mayLandLate(open: ChannelDraft): boolean {
     const now = channelOf(roomNow(room).channels, open);
-    return now !== undefined && isNotHeld(open.tried.seers, overOf(open), roomNow(room), now);
+    return now !== undefined && ((open.stillAdds ?? []).some((id) => !keptIds(roomNow(room), now).includes(id)) || (isFollowing(open) && isNotHeld(open.tried.seers, overOf(open), roomNow(room), now)));
   }
 
   const asLate = (part: Part, open: ChannelDraft): Part => ({ ...part, owed: true, isLate: true, answers: undefined, stored: () => !mayLandLate(open) });
@@ -2812,7 +2815,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       owed: !(leavesOlder && part.field === 'seers') && (owed[part.field as keyof ChannelOwed] !== undefined || ((unsure || isHeldBack) && part.field === 'seers') || isRefused(part.field as keyof ChannelOwed)),
       answers: yields && !leavesOlder && part.field === 'seers' ? PICK_WHO : undefined
     }));
-    const isOwnLost = orders && !unsure && owed.seers === undefined && !isRefused('seers') && isFollowing(open) && seersOwed(open, live, item) === null && mayLandLate(open);
+    const isOwnLost = orders && !unsure && owed.seers === undefined && !isRefused('seers') && !open.picked?.seers && seersOwed(open, live, item) === null && mayLandLate(open);
     press.owes(waiting ? parts.map(heldBack(waiting)) : aside || asideBefore || (asks && (item.hidden || (unlit && !carried('seers')))) ? parts.map(asQuestion) : isOwnLost ? parts.map((part) => (part.field === 'seers' ? asLate(part, open) : part)) : parts);
     if (isOwnLost) keepsOlder(press, open);
     for (const field of landed) press.done(field);
@@ -2961,6 +2964,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                 picked: { ...next.picked, seers: isHidden ? true : undefined },
                 was: { ...next.was, roles: [], hidden: isHidden, theirs: false },
                 sentOver: overOf(next),
+                stillAdds: isHidden ? undefined : seers.change?.add.filter((id) => !held.includes(id)),
                 tried: lent.length > 0 || (isHidden && seers.change?.add.length) ? withPage(held) : { ...next.tried, seers: own },
                 ...(lent.length > 0 ? { lent, given: [], touched } : { lent: undefined, given: undefined, touched: undefined })
               };
@@ -3106,7 +3110,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     last.current = { draft: open, saved: false, beside };
     setSaving({ stay, draft: open });
     const parts = channelParts(open, live, item, turn.pressed.n);
-    const isOwnLost = orders && isFollowing(open) && seersOwed(open, live, item, turn.pressed.n) === null && mayLandLate(open);
+    const isOwnLost = orders && !open.picked?.seers && seersOwed(open, live, item, turn.pressed.n) === null && mayLandLate(open);
     const leavesOlder = !aside && !isHeldBack && (isOwnLost || (mayStillArrive(open, live, item) && parts.some((part) => part.answers !== undefined)));
     const asOlder = (part: Part): Part => (isOwnLost && part.field === 'seers' ? asLate(part, open) : part.answers ? { ...part, owed: false, answers: undefined } : part);
     press.owes(isHeldBack ? parts.map(heldBack(open)) : aside || (orders && unticks.length === 0 && seersOwed(open, live, item, turn.pressed.n) === 'pick') ? parts.map(asQuestion) : leavesOlder ? parts.map(asOlder) : parts);
@@ -3155,7 +3159,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         });
         if (!same()) return;
         if (!left.includes('seers') && seers !== 'pick' && !turnedDown.includes('seers') && !isUnsent('seers') && !aside)
-          inOpen((now) => (seers === null && !open.picked?.seers && (now.picked?.seers || now.tried.seers.length > 0) ? now : { ...withSeers(seers === 'send' ? { ...now, rests: undefined } : now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden)), ...(seers === null && { cleared: now.cleared }) }));
+          inOpen((now) => (seers === null && !open.picked?.seers && (now.picked?.seers || now.tried.seers.length > 0 || now.stillAdds?.length) ? now : { ...withSeers(seers === 'send' ? { ...now, rests: undefined } : now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden)), ...(seers === null && { cleared: now.cleared }) }));
         const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
         if (!isUnsent('cooldown')) await orLeft('cooldown', async () => {
           if (!orders || isVoice(item) || !cooldownOwed(open, itemNow)) return;
