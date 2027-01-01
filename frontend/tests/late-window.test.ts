@@ -10741,6 +10741,57 @@ for (const when of ['before', 'after'] as const)
     assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name')], [['second'], false])
   })
 
+const keyedName = async (name: string, refused = false) => {
+  await openOne()
+  type('channel-name', name)
+  if (refused) lost = refusesOnce(409)
+  await saveKey()
+  await pass(1000)
+  lost = null
+  if (!refused) await heardRenamed('one', name)
+}
+const AFTER_ITS_SAVE: [string, string, () => Promise<void>][] = [
+  ['stored by the keys', 'news', () => keyedName('news')],
+  ['refused', 'one', () => keyedName('news', true)],
+  ['stored by a save sent at once', 'news', async () => {
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await saveKey()
+    type('channel-name', 'news')
+    await saveKey()
+    lost = [/^PUT /, () => {
+      throw new TypeError('Failed to fetch')
+    }]
+    waits.splice(0)[0]!.go()
+    await pass(500)
+    lost = null
+    slow = null
+    waits.splice(0).forEach((one) => one.go())
+    await pass(1000)
+    await heardRenamed('one', 'news')
+  }]
+]
+for (const [how, name, saves] of AFTER_ITS_SAVE)
+  for (const touched of [false, true])
+    for (const byKey of [false, true]) {
+      if (how === 'refused' && !touched) continue
+      test(`settings: after a rename was ${how} the name${touched ? ', touched and put back,' : ''} follows another owner's rename, and only the cooldown is sent${byKey ? ', by key' : ''}`, async () => {
+        await saves()
+        if (touched) {
+          type('channel-name', `${name}s`)
+          type('channel-name', name)
+        }
+        await press('channel-cooldown-30')
+        await heardRenamed(name, 'garden')
+        assert.equal(propsAt('channel-name').value, 'garden')
+        puts.length = 0
+        await (byKey ? saveKey() : submit('channel-name'))
+        await pass(1000)
+        assert.deepEqual([puts, inWindow(), has('channel-name')], [['garden/cooldown 30'], '', byKey])
+      })
+    }
+
 for (const touched of ['before', 'while'] as const)
   for (const byKey of [false, true])
     test(`settings: a name touched and put back ${touched} a cooldown save is out follows another owner's rename, and the next save does not send it${byKey ? ', by key' : ''}`, async () => {

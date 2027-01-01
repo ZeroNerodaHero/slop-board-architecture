@@ -2442,7 +2442,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const keepsName = draft.typed && (!draft.nameTouched || (draft.nameTouched === 'over a save' && isOwnWord(nameAt(room, draft), 'name', draftItem.name)));
     const isOver = !isOut && isUntickOver(draft, keptIds(room, draftItem));
     const held = isOver ? { ...settledOn(draft, draftItem), tried: { ...draft.tried, seers: [] } } : draft;
-    setDraft(untouchedChannel(draft) && !isMidQuestion(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
+    const isStored = draft.typed && draft.nameTouched && cleanName(draft.name) === draftItem.name;
+    setDraft(isStored ? { ...held, from: draftItem.name } : untouchedChannel(draft) && !isMidQuestion(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
@@ -2948,8 +2949,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const [, seersEnd, cooldownEnd, nameEnd] = ends;
     const isGone = seersEnd.status === 'rejected' && roleGone(seersEnd.reason);
     const takenOffNow = seers && sameOpening(asking, open) && !left.includes('seers') ? ownUntick(asking, live, item) : [];
-    const nameStored = name !== undefined && isBehind() && nameEnd.status === 'fulfilled' && !left.includes('name');
-    const withName = (now: ChannelDraft): ChannelDraft => (nameStored && cleanName(now.name) === name ? { ...now, name, from: name, typed: false } : now);
+    const nameStored = name !== undefined && nameEnd.status === 'fulfilled' && !left.includes('name');
+    const withName = (now: ChannelDraft): ChannelDraft => {
+      if (!nameStored || cleanName(now.name) !== name) return now;
+      return isBehind() || now.from === name ? { ...now, name, from: name, typed: false } : { ...now, nameTouched: 'at rest' };
+    };
     const isLater = (now: ChannelDraft) => {
       const stored = channelOf(roomNow(room).channels, now);
       return now.picked?.seers === true && !open.picked?.seers && !(now.opened && now.roles.length === 0) && !(stored && seersPicked(now) === seersWord(keptIds(roomNow(room), stored), stored.hidden));
@@ -3267,10 +3271,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const savedOver = (now: ChannelDraft): boolean => now.onItsWay?.seers !== undefined && wantedOf.current.get(now.opening)?.picked?.seers === true;
   const pickedAfter = (now: ChannelDraft): ChannelDraft => (savedOver(now) ? { ...now, onItsWay: { ...now.onItsWay, seers: undefined, isPast: true } } : now);
   const typedName = (open: ChannelDraft, name: string) => {
-    const isMeant = name !== open.from || open.onItsWay?.name === true || renamedIn.current.has(open.opening);
+    const mayCome = mayStillCome(nameAt(room, open), 'name', cleanName(name));
+    const isMeant = name !== open.from || open.onItsWay?.name === true || (mayCome && renamedIn.current.has(open.opening));
     const isOut = saving?.draft.opening === open.opening;
     const nameTouched = isMeant ? undefined : isOut ? ('over a save' as const) : ('at rest' as const);
-    return { name, typed: isMeant || isOut || mayStillCome(nameAt(room, open), 'name', cleanName(name)), nameTouched };
+    return { name, typed: isMeant || isOut || mayCome, nameTouched };
   };
 
   const keyOf = (name: string) => byName.get(name)?.uid ?? name;
