@@ -1852,6 +1852,13 @@ function isPastSight({ seen, kept, hidden, known }: SeersSight, room: GroupRoom,
   return turned || (kept.length === 0 && now.length === 0 && hidden !== (item.hidden === true));
 }
 
+function follows(sight: SeersSight, room: GroupRoom, item: Channel) {
+  if (isPastSight(sight, room, item)) sight.isPast = true;
+  const made = room.roles.map((role) => role.id).filter((id) => !sight.known.includes(id));
+  sight.known.push(...made);
+  sight.kept.push(...made.filter((id) => keptIds(room, item).includes(id)));
+}
+
 function landingChanges({ roles, change }: SentList, room: GroupRoom, item: Channel): boolean {
   const kept = keptIds(room, item);
   const { add, remove } = change ?? { add: roles, remove: kept };
@@ -2487,9 +2494,21 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
   const storedParts = useRef(new Map<string, StoredParts>());
   const lostLists = useRef(new Map<number, LostList[]>());
+  const pressedIn = useRef(new Set<ChannelDraft>());
   const answeredAt = useRef(new Map<string, Partial<Record<'cooldown' | 'name', number>>>());
   const asked = useRef<{ shown: ChannelDraft; isOther?: boolean } | null>(null);
   const clickedAt = useRef(0);
+  useEffect(
+    () =>
+      store.sub(roomAtom, () => {
+        const live = roomFollowed(server);
+        for (const { sight, ...press } of live ? pressedIn.current : []) {
+          const now = live && channelOf(live.channels, press);
+          if (sight && now) follows(sight, live, now);
+        }
+      }),
+    [server]
+  );
   const here = useWindowUp();
   const lineAsks = useRef<{ opening: number; of: Titles } | null>(null);
   const leftAsks = useRef(new Map<string, { form: ChannelDraft; word: string; of: Titles }>());
@@ -2729,6 +2748,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         : { ...shown };
     held.against = pageOf(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
     held.sight = seersSight(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
+    pressedIn.current.add(held);
     if (open.lostPick) setDraft((now) => now && { ...now, lostPick: undefined });
     held.lostPick = undefined;
     const tellsGone = allHeld(lineOf(held)).length > 0 && (seersOwed(held, room, draftItem) === null || (held.roles.length > 0 && seersPicked(held) === held.gone?.rest));
@@ -2785,11 +2805,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function noteLost(press: ChannelDraft, err: unknown, { late, pressed: { n } }: SaveTurn, list: SentList, ...openings: number[]) {
     if (leftUnwritten(err)) return endLost(lineOf(press), n);
     if (refusedForSure(err)) return;
-    for (const opening of new Set([press.opening, ...openings])) lostLists.current.set(opening, [...(lostLists.current.get(opening) ?? []), { n, line: lineOf(press), late, list, sight: press.sight && { ...press.sight } }]);
+    for (const opening of new Set([press.opening, ...openings])) lostLists.current.set(opening, [...(lostLists.current.get(opening) ?? []), { n, line: lineOf(press), late, list, sight: press.sight }]);
   }
 
   function mayLand({ late, list, sight }: LostList, live: GroupRoom, now: Channel): boolean {
-    if (sight && isPastSight(sight, live, now)) sight.isPast = true;
     return !(late && sight?.isPast) && landingChanges(list, live, now);
   }
 

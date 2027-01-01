@@ -5266,6 +5266,68 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual(stage.shown, [])
   })
 
+  const allCarried = async () => {
+    withThree({ roles: ['red', 'blue'] })
+    numbered(7)
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await saveKey()
+    await press('channel-role-red')
+    await press('channel-role-green')
+    await elsewhere({ roles: [] })
+    await saveKey()
+    turns.length = 0
+    waits.splice(0, 1)[0]!.go()
+    await pass(300)
+    await press('channel-role-red')
+    await press('channel-role-green')
+    await saveKey()
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+    await press('channel-role-red')
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    slow = null
+    assert.deepEqual([(turns as { seen?: number }[]).map(({ seen }) => seen), allLit(), inWindow()], [[undefined, 7, 7], [true, false, false, false], lostBefore])
+  }
+  const makesRole = (channels: string[]) => {
+    room = { ...room, roles: [...room.roles, { ...room.roles.find((one) => one.id === 'red')!, id: 'late', name: 'late', channels }] } as never
+  }
+
+  for (const [what, moss, ends] of [
+    ['and changes it back, both heard', async () => {
+      numbered(8)
+      await elsewhere({ roles: ['red'] })
+      numbered(9)
+      await elsewhere({ roles: [] })
+    }, true],
+    ['by keeping it to a role made after her press', async () => {
+      makesRole([])
+      await elsewhere({})
+      numbered(8)
+      await elsewhere({ roles: ['late'] })
+    }, true],
+    ['only by making a role with the channel in it, and changes the cooldown', async () => {
+      makesRole(['one'])
+      numbered(8)
+      await elsewhere({ cooldown: 60 })
+    }, false]
+  ] as [string, () => Promise<void>, boolean][])
+    for (const how of ['alone', 'in turn'])
+      test(`the line of a lost save ${ends ? 'goes' : 'stays'} when every request of hers carried its number and another owner changes who sees the channel ${what}, after a save ${how === 'alone' ? 'of nothing' : 'of a name'}, saved by ${by}`, async () => {
+        await allCarried()
+        await moss()
+        puts.length = 0
+        await savesBeside(how)
+        assert.deepEqual([rolePuts(), inWindow()], [[], ends ? '' : here(lostBefore)])
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, ends ? [] : [NOTED])
+      })
+
   for (const [why, answer] of NO_ANSWER)
     test(`the line of a role ticked in a save that ended with ${why}, and unticked, stays when another owner opens the channel, and is told when settings are closed, saved by ${by}`, async () => {
       const told = `not saved: ${why === 'a 503' ? 'database error' : 'could not reach the server'}`
