@@ -2291,11 +2291,12 @@ function withEnds(now: ChannelDraft, endOf: (field: ChannelField) => SavesEnd, r
   const seers = keeps('seers');
   const cooldown = keeps('cooldown');
   const named = onItsWay.name && !now.typed && cleanName(now.name) !== item.name;
-  return {
+  const ended = {
     ...next,
     ...(named && (endOf('name') === 'not stored' ? { typed: true } : { name: item.name })),
     ...((seers || cooldown) && { picked: { ...now.picked, ...(seers && { seers: true as const }), ...(cooldown && { cooldown: true as const }) } })
   };
+  return onItsWay.seers && endOf('seers') === 'not stored' ? withoutGone(ended, room) : ended;
 }
 
 function withinKind(channels: Channel[], voice: boolean, kindOrder: string[]): string[] {
