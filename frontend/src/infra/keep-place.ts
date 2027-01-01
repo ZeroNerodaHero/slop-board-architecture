@@ -133,8 +133,8 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
     const by = slip();
     list.style.transform = Math.abs(by) > 0.5 ? `translateY(${-by}px)` : '';
     frame = requestAnimationFrame(() => {
-      const off = slip();
       list.style.transform = '';
+      const off = slip();
       if (ends()) return done();
       if (waits()) {
         left = Math.max(left, 2);
