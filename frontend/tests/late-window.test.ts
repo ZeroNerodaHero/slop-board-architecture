@@ -17778,12 +17778,18 @@ const readOf = (name: string, seq?: number) => {
   return () => hearChannelName('slop', 'one', name, seq, timesHeard)
 }
 const away = () => move('/home')
-const withoutOneLoading = async (isMissing = true) => {
-  const was = store.get(roomAtom)!
-  await away()
+const readsAgain = async (isMissing = true) => {
+  const all = room
+  if (isMissing) {
+    room = { ...all, channels: all.channels.filter((one) => one.uid !== 'one') }
+    await reloadRoom()
+    await pass(500)
+  }
+  room = all
   slow = /^GET .*\/slop$/
-  await move('/groups/slop')
-  store.set(roomAtom, { ...was, channels: was.channels!.filter((one) => !isMissing || one.uid !== 'one') })
+  heard({ what: 'seers' })
+  await pass(300)
+  assert.deepEqual([store.get(roomAtom)!.channels!.some((one) => one.uid === 'one'), waits.length], [!isMissing, 1])
 }
 const savesAbout = async (name: string) => {
   lost = [/^PUT .*\/channels\/[\w-]+$/, () => says(200, { name, about: 'other words', uid: 'one' })]
@@ -17900,23 +17906,23 @@ for (const [what, steps, title] of [
     await newsOfName('one', 'tunes', 9)
     await away()
   }, 'one'],
-  ['the page is opened again without the channel, and news of its rename has 9 while the group is still loading', async () => {
-    await withoutOneLoading()
+  ['the page stays open without the channel, and news of its rename has 9 while the group is read again', async () => {
+    await readsAgain()
     await newsOfName('one', 'tunes', 9)
     await away()
   }, 'tunes'],
-  ['the page is opened again without the channel, and news of its rename has 4 while the group is still loading', async () => {
-    await withoutOneLoading()
+  ['the page stays open without the channel, and news of its rename has 4 while the group is read again', async () => {
+    await readsAgain()
     await newsOfName('one', 'tunes', 4)
     await away()
   }, 'one'],
-  ['the page is opened again without the channel, and news of a rename without a number comes while the group is still loading', async () => {
-    await withoutOneLoading()
+  ['the page stays open without the channel, and news of a rename without a number comes while the group is read again', async () => {
+    await readsAgain()
     await newsOfName('one', 'tunes')
     await away()
   }, 'one'],
-  ['it is deleted, and news of its rename has 9 while the group is still loading', async () => {
-    await withoutOneLoading(false)
+  ['it is deleted, and news of its rename has 9 while the group is read again', async () => {
+    await readsAgain(false)
     heard({ what: 'unchannel', channel: 'one', uid: 'one', seq: 8 })
     await newsOfName('one', 'tunes', 9)
     await away()
