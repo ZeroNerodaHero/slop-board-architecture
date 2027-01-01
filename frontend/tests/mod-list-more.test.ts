@@ -93,7 +93,7 @@ const open = async () => {
 };
 const waits = () => asks.slice(1).map((at, i) => at - asks[i]!);
 
-for (const [what, answer] of [...FAILURES, ['a 503', () => says(503, { error: 'down' })], ['a 429', () => says(429, { error: 'slow down' })], ['a refusal', () => says(403, { error: 'not allowed' })], ['a web page', WEB_PAGE]] as [string, () => Response][])
+for (const [what, answer] of [...FAILURES, ['a 503', () => says(503, { error: 'down' })], ['a 429', () => says(429, { error: 'slow down' })], ['a refusal', () => says(403, { error: 'not allowed' })]] as [string, () => Response][])
   test(`the next part of a list answers with ${what}: it is asked for again after longer and longer waits`, async () => {
     fails = answer;
     await open();

@@ -104,11 +104,10 @@ const open = async () => {
 const waits = () => asks.slice(1).map((at, i) => at - asks[i]!);
 
 const WAYS: [string, () => Response, string][] = [
-  ...FAILURES.map(([what, answer], i): [string, () => Response, string] => [what, answer, [UNREACHED, 'broke', UNREACHED][i]!]),
+  ...FAILURES.map(([what, answer], i): [string, () => Response, string] => [what, answer, [UNREACHED, 'broke', UNREACHED, UNREACHED][i]!]),
   ['a 503', () => says(503, { error: 'down' }), 'down'],
   ['a 429', () => says(429, { error: 'slow down' }), 'slow down'],
   ['a refusal', () => says(403, { error: 'not allowed' }), 'not allowed'],
-  ['a web page', WEB_PAGE, UNREACHED],
   ['an answer without messages', () => says(200, null), NOT_LOADED]
 ];
 for (const [what, answer, words] of WAYS)
