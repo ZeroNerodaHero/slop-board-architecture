@@ -3020,6 +3020,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       else leftAsks.current.delete(key);
       const doubt = next?.whats.includes(SEERS_PART) ? doubtOf(held) : undefined;
       if (doubt !== undefined && next?.whys.includes(messageOf(doubt))) leftDoubts.current.set(key, { isOut: () => isOlderOut(wantedOf.current.get(held.opening) ?? held), why: messageOf(doubt), of });
+      else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(unanswered.current.get(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held), why: messageOf(unanswered.current.get(key)), of });
       else leftDoubts.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
@@ -3055,6 +3056,15 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (leftUnwritten(err)) return endLost(lineOf(press), n);
     if (refusedForSure(err)) return;
     for (const opening of new Set([press.opening, ...openings])) lostLists.current.set(opening, [...(lostLists.current.get(opening) ?? []), { n, line: lineOf(press), late, list, sight: press.sight }]);
+  }
+
+  function isRefusedWhole(press: ChannelDraft): boolean {
+    const live = roomNow(room);
+    const now = channelOf(live.channels, press);
+    const form = openNow.current && lineOf(openNow.current) === lineOf(press) ? inRoom(openNow.current) : null;
+    if (!now || (form && seersOwed(form, live, now) !== null)) return false;
+    const lists = [...lostLists.current.values()].flat().filter((one) => one.line === lineOf(press));
+    return lists.length > 0 && lists.every(({ list }) => (list.change?.add ?? list.roles).some((id) => !live.roles.some((role) => role.id === id)));
   }
 
   const isOwnLanded = (line: string, n: number, live: GroupRoom, now: Channel): boolean => [...lostLists.current.values()].some((all) => all.some((one) => one.line === line && one.n < n && isShownBy(one.list, live, now)));
@@ -4104,12 +4114,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                           if (isHome) return;
                           const kept = keptTo(room, name).length > 0;
                           const isOutOther = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'everyone';
-                          const isShown = isOpenToAll(room, item) && !open.staysOn && open.was.roles.length === 0 && open.tried.seers.length === 0 && !open.lent && !open.forAll && lostAdds(open).length === 0;
+                          const isShown = isOpenToAll(room, item) && !open.staysOn && open.was.roles.length === 0 && open.tried.seers.length === 0 && !open.lent && !open.forAll && !mayStillAdd(open, room);
                           const isOut = saving?.draft.opening === open.opening;
                           const isSure = isShown && !open.closed && !open.hid && !open.hidSince && !isOut;
                           if (isShown && !open.picked?.seers && everyone && !(isOut && saving.draft.picked?.seers)) return setDraft({ ...open, cleared: (open.cleared ?? 0) + 1 });
                           const isNewer = open.was.roles.length === 0 && (open.heardAll || open.tried.seers.length > 0 || saving?.draft.opening === open.opening) && kept;
-                          const pressed = pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || lostAdds(open).length > 0 || isNewer || (isSure && open.roles.length > 0) || (open.forAll && everyone), unhides: item.hidden || (open.was.hidden && kept) });
+                          const pressed = pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room) || isNewer || (isSure && open.roles.length > 0) || (open.forAll && everyone), unhides: item.hidden || (open.was.hidden && kept) });
                           setDraft(open.heardAll && !isOutOther && isOpenToAll(room, item) && open.tried.seers.length === 0 ? withEveryone(pressed) : pressed);
                         }}
                       >

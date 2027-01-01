@@ -5969,21 +5969,25 @@ for (const by of ['the keys', 'the button']) {
   })
 
   for (const ticksFirst of [false, true])
-    test(`a role a lost save of hers had added beside a role that is deleted since does not light over the everyone she pressed${ticksFirst ? ' after another role' : ''}, saved by ${by}`, async () => {
+    test(`the line of a lost save of two roles goes when one of them is deleted, and everyone pressed then ${ticksFirst ? 'after another role is sent over a role another owner gives' : 'changes nothing and the role another owner gives lights'}, saved by ${by}`, async () => {
       await addStillOut(false, 7, false, ['green', 'yellow'])
       room = { ...room, roles: room.roles.filter((one) => one.id !== 'yellow') }
       await elsewhere({ roles: [] })
-      assert.deepEqual(allLit(), only('everyone'))
+      assert.deepEqual([allLit(), inWindow()], [only('everyone'), ''])
       if (ticksFirst) await press('channel-role-blue')
       await press('channel-seers-everyone')
       numbered(8)
       await elsewhere({ roles: ['green'] })
-      assert.deepEqual([allLit(), inWindow()], [only('everyone'), here(lostBefore)])
+      const shown = only(ticksFirst ? 'everyone' : 'green')
+      assert.deepEqual([allLit(), inWindow()], [shown, ''])
       storing = true
       puts.length = 0
       await save()
       await pass(1000)
-      assert.deepEqual([rolePuts(), rolesKept(), allLit(), inWindow()], [['one/roles []'], [], by === 'the keys' && only('everyone'), ''])
+      assert.deepEqual([rolePuts(), rolesKept(), allLit(), inWindow()], [ticksFirst ? ['one/roles []'] : [], ticksFirst ? [] : ['green'], by === 'the keys' && shown, ''])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
     })
 
   for (const [why, answer] of NO_ANSWER)
