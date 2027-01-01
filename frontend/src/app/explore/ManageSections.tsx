@@ -2263,9 +2263,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const cooldown = orders && !isVoice(item) ? owed.cooldown : undefined;
     const opens = asks && owed.seers?.roles.length === 0 && !owed.seers.change;
     const seers = orders && !opens ? owed.seers : undefined;
+    const isHeldBack = !orders && owed.seers === undefined && isWaiting(open, live);
     const isSent = (field: ChannelField) => (field === 'seers' ? seers : cooldown) !== undefined;
-    const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : isRefused(field) || (field === 'seers' && unsure && !orders)));
-    const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
+    const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : isRefused(field) || (field === 'seers' && (isHeldBack || (unsure && !orders)))));
+    const landed = unsent.filter((field) => !((unsure || isHeldBack) && field === 'seers') && hasLanded(from(field), field, live, item));
     const keptBack = unsent.filter((field) => !landed.includes(field));
     const turnedDown = keptBack.filter(isRefused);
     const isLanded = (field: 'seers' | 'cooldown') => landed.includes(field) && !carried(field);
@@ -2319,7 +2320,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const parts = channelParts(unsure ? { ...sent, roles: open.roles, opened: open.opened } : sent, live, item).map((part) => ({
       ...part,
       by: from(part.field as ChannelField).opening,
-      owed: owed[part.field as keyof ChannelOwed] !== undefined || (unsure && part.field === 'seers') || isRefused(part.field as keyof ChannelOwed),
+      owed: owed[part.field as keyof ChannelOwed] !== undefined || ((unsure || isHeldBack) && part.field === 'seers') || isRefused(part.field as keyof ChannelOwed),
       answers: answered && part.field === 'seers' ? PICK_WHO : undefined
     }));
     press.owes(aside || asideBefore || (asks && item.hidden) ? parts.map(asQuestion) : parts);
@@ -2528,7 +2529,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       }
     };
     const isOwed = { seers: seersOwed(open, live, item) !== null, cooldown: !isVoice(item) && cooldownOwed(open, item) };
-    const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && isOwed[field] && !hasLanded(open, field, live, item));
+    const isHeldBack = !orders && isWaiting(open, live);
+    const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && ((field === 'seers' && isHeldBack) || (isOwed[field] && !hasLanded(open, field, live, item))));
     const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
     const isMore = nameOwed(open, live, item, turn.pressed.n) || (!isVoice(item) && cooldownOwed(open, item));
     const beside = orders && isMore && item.hidden === true && seersOwed(open, live, item) === 'pick';
@@ -2537,8 +2539,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     last.current = { draft: open, saved: false, beside };
     setSaving({ stay, draft: open });
     const parts = channelParts(open, live, item, turn.pressed.n);
-    const leavesOlder = !aside && mayStillArrive(open, live, item);
-    press.owes(aside ? parts.map(asQuestion) : leavesOlder ? parts.map((part) => ({ ...part, answers: undefined })) : parts);
+    const leavesOlder = !aside && !isHeldBack && mayStillArrive(open, live, item);
+    press.owes(aside || isHeldBack ? parts.map(asQuestion) : leavesOlder ? parts.map((part) => ({ ...part, answers: undefined })) : parts);
     if (leavesOlder && seersOwed(open, live, item) === null && isAnswered(open, live, item)) keepsOlder(press, open);
     try {
         const seers = orders ? seersOwed(open, live, item) : null;

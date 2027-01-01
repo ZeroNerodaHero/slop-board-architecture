@@ -2845,17 +2845,34 @@ for (const waits2 of [false, true])
     assert.deepEqual([rolePuts(), lit('role-blue'), keys.save!.dirty], [[], [true], true])
   })
 
-for (const [why, happens] of [
-  ['another owner gave that role', () => elsewhere({ roles: ['green', 'blue'] })],
-  ['the power to send it is gone', () => mayOrder(false)]
-] as const)
-  test(`a name saved beside a role that waited closes the form when ${why}`, async () => {
-    await roleWaits()
-    await happens()
-    await nameAndSave('news')
-    await pass(1000)
-    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "news"'], false, ''])
-  })
+for (const how of ['in turn', 'at once'])
+  for (const [why, happens, line] of [
+    ['another owner gave that role', () => elsewhere({ roles: ['green', 'blue'] }), ''],
+    ['the power to send it is gone', () => mayOrder(false), 'channel visibility not saved: not allowed']
+  ] as const)
+    test(`a name saved ${how === 'in turn' ? '' : 'at once '}beside a role that waited closes the form when ${why}`, async () => {
+      await roleWaits()
+      await happens()
+      if (how === 'at once') slow = /^PUT /
+      await nameAndSave('news')
+      if (how === 'at once') {
+        breaksOnce()
+        await answerAll()
+      }
+      await pass(1000)
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [['one "news"'], false, line])
+    })
+
+test('a name saved beside a role that waited tells in a notice that the role was not allowed when settings are closed meanwhile', async () => {
+  await roleWaits()
+  await mayOrder(false)
+  slow = /^PUT /
+  await nameAndSave('news')
+  await shut()
+  await answerAll()
+  await pass(1000)
+  assert.deepEqual([puts, stage.shown, whats.at(-1)], [['one "news"'], ['group-action-error: not saved: not allowed'], '#news visibility'])
+})
 
 test('a role that waits still waits after another one was ticked on and off', async () => {
   await roleWaits()
