@@ -1311,18 +1311,82 @@ test('a channel that was changed only elsewhere has nothing to save', async () =
   assert.deepEqual(puts, [])
 })
 
-test('a choice taken back in the form is not a change', async () => {
+test('a choice taken back in the form is not a change and follows another owner, and everyone pressed after that is sent over their role', async () => {
+  const now = () => [lit('seers-everyone', 'role-red', 'role-blue', 'cooldown-60'), keys.save!.dirty]
   await openOne()
   await press('channel-role-red')
   await press('channel-role-red')
   await press('channel-cooldown-15')
   await press('channel-cooldown-0')
+  assert.deepEqual(now(), [[true, false, false, false], false])
   await elsewhere({ roles: ['blue'], cooldown: 60 })
-  assert.equal(keys.save!.dirty, false)
+  assert.deepEqual(now(), [[false, false, true, true], false])
   await press('channel-role-red')
   await press('channel-seers-everyone')
+  assert.deepEqual(now(), [[true, false, false, true], true])
   await submit('channel-name')
-  assert.deepEqual(puts, [])
+  await pass(500)
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles []'], false, ''])
+})
+
+for (const atOnce of [false, true])
+  test(`settings: a role pressed on and off while a name is saved${atOnce ? ' at once' : ''} follows to the one another owner kept the channel to`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-cooldown-15')
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await nameAndSave('news')
+    await press('channel-role-red')
+    await press('channel-role-red')
+    await elsewhere({ roles: ['blue'], cooldown: 15 })
+    if (atOnce) breaksOnce()
+    await answeredInOrder()
+    await pass(1000)
+    assert.deepEqual([rolePuts(), has('channel-name'), stage.shown, inWindow()], [[], false, [], ''])
+  })
+
+test('everyone pressed after a role stays lit when another owner keeps the channel to a role', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-seers-everyone')
+  await elsewhere({ roles: ['blue'] })
+  assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [true, false, false])
+})
+
+test('a cooldown put back while a name is saved follows another owner, and the form closes', async () => {
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await press('channel-cooldown-15')
+  await press('channel-cooldown-0')
+  await elsewhere({ cooldown: 60 })
+  await answeredInOrder()
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name'), stage.shown, inWindow()], [['one "news"'], false, [], ''])
+})
+
+test('a cooldown put back after its save is out stays when another owner changes it', async () => {
+  await openOne()
+  slow = /^PUT /
+  await press('channel-cooldown-15')
+  await saveKey()
+  await press('channel-cooldown-0')
+  byOther({ cooldown: 15 })
+  await answeredInOrder()
+  await elsewhere({ cooldown: 30 })
+  assert.deepEqual([lit('cooldown-0', 'cooldown-15', 'cooldown-30'), keys.save!.dirty], [[true, false, false], true])
+})
+
+test('a role pressed on and off stays as it is when another owner hides the channel, and the next save asks', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  await press('channel-cooldown-15')
+  await submit('channel-name')
+  await pass(500)
+  assert.deepEqual([rolePuts(), lit('role-red', 'role-blue')], [[], [false, false]])
 })
 
 test('every save of a channel that stays open sends only what changed since the one before', async () => {
