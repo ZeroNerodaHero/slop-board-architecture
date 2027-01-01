@@ -1340,9 +1340,9 @@ async fn write_thread(s: AppState, headers: HeaderMap, slug: String, poster: Pos
     tx.commit().await?;
     publish_pruned(&s, &slug, &displaced, None).await;
     let author = author_now(&s.db, show, poster.account).await;
-    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), file_at, None, None, Utc::now(), true, author.as_ref());
+    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), file_at, None, None, saved.at, true, author.as_ref());
     let made = json!({ "thread": { "slug": thread_slug, "subject": subject, "posts": [post.clone()] }, "post": post.clone() });
-    publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, &held, voice.as_ref(), attached.as_ref(), file_at, None, None, false, false, author.as_ref())).await;
+    publish(&s, "board_feed", &slug, &thread_slug, feed_event(public_id, &slug, &thread_slug, subject, "thread", &text, &held, voice.as_ref(), attached.as_ref(), file_at, None, None, saved.at, false, false, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread_slug, json!({ "board": slug, "slug": thread_slug, "post": post, "closed": false, "sunk": false })).await;
     board_cards::of_a_new_post(&s, public_id, &text, &ip).await;
     publish_counts(&s, &slug).await;
@@ -1439,9 +1439,9 @@ async fn write_reply(s: AppState, slug: String, thread: String, poster: Poster, 
         log::warn!("board reply quote: {e:?}");
         None
     });
-    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), Utc::now(), false, author.as_ref());
+    let post = post_json(public_id, &anon, &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), saved.at, false, author.as_ref());
     let made = json!({ "post": post.clone(), "closed": bumped.0, "sunk": bumped.1 });
-    publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), bumped.0, bumped.1, author.as_ref())).await;
+    publish(&s, "board_feed", &slug, &thread, feed_event(public_id, &slug, &thread, &found.subject, "reply", &text, &held, voice.as_ref(), attached.as_ref(), file_at, reply_to, reply.as_ref(), saved.at, bumped.0, bumped.1, author.as_ref())).await;
     publish(&s, "board_post", &slug, &thread, json!({ "board": slug, "slug": thread, "post": post, "closed": bumped.0, "sunk": bumped.1 })).await;
     board_cards::of_a_new_post(&s, public_id, &text, &ip).await;
     if bumped.0 || bumped.1 {
@@ -1456,7 +1456,7 @@ fn lead_of(images: &[HeldImage], file_at: Option<i16>, video_poster: Option<Uuid
     if file_at == Some(0) { video_poster.or(image) } else { image.or(video_poster) }
 }
 
-fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, file: Option<&HeldFile>, file_at: Option<i16>, reply_to: Option<i64>, reply: Option<&Value>, closed: bool, sunk: bool, author: Option<&Value>) -> Value {
+fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, file: Option<&HeldFile>, file_at: Option<i16>, reply_to: Option<i64>, reply: Option<&Value>, at: DateTime<Utc>, closed: bool, sunk: bool, author: Option<&Value>) -> Value {
     let text: String = text.chars().take(280).collect();
     let mut event = json!({
         "postId": id, "board": board, "slug": slug, "subject": subject, "kind": kind, "text": text,
@@ -1466,7 +1466,7 @@ fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text:
         "fileAt": file.and(file_at),
         "replyTo": reply_to,
         "reply": reply,
-        "at": Utc::now().timestamp_millis(), "closed": closed, "sunk": sunk,
+        "at": ms(at), "closed": closed, "sunk": sunk,
     });
     if let Some(author) = author {
         event["author"] = author.clone();
@@ -1602,12 +1602,13 @@ async fn claim_file(tx: &mut Transaction<'_, Postgres>, id: Uuid, post: Uuid, po
 struct SavedPost {
     id: Uuid,
     public_id: i64,
+    at: DateTime<Utc>,
 }
 
 async fn save_post(tx: &mut Transaction<'_, Postgres>, thread: Uuid, author: Option<Uuid>, poster: &[u8], anon: &str, op: bool, text: &str, net: &Option<String>, show: bool, images: &[HeldImage], lead: Option<Uuid>, audio: Option<&HeldAudio>, reply_to: Option<i64>) -> Result<SavedPost, ApiError> {
-    let row: (Uuid, i64) = sqlx::query_as(
+    let row: (Uuid, i64, DateTime<Utc>) = sqlx::query_as(
         "INSERT INTO board_posts (thread_id, author_id, poster_hash, anon, is_op, body, image_id, audio_id, net_hash, as_account, reply_to)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, public_id",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, public_id, created_at",
     )
     .bind(thread)
     .bind(author)
@@ -1630,7 +1631,7 @@ async fn save_post(tx: &mut Transaction<'_, Postgres>, thread: Uuid, author: Opt
             .execute(&mut **tx)
             .await?;
     }
-    Ok(SavedPost { id: row.0, public_id: row.1 })
+    Ok(SavedPost { id: row.0, public_id: row.1, at: row.2 })
 }
 
 fn chosen_images(one: Option<String>, many: Vec<String>) -> Result<Vec<Uuid>, ApiError> {
@@ -4516,7 +4517,7 @@ mod tests {
         assert_eq!(gone, expected, "a removed file keeps everything but its name");
         let post = post_json(1, "a4e91c20b7d3e1f0", "", &[], None, Some(&clip), Some(1), None, None, Utc::now(), false, None);
         assert_eq!((post["file"].clone(), post["fileAt"].clone()), (out, json!(1)));
-        let event = feed_event(1, "tech", "t", "s", "reply", "", &[], None, Some(&pdf), None, None, None, false, false, None);
+        let event = feed_event(1, "tech", "t", "s", "reply", "", &[], None, Some(&pdf), None, None, None, Utc::now(), false, false, None);
         assert_eq!((event["file"]["pages"].clone(), event["fileAt"].clone()), (json!(3), Value::Null));
         let bare = post_json(1, "a4e91c20b7d3e1f0", "hi", &[], None, None, Some(0), None, None, Utc::now(), false, None);
         assert!(bare["file"].is_null() && bare["fileAt"].is_null());
@@ -4554,7 +4555,7 @@ mod tests {
         assert!(post.get("you").is_none());
         assert!(post["replyTo"].is_null());
         assert_eq!(post["anon"], "a4e91c20b7d3e1f0");
-        let event = feed_event(1, "tech", "linux-fan-curve-k3x9q2", "linux fan curve", "reply", "hi", &[], None, None, None, None, None, false, false, None);
+        let event = feed_event(1, "tech", "linux-fan-curve-k3x9q2", "linux fan curve", "reply", "hi", &[], None, None, None, None, None, Utc::now(), false, false, None);
         assert!(event.get("author").is_none());
         assert!(event.get("you").is_none());
         assert!(event["replyTo"].is_null());
@@ -8369,6 +8370,69 @@ mod tests {
         assert_eq!(seen, want, "new thread, file's place, answer, saved place");
         assert!(page.to_string().contains(&format!("\"fileAt\":{last}")), "{page}");
         assert!(over && under, "a place no post can have is still refused");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_post_is_told_with_the_time_it_is_stored_with() {
+        let s = send_state().await;
+        let (board, slug, _) = send_place(&s.db, "clk").await;
+        let me = sender(&s.db, "clk").await;
+        let hash = poster_from(&HeaderMap::new(), Some(&me), false).unwrap().unwrap().hash;
+        let image = claimable_image(&s.db, &hash).await;
+        let files = [claimable_text_file(&s.db, &hash).await, claimable_text_file(&s.db, &hash).await];
+        let newest: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = newest.ids.first().map_or("0".to_owned(), |e| e.id.clone());
+        let time = |post: &Value, id: &str| (post[id].as_i64().unwrap(), post["at"].as_i64().unwrap());
+        let held = |file: Uuid| {
+            let db = s.db.clone();
+            async move {
+                let mut hold = db.begin().await.unwrap();
+                sqlx::query("SELECT 1 FROM board_post_files WHERE id = $1 FOR UPDATE").bind(file).execute(&mut *hold).await.unwrap();
+                hold
+            }
+        };
+        let let_go = |hold: Transaction<'static, Postgres>| async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            hold.commit().await.unwrap();
+        };
+
+        let mut body = words("first");
+        body.0.subject = Some("one clock".into());
+        body.0.image_id = Some(image.to_string());
+        body.0.file_id = Some(files[0].to_string());
+        let hold = held(files[0]).await;
+        let (opened, _) = tokio::join!(open_thread(State(s.clone()), send_headers(&fresh_id().to_string()), Path(slug.clone()), Me(Some(me.clone())), body), let_go(hold));
+        let opened = body_of(opened.unwrap()).await;
+        let thread = opened["thread"]["slug"].as_str().unwrap().to_owned();
+        let send = |body| reply(State(s.clone()), send_headers(&fresh_id().to_string()), Path((slug.clone(), thread.clone())), Me(Some(me.clone())), body);
+        let mut body = words("one more");
+        body.0.file_id = Some(files[1].to_string());
+        let hold = held(files[1]).await;
+        let (one, _) = tokio::join!(send(body), let_go(hold));
+        let (one, two) = (body_of(one.unwrap()).await, body_of(send(words("two more")).await.unwrap()).await);
+        let answered = [&opened, &one, &two].map(|sent| time(&sent["post"], "id"));
+        let page = body_of(thread_page(State(s.clone()), Path((slug.clone(), thread.clone())), list_query(None, None)).await.unwrap()).await;
+        let stored: Vec<_> = page["thread"]["posts"].as_array().unwrap().iter().map(|post| time(post, "id")).collect();
+        delete_post(State(s.clone()), ops(), Path((slug.clone(), thread.clone(), answered[2].0))).await.unwrap();
+
+        let heard: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let told = |kind: &str| -> Vec<Value> {
+            let mine = heard.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some(kind) && e.get::<String>("board").as_deref() == Some(&slug));
+            mine.map(|e| serde_json::from_str(&e.get::<String>("data").unwrap()).unwrap()).collect()
+        };
+        let live: Vec<_> = told("board_post").iter().map(|frame| time(&frame["post"], "id")).collect();
+        let feed: Vec<_> = told("board_feed").iter().map(|frame| time(frame, "postId")).collect();
+        let left: Vec<_> = told("board_post_removed").iter().map(|frame| time(frame["last"].as_array().unwrap().last().unwrap(), "no")).collect();
+        sqlx::query("DELETE FROM board_post_files WHERE id = ANY($1)").bind(files).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM board_post_removals WHERE public_id = $1").bind(answered[2].0).execute(&s.db).await.unwrap();
+        drop_send(&s, board, Some(me.id)).await;
+
+        let off = |told: &[(i64, i64)]| told.iter().zip(&stored).map(|(told, stored)| (told.0 == stored.0, told.1 - stored.1)).collect::<Vec<_>>();
+        let same = vec![(true, 0); 3];
+        assert_eq!(stored.len(), 3);
+        assert_eq!((off(&answered), off(&live), off(&feed)), (same.clone(), same.clone(), same), "the answer, the thread's live message, the feed's");
+        assert_eq!(left, [live[1]], "after a delete the newest reply left is the one the page has counted");
     }
 
     #[tokio::test]
