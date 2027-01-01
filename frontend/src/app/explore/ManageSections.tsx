@@ -2416,6 +2416,20 @@ onAccountLeft(() => {
 const wouldChange = ({ field, cooldown, seers }: SaveOut, room: GroupRoom, item: Channel): boolean =>
   field === 'cooldown' ? cooldown !== (item.cooldown ?? 0) : seers !== undefined && landingChanges(seers, room, item);
 
+const channelLine = (server: string, { uid, from }: Pick<ChannelDraft, 'uid' | 'from'>): string => turnKey(server, `channel ${uid ?? from}`);
+
+store.sub(roomAtom, () => {
+  const room = store.get(roomAtom);
+  if (!room) return;
+  for (const [key, all] of savesOn)
+    for (const one of all) {
+      if (channelLine(room.name, one.press) !== key) continue;
+      const item = channelOf(room.channels ?? [], one.press);
+      if (item && wouldChange(one, room, item)) one.mayLand = true;
+      else if (one.mayLand) all.delete(one);
+    }
+});
+
 interface ChannelOwed {
   name?: string;
   cooldown?: number;
@@ -2728,7 +2742,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const voiceCount = voiceNames.length;
   const draftItem = draft === null ? undefined : channelOf(channels, draft);
   const settledOf = (one: ChannelDraft): ChannelDraft => (one.picked?.seers && stoodForAll.has(one.roles) ? withEveryone(one) : one);
-  const lineOf = ({ uid, from }: ChannelDraft) => turnKey(server, `channel ${uid ?? from}`);
+  const lineOf = (one: ChannelDraft) => channelLine(server, one);
   const withPickOverAll = (now: ChannelDraft, here: GroupRoom): ChannelDraft => {
     const item = channelOf(here.channels, now);
     return item ? withAbove(withRoleAfterAll(now, here, item), here, item) : now;
@@ -2985,13 +2999,6 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         const item = [...wantedOf.current.values()].find((each) => lineOf(each) === one.line);
         const now = item && channelOf(room.channels, item);
         if (now && adds.length > 0 && adds.every((id) => keptIds(room, now).includes(id))) one.wasHeard = true;
-      }
-    for (const [key, all] of savesOn)
-      for (const one of all) {
-        if (lineOf(one.press) !== key) continue;
-        const item = channelOf(room.channels, one.press);
-        if (item && wouldChange(one, room, item)) one.mayLand = true;
-        else if (one.mayLand) all.delete(one);
       }
     for (const [key, { press, field, sent, unsaved }] of doubtedRefusals.current) {
       const item = channelOf(room.channels, press);

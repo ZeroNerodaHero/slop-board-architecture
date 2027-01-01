@@ -20780,6 +20780,31 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
           assert.deepEqual([has('channel-name'), inWindow()], [true, line])
         })
 
+  for (const how of ['in turn', 'at once'])
+    for (const [what, pick, lands, later, next, theirs, refusal] of [
+      ['cooldown', picksCooldown(30), { cooldown: 30 }, { cooldown: 60 }, picksCooldown(15), { cooldown: 15 }, COOLDOWN_REFUSED],
+      ['role', picksRole, { roles: ['red'] }, { roles: ['green'] }, async () => {
+        for (const id of ['red', 'green']) if (lit(`role-${id}`)[0]) await press(`channel-role-${id}`)
+        await press('channel-role-blue')
+      }, { roles: ['blue'] }, SEERS_REFUSED]
+    ] as [string, () => unknown, ByOther, ByOther, () => Promise<void>, ByOther, [RegExp, () => Response]][])
+      test(`settings: a refused ${what} another owner had already set is stored when the page heard her older save land while settings were closed, sent ${how}, saved by ${by}`, async () => {
+        withGreen()
+        await loses(pick)
+        if (how === 'in turn') await noAnswer()
+        await shut()
+        await elsewhere(lands)
+        await elsewhere(later)
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-channels')
+        await press('channel-open-one')
+        await next()
+        await elsewhere(theirs)
+        await isRefused(how, refusal)
+        assert.deepEqual([has('channel-name'), inWindow()], [by === 'the keys', ''])
+      })
+
   const BOTH_REFUSED: [RegExp, () => Response] = [/^PUT .*\/(roles|cooldown)$/, () => says(403, { error: 'not allowed' })]
   const PART_LINE = { cooldown: 'channel cooldown not saved: not allowed', role: 'channel visibility not saved: not allowed' }
   for (const how of ['in turn', 'at once'])
