@@ -13055,7 +13055,12 @@ for (const by of ['the keys', 'the button'] as const)
         parts.length = 0
         if (at === 'at once') await press('channel-cooldown-15')
         await (by === 'the keys' ? saveKey() : submit('channel-name'))
-        if (at === 'at once') breaksOnce()
+        if (at === 'at once') {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+          await pass(300)
+          assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['roles', 'cooldown'])
+        }
         lost = [ROLES_PUT, answer]
         await answeredInOrder()
         await pass(1500)
