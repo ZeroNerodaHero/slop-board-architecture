@@ -12877,6 +12877,91 @@ test('settings closed, the read before a waiting cooldown has an older number, a
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#tunes cooldown'])
 })
 
+for (const seq of [undefined, 9] as const)
+  test(`settings closed, a channel is renamed and renamed back while the read before a waiting cooldown is out, and the page was open after both${seq ? ', with numbers' : ''}: the refused cooldown has the name the page heard, not the one of that read`, async () => {
+    const reads = await waitingRead()
+    room = oneIs('one', seq)
+    await move('/groups/slop')
+    await pass(500)
+    await move('/home')
+    await readAnswers(reads, 'songs', seq && 8)
+    await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+    assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#one cooldown'])
+  })
+
+const ABOUT_NEWS = { what: 'channel_about', channel: 'one', about: 'other words', uid: 'one' }
+const deleteReads = async () => {
+  await inChannels()
+  await press('channel-open-one')
+  await press('channel-delete')
+  slow = /^DELETE /
+  say('manage-channel-delete-one')
+  await settle()
+  await shut()
+  lost = [/^DELETE /, () => says(502, { error: 'no answer here' })]
+  const [late] = waits.splice(0)
+  slow = GROUP_READ
+  late!.go()
+  await pass(2_000)
+  const reads = waits.splice(0)
+  assert.deepEqual(reads.map(({ ask }) => ask.replace(/\?.*/, '')), ['GET /api/groups/slop'])
+  return reads
+}
+const readSays = async (reads: typeof waits, name: string) => {
+  room = oneIs(name)
+  for (const { go: answer } of reads) answer()
+  slow = null
+  await pass(12_000)
+  lost = null
+}
+for (const [news, change, title] of [
+  ['only the about of the channel is changed', ABOUT_NEWS, '#songs not deleted'],
+  ['news names it otherwise', { what: 'channel_renamed', channel: 'one', name: 'tunes', uid: 'one' }, '#tunes not deleted'],
+  ['news names it as before', { what: 'channel_renamed', channel: 'one', name: 'one', uid: 'one' }, '#one not deleted']
+] as const)
+  test(`settings closed, a delete broken off reads the group, and ${news} before the page is left and the read answers: the notice says ${title}`, async () => {
+    const reads = await deleteReads()
+    heard(change as never)
+    await pass(100)
+    await move('/home')
+    await readSays(reads, 'songs')
+    assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not deleted: no answer here'], 'slop', title])
+  })
+
+test('settings closed, a delete broken off reads the group, and news gives its channel the name another one still has on the page: the notice has that name', async () => {
+  const reads = await deleteReads()
+  heard({ what: 'channel_renamed', channel: 'one', name: 'two', uid: 'one' })
+  await pass(100)
+  await move('/home')
+  await readSays(reads, 'two')
+  assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not deleted: no answer here'], 'slop', '#two not deleted'])
+})
+
+test('settings closed, the read before a waiting cooldown is out, and news names the channel on a page that has no group yet: the refused cooldown has the name of the news', async () => {
+  const reads = await waitingRead()
+  slow = GROUP_READ
+  await move('/groups/slop')
+  heard({ what: 'channel_renamed', channel: 'one', name: 'tunes', uid: 'one', seq: 9 })
+  await pass(100)
+  await move('/home')
+  waits.length = 0
+  await readAnswers(reads, 'one')
+  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#tunes cooldown'])
+})
+
+test('a read that began while a channel was followed before does not name it once it is followed again', async () => {
+  await arrive('/groups/slop')
+  const before = followChannelName('slop', 'one', 'one')
+  const timesHeard = timesNameHeard('slop', 'one')
+  before.stop()
+  const called = followChannelName('slop', 'one', 'one')
+  await move('/home')
+  hearChannelName('slop', 'one', 'songs', undefined, timesHeard)
+  assert.equal(called.last(), 'one')
+  called.stop()
+})
+
 test('a name from a read without a number gives way to news with a number and to the next read, with a number or without', async () => {
   await arrive('/groups/slop')
   for (const [seq, isRead] of [[9, false], [9, true], [undefined, true]] as const) {
