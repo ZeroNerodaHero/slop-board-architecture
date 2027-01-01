@@ -1475,6 +1475,7 @@ interface ChannelDraft {
   opened?: boolean;
   unhides?: boolean;
   forAll?: boolean;
+  asked?: boolean;
   hid?: boolean;
   cooldown: number;
   was: { roles: string[]; cooldown: number; hidden?: boolean; theirs?: boolean };
@@ -1605,6 +1606,15 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
 const unheard = (tried: string[], roles: string[]): string[] =>
   tried.filter((word) => (word === 'everyone' ? roles.length > 0 : !idsIn(word).every((id) => roles.includes(id))));
 
+function rebased({ was, tried, picked, asked }: ChannelDraft, roles: string[]): string[] {
+  if (!picked?.seers && !asked) return [];
+  return tried.seers.flatMap((word) => {
+    if (word === 'everyone') return roles.length > 0 ? [word] : [];
+    const hers = idsIn(word).filter((id) => !was.roles.includes(id) && !roles.includes(id));
+    return hers.length > 0 ? [seersWord([...roles, ...hers])] : [];
+  });
+}
+
 function withKept(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
   if (!item || item.hidden || seersPicked(now) !== 'hidden') return now;
@@ -1615,6 +1625,7 @@ function withKept(now: ChannelDraft, room: GroupRoom): ChannelDraft {
     opened: roles.length === 0,
     unhides: false,
     saved: true,
+    asked: true,
     picked: { ...now.picked, seers: 'shown' },
     was: { ...now.was, roles, hidden: false, theirs: false },
     tried: { ...now.tried, seers: unheard(now.tried.seers, roles) }
@@ -1668,7 +1679,7 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
     ...(seers && { roles, closed: draft.closed || item.hidden, hidSince: draft.hidSince || (item.hidden && !draft.closed), opened: draft.closed && !item.hidden && roles.length === 0 }),
     ...(seers && { forAll: false, picked: { ...draft.picked, seers: undefined } }),
     was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
-    tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? unheard(tried.seers, roles) : tried.seers }
+    tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? rebased(draft, roles) : tried.seers }
   };
 }
 
