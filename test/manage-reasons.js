@@ -2127,9 +2127,8 @@ const PUSHES = {
 const CLOSERS = { ok: 'ok', 'the x': 'close' };
 const closer = (it, on) => it.page.locator(`dialog[open][id$=error-dialog] [id$=-${CLOSERS[on]}]`);
 const atCloser = async (it, on) => {
-  if (on === 'ok') return;
-  await it.page.keyboard.press('Shift+Tab');
-  same(await closer(it, on).evaluate((one) => one === document.activeElement), true, 'the x has the focus');
+  if (on !== 'ok') await closer(it, on).focus();
+  same(await closer(it, on).evaluate((one) => one === document.activeElement), true, `${on} has the focus`);
 };
 const pushTwice = async (it, on, [heard, push], ms) => {
   await wait(NEXT_TAP_MS);
@@ -2166,13 +2165,14 @@ for (const on of Object.keys(CLOSERS))
       const [, second] = await twoNotices[what](it);
       await wait(NEXT_TAP_MS);
       await atCloser(it, on);
+      const sent = it.at.sent.length;
       for (let i = 0; i < 20; i += 1) {
         await it.page.keyboard.down('Enter');
         await wait(40);
       }
       await it.page.keyboard.up('Enter');
       await wait(300);
-      same(await notices(it), [second], 'the notices after enter was held');
+      same([await notices(it), it.at.sent.slice(sent).filter((one) => one.includes('/groups/garden/'))], [[second], []], 'the notices after enter was held, and what it sent');
       await wait(NEXT_TAP_MS);
       await it.page.keyboard.press('Enter');
       await it.until(() => notices(it), [], 'the notices after another enter');
