@@ -4574,6 +4574,29 @@ for (const [part, what, picks, put] of WITHOUT_POWER) {
   })
 }
 
+for (const [part, picks, heardAs, later] of [
+  ['a cooldown', picksCooldown(30), { cooldown: 30 }, { cooldown: 60 }],
+  ['a role', picksRole, { roles: ['red'] }, { roles: ['blue'] }]
+] as const)
+  test(`settings: ${part} saved without an answer and heard is not told as not allowed by the next save, and not sent over another owner's newer one`, async () => {
+    await openOne()
+    await picks()
+    await saveLost(part === 'a role' ? 'roles' : 'cooldown', NO_ANSWER[0]![1])
+    await elsewhere(heardAs as ByOther)
+    await mayOrder(false)
+    type('channel-name', 'news')
+    lost = REFUSES_NAME
+    await saveKey()
+    await pass(500)
+    lost = null
+    assert.match(inWindow(), /^(channel name not saved: )?name taken$/)
+    await mayOrder(true)
+    await elsewhere(later as ByOther)
+    puts.length = 0
+    await nameAndSave('second')
+    assert.deepEqual(puts, ['one "second"'])
+  })
+
 test('settings: a cooldown that was not sent at once without the power to set it is still told after one more save, and sent once the power is back', async () => {
   await openOne()
   slow = /^PUT /

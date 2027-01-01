@@ -1693,6 +1693,12 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
   return next;
 }
 
+function hasLanded(press: ChannelDraft, field: 'seers' | 'cooldown', room: GroupRoom, item: Channel): boolean {
+  if (field === 'cooldown') return (item.cooldown ?? 0) === press.cooldown && press.was.cooldown !== press.cooldown;
+  const now = seersWord(keptIds(room, item), item.hidden);
+  return now === seersPicked(press) && now !== seersWord(press.was.roles, press.was.hidden);
+}
+
 interface ChannelOwed {
   name?: string;
   cooldown?: number;
@@ -2097,7 +2103,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         else why = err;
       }
     };
-    const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && (field === 'seers' ? seersOwed(open, live, item) !== null : !isVoice(item) && cooldownOwed(open, item)));
+    const isOwed = { seers: seersOwed(open, live, item) !== null, cooldown: !isVoice(item) && cooldownOwed(open, item) };
+    const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && isOwed[field] && !hasLanded(open, field, live, item));
     const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
     const failed = (err: unknown) => (['seers', 'cooldown', 'name'] as const).filter((field) => !isUnsent(field)).forEach((field) => press.failed(err, field));
     last.current = { draft: open, saved: false };
