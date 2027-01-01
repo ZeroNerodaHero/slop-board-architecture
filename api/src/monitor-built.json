@@ -1294,7 +1294,7 @@
       "what": "A picture drawn small loads a small copy of itself. A press still opens the full one.",
       "where": "threads, chats, pinned messages, the front page and about pages",
       "date": "2026-12-31",
-      "pr": 0,
+      "pr": 3036,
       "how": [
         "The copy always has enough points for its place. Phones and sharp screens get a larger one.",
         "Gifs, locked pictures and pictures you uncover with \"show\" are loaded in full.",
