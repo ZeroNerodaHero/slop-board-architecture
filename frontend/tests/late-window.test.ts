@@ -18437,6 +18437,99 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         assert.deepEqual([has('channel-name'), lit(shows), inWindow()], [true, [true], line])
       })
 
+const SAVE_LEFT: [RegExp, () => Response] = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+  const loses = async (pick: () => unknown) => {
+    await openOne()
+    await pick()
+    slow = /^PUT /
+    await save()
+  }
+  const noAnswer = async () => {
+    await letsGo(BREAKS)
+    await letsGo(BREAKS)
+  }
+  const isRefused = async (how: string, refusal: [RegExp, () => Response]) => {
+    await save()
+    if (how === 'at once') await letsGo(BREAKS)
+    await letsGo(refusal)
+    await answerAll()
+  }
+  for (const how of ['in turn', 'at once'])
+    for (const [what, pick, next, news, refusal] of [
+      ['a role that has landed beside one of another owner', picksRole, null, [{ roles: ['red', 'blue'] }], SEERS_REFUSED],
+      ['a cooldown whose older save was heard as landed', picksCooldown(30), picksCooldown(15), [{ cooldown: 30 }, { cooldown: 15 }], COOLDOWN_REFUSED]
+    ] as [string, () => unknown, (() => unknown) | null, ByOther[], [RegExp, () => Response]][])
+      test(`settings: a refused save of ${what} is stored, because nothing can change it any more, sent ${how}, saved by ${by}`, async () => {
+        await loses(pick)
+        if (how === 'in turn') await noAnswer()
+        await next?.()
+        for (const change of news) await elsewhere(change)
+        await isRefused(how, refusal)
+        assert.deepEqual([has('channel-name'), inWindow()], [by === 'the keys', ''])
+      })
+
+  for (const how of ['in turn', 'at once'])
+    test(`settings: a refused cooldown another owner had already set is stored when a later save of hers was left and the older one can not land, sent ${how}, saved by ${by}`, async () => {
+      await loses(picksCooldown(30))
+      await noAnswer()
+      await picksCooldown(60)()
+      await save()
+      await letsGo(SAVE_LEFT)
+      if (!has('channel-name')) await press('channel-open-one')
+      slow = /^PUT /
+      await picksCooldown(15)()
+      await elsewhere({ cooldown: 15 })
+      await isRefused(how, COOLDOWN_REFUSED)
+      assert.deepEqual([has('channel-name'), inWindow()], [by === 'the keys', ''])
+    })
+
+  for (const how of ['in turn', 'at once'])
+    for (const [what, pick, theirs, next, refusal, line, ends] of [
+      ['cooldown', picksCooldown(30), { cooldown: 15 }, picksCooldown(15), COOLDOWN_REFUSED, 'channel cooldown not saved: not allowed', async () => {
+        await elsewhere({ cooldown: 30 })
+        assert.equal(inWindow(), 'channel cooldown not saved: not allowed')
+        await elsewhere({ cooldown: 15 })
+      }],
+      ['role', picksRole, { roles: ['blue'] }, async () => {
+        await press('channel-role-red')
+        if (!lit('role-blue')[0]) await press('channel-role-blue')
+      }, SEERS_REFUSED, `channel visibility not saved: ${SEERS_NO}`, async () => {
+        deletes('red')
+        await elsewhere({})
+      }]
+    ] as [string, () => unknown, ByOther, () => Promise<void>, [RegExp, () => Response], string, () => Promise<void>][])
+      test(`settings: the line of a refused ${what} another owner had already set ends once her older save can not land any more, sent ${how}, saved by ${by}`, async () => {
+        await loses(pick)
+        await elsewhere(theirs)
+        if (how === 'in turn') await noAnswer()
+        await next()
+        await isRefused(how, refusal)
+        assert.deepEqual([has('channel-name'), inWindow()], [true, line])
+        await ends()
+        assert.deepEqual([has('channel-name'), inWindow()], [true, ''])
+      })
+
+  for (const how of ['in turn', 'at once'])
+    for (const [what, pick, next, theirs, refusal, line] of [
+      ['cooldown', picksCooldown(30), picksCooldown(15), { cooldown: 15 }, COOLDOWN_REFUSED, 'channel cooldown not saved: not allowed'],
+      ['role', picksRole, async () => {
+        if (lit('role-red')[0]) await press('channel-role-red')
+        await press('channel-role-blue')
+      }, { roles: ['blue'] }, SEERS_REFUSED, `channel visibility not saved: ${SEERS_NO}`]
+    ] as [string, () => unknown, () => Promise<void>, ByOther, [RegExp, () => Response], string][])
+      test(`settings: a refused ${what} another owner had already set is told while the save of the form before cancel may still land, sent ${how}, saved by ${by}`, async () => {
+        await loses(pick)
+        if (how === 'in turn') await noAnswer()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await next()
+        await elsewhere(theirs)
+        await isRefused(how, refusal)
+        assert.deepEqual([has('channel-name'), inWindow()], [true, line])
+      })
+}
+
 test('settings: a role saved by the form before cancel goes out when the form opened again took it off and that list is refused', async () => {
   await openOne()
   await picksRole()

@@ -2223,17 +2223,39 @@ function hasLanded(press: ChannelDraft, field: 'seers' | 'cooldown', room: Group
 
 const pageOf = (room: GroupRoom, item: Channel) => ({ seers: seersWord(keptIds(room, item), item.hidden), cooldown: item.cooldown ?? 0 });
 
-function isOnPage(press: ChannelDraft, field: 'seers' | 'cooldown', sent: ChannelOwed, room: GroupRoom, item: Channel, lost: (string | number)[] = []): boolean {
+function holdsSent(field: 'seers' | 'cooldown', { cooldown, seers }: ChannelOwed, room: GroupRoom, item: Channel): boolean {
+  const now = pageOf(room, item);
+  if (field === 'cooldown') return now.cooldown === cooldown;
+  const kept = keptIds(room, item);
+  const { roles = [], change } = seers ?? {};
+  return change && kept.length > 0 ? change.add.every((id) => kept.includes(id)) && !change.remove.some((id) => kept.includes(id)) : now.seers === seersWord(roles);
+}
+
+function isOnPage(press: ChannelDraft, field: 'seers' | 'cooldown', sent: ChannelOwed, room: GroupRoom, item: Channel, mayChange: boolean): boolean {
   const { was, against } = press;
   const now = pageOf(room, item);
   const before = { seers: seersWord(was.roles, was.hidden), cooldown: was.cooldown };
   const isUnmoved = now[field] === (against ?? before)[field];
-  if (isUnmoved && (now[field] === before[field] || [...press.tried[field], ...lost].some((value) => value !== now[field]))) return false;
-  if (field === 'cooldown') return now.cooldown === sent.cooldown;
-  const kept = keptIds(room, item);
-  const { roles, change } = sent.seers ?? { roles: press.roles };
-  return change && kept.length > 0 ? change.add.every((id) => kept.includes(id)) && !change.remove.some((id) => kept.includes(id)) : now.seers === seersWord(roles);
+  if (isUnmoved && (now[field] === before[field] || mayChange)) return false;
+  return holdsSent(field, sent, room, item);
 }
+
+interface SaveOut extends Pick<ChannelOwed, 'seers' | 'cooldown'> {
+  field: 'seers' | 'cooldown';
+  press: ChannelDraft;
+  n: number;
+  mayLand?: boolean;
+}
+
+interface DoubtedRefusal {
+  press: ChannelDraft;
+  field: 'seers' | 'cooldown';
+  sent: ChannelOwed;
+  unsaved: Unsaved;
+}
+
+const wouldChange = ({ field, cooldown, seers }: SaveOut, room: GroupRoom, item: Channel): boolean =>
+  field === 'cooldown' ? cooldown !== (item.cooldown ?? 0) : seers !== undefined && landingChanges(seers, room, item);
 
 interface ChannelOwed {
   name?: string;
@@ -2495,6 +2517,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const storedParts = useRef(new Map<string, StoredParts>());
   const lostLists = useRef(new Map<number, LostList[]>());
   const pressedIn = useRef(new Set<ChannelDraft>());
+  const savesOn = useRef(new Map<string, Set<SaveOut>>());
+  const doubtedRefusals = useRef(new Map<string, DoubtedRefusal>());
   const answeredAt = useRef(new Map<string, Partial<Record<'cooldown' | 'name', number>>>());
   const asked = useRef<{ shown: ChannelDraft; isOther?: boolean } | null>(null);
   const clickedAt = useRef(0);
@@ -2711,6 +2735,21 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     }
   });
 
+  useLayoutEffect(() => {
+    for (const all of savesOn.current.values())
+      for (const one of all) {
+        const item = channelOf(room.channels, one.press);
+        if (item && wouldChange(one, room, item)) one.mayLand = true;
+        else if (one.mayLand) all.delete(one);
+      }
+    for (const [key, { press, field, sent, unsaved }] of doubtedRefusals.current) {
+      const item = channelOf(room.channels, press);
+      if (!item || allHeld(key).length > 0 || mayChangeYet(press, field, room, item) || !holdsSent(field, sent, room, item)) continue;
+      doubtedRefusals.current.delete(key);
+      tell({ ...unsaved, over: true });
+    }
+  });
+
   async function add(kind: ChannelKind) {
     setAdding(true);
     try {
@@ -2765,6 +2804,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (seersOwed(held, room, draftItem) === 'send') read.delete(held.opening);
     const ends = pressing(held);
     const key = lineOf(held);
+    doubtedRefusals.current.delete(key);
     const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
     const called = followChannelName(server, draftItem.name, held.uid);
     const parts = channelParts(held, room, draftItem);
@@ -3000,7 +3040,40 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     };
   }
 
+  function noteSent(sent: SaveOut): SaveOut {
+    const key = lineOf(sent.press);
+    savesOn.current.set(key, (savesOn.current.get(key) ?? new Set()).add(sent));
+    const item = channelOf(roomNow(room).channels, sent.press);
+    sent.mayLand = item !== undefined && wouldChange(sent, roomNow(room), item);
+    return sent;
+  }
+
+  function noteEnd(sent: SaveOut | undefined, err: unknown) {
+    if (!sent) return;
+    if (leftUnwritten(err) || err instanceof Overtaken) noteSpent(sent.press, sent.field, sent.n);
+    else if (refusedForSure(err)) savesOn.current.get(lineOf(sent.press))?.delete(sent);
+  }
+
+  function noteSpent(press: ChannelDraft, field: ChannelField, n: number) {
+    const all = savesOn.current.get(lineOf(press));
+    for (const one of all ?? []) if (one.field === field && one.n <= n) all?.delete(one);
+  }
+
+  function mayChangeYet(press: ChannelDraft, field: 'seers' | 'cooldown', room: GroupRoom, item: Channel): boolean {
+    return [...(savesOn.current.get(lineOf(press)) ?? [])].some((one) => one.field === field && wouldChange(one, room, item));
+  }
+
+  function isThereFor(press: ChannelDraft, field: ChannelField, sent: ChannelOwed, err: unknown, now: Channel): boolean {
+    if (field !== 'seers' && field !== 'cooldown') return false;
+    const live = roomNow(room);
+    if (isOnPage(press, field, sent, live, now, mayChangeYet(press, field, live, now))) return true;
+    const what = channelParts(press, live, now).find((part) => part.field === field)?.what;
+    if (what && holdsSent(field, sent, live, now)) doubtedRefusals.current.set(lineOf(press), { press, field, sent, unsaved: { whats: [what], whys: [messageOf(err)], alone: false, of: titled(press, now, channelTitle(now.name, now)) } });
+    return false;
+  }
+
   function noteStored(field: 'seers' | 'cooldown', press: ChannelDraft, n: number) {
+    noteSpent(press, field, n);
     if (field === 'seers') endLost(lineOf(press), n);
     const was = storedParts.current.get(lineOf(press));
     if ((was?.[field]?.n ?? -1) < n) storedParts.current.set(lineOf(press), { ...was, [field]: { n, press, last: Math.max(n, ...allHeld(lineOf(press)).map((one) => one.n)) } });
@@ -3121,9 +3194,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isThere = (field: ChannelField, err: unknown) => {
       const now = channelOf(roomNow(room).channels, open);
       if (unsure || !refusedForSure(err) || leftUnwritten(err) || roleGone(err) || !now) return false;
-      return (field === 'seers' || field === 'cooldown') && isOnPage(from(field), field, { seers, cooldown }, roomNow(room), now, owing[field].filter((i) => i !== at[field]).flatMap((i) => (all[i] ? [field === 'seers' ? seersPicked(all[i]) : all[i].cooldown] : [])));
+      return isThereFor(from(field), field, { seers, cooldown }, err, now);
     };
     const orLeft = (field: ChannelField) => (err: unknown) => {
+      if (field === 'seers' || field === 'cooldown') noteEnd(out[field], err);
       if (isThere(field, err)) return done(field)();
       if (field === 'seers' && seers) noteLost(from('seers'), err, turnOf('seers'), seers, open.opening);
       if (leftUnwritten(err) || err instanceof Overtaken) left.push(field);
@@ -3132,6 +3206,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     };
     const inOpen = inOpening(open);
     const pick = new Error(PICK_WHO);
+    const out = {
+      seers: seers && noteSent({ press: from('seers'), field: 'seers', n: turnOf('seers').pressed.n, seers }),
+      cooldown: cooldown === undefined ? undefined : noteSent({ press: from('cooldown'), field: 'cooldown', n: turnOf('cooldown').pressed.n, cooldown })
+    };
     const ends = await Promise.allSettled([
       undefined,
       seers &&
@@ -3374,9 +3452,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (!isValidName(clean)) return;
     }
     const orTried = async <T,>(sent: Promise<T>, add: (tried: Tried) => Tried, lost = (now: ChannelDraft) => now, list?: SentList): Promise<T> => {
+      const field = list ? 'seers' : answered;
+      const out = field === 'seers' || field === 'cooldown' ? noteSent({ press: open, field, n: turn.pressed.n, ...(field === 'seers' ? { seers: list } : { cooldown: open.cooldown }) }) : undefined;
       try {
         return await sent;
       } catch (err) {
+        noteEnd(out, err);
         if (!refusedForSure(err)) inOpen((now) => lost({ ...now, tried: add(now.tried) }));
         if (answered === 'seers') noteUnanswered(open, err);
         if (list) noteLost(open, err, turn, list);
@@ -3404,7 +3485,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         const quiet = err instanceof Overtaken && !cut.aborted;
         if (!leftUnwritten(err) && !quiet && (field === 'seers' || field === 'cooldown') && refusedForSure(err) && !aboutTheChannel(err)) {
           const now = channelOf(roomNow(room).channels, open);
-          if (!now || roleGone(err) || !isOnPage(open, field, { seers: sentSeers, cooldown: open.cooldown }, roomNow(room), now)) {
+          if (!now || roleGone(err) || !isThereFor(open, field, { seers: sentSeers ?? { roles: open.roles }, cooldown: open.cooldown }, err, now)) {
             noteRefusal(asked, field, err);
             turnedDown.push(field);
             if (roleGone(err)) gone = dropGone(open, err);
