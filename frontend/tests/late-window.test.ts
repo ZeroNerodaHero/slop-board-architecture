@@ -8671,7 +8671,7 @@ test('settings: a rename sent at once says what the page had seen of the name, a
   assert.deepEqual(turns.map((turn) => 'seen' in turn), [false])
 })
 
-test('channel window: an about heard while it is open is not said to be seen, for it still shows the words from before, and a name is, for the heading shows it', async () => {
+test('channel window: an about and a name heard while it is open are said to be seen by what is typed over them', async () => {
   room = counted()
   await arrive('/groups/slop')
   await press('channel-edit-one')
@@ -8685,7 +8685,7 @@ test('channel window: an about heard while it is open is not said to be seen, fo
   wholePuts.length = 0
   await pageEnds()
   const [{ body: { turn } }] = wholePuts as [{ body: { turn: { n: number; parts: object } } }]
-  assert.deepEqual(turn.parts, { about: { n: turn.n, seen: 7 }, name: { n: turn.n, seen: 10 } })
+  assert.deepEqual(turn.parts, { about: { n: turn.n, seen: 9 }, name: { n: turn.n, seen: 10 } })
 })
 
 for (const [when, byKey] of [['before', false], ['before', true], ['after', false], ['after', true]] as const)
@@ -8704,6 +8704,40 @@ for (const [when, byKey] of [['before', false], ['before', true], ['after', fals
     assert.deepEqual([body.name, body.turn.parts.name.seen, stage.shown, has(SHUT.edit)], ['second', 12, [], byKey])
     if (byKey) await shutOne(SHUT.edit)
   })
+
+for (const [when, byKey] of [['before', false], ['before', true], ['after', false], ['after', true]] as const)
+  test(`channel window: an about typed on purpose ${when} another owner's about is heard is sent over it also when the page is left, and theirs is not shown first${byKey ? ', by key' : ''}`, async () => {
+    room = counted({ about: 'old' })
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-about', 'words')
+    if (when === 'before') type('channel-edit-about', 'words more')
+    heard({ what: 'channel_about', channel: 'one', about: 'theirs', uid: 'one', seq: 12 })
+    await settle()
+    assert.deepEqual([propsAt('channel-edit-about').value, stage.shown], [when === 'before' ? 'words more' : 'words', []])
+    if (when === 'after') type('channel-edit-about', 'words more')
+    slow = /^PUT /
+    await (byKey ? saveKey() : submit('channel-edit-about'))
+    wholePuts.length = 0
+    await pageEnds()
+    const [{ body: { about, turn } }] = wholePuts as [{ body: { about: string; turn: { n: number; parts: object } } }]
+    assert.deepEqual([about, turn.parts], ['words more', { about: { n: turn.n, seen: 12 } }])
+  })
+
+test("channel window: an about already out before another owner's about is heard keeps its number when the page is left", async () => {
+  room = counted({ about: 'old' })
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  heard({ what: 'channel_about', channel: 'one', about: 'theirs', uid: 'one', seq: 12 })
+  await settle()
+  wholePuts.length = 0
+  await pageEnds()
+  const [{ body: { about, turn } }] = wholePuts as [{ body: { about: string; turn: { n: number; parts: object } } }]
+  assert.deepEqual([about, turn.parts], ['words', { about: { n: turn.n, seen: 7 } }])
+})
 
 test("channel window: a name typed after the refused one, under another owner's name, is sent with the number of that name", async () => {
   room = counted()
@@ -8789,7 +8823,7 @@ for (const [when, more] of [['before it was typed in', false], ['after it was ty
     assert.deepEqual(turn.parts, { name: { n: turn.n, seen: 9 } })
   })
 
-test('channel window: letters typed after a refused save keep the old number, also when the group is read once more', async () => {
+test('channel window: letters typed after a refused save carry the number of the latest read, also when the group is read once more', async () => {
   room = counted({ about: 'old' })
   await arrive('/groups/slop')
   await press('channel-edit-one')
@@ -8813,7 +8847,7 @@ test('channel window: letters typed after a refused save keep the old number, al
   wholePuts.length = 0
   await pageEnds()
   const [{ body: { about, turn } }] = wholePuts as [{ body: { about: string; turn: { n: number; parts: object } } }]
-  assert.deepEqual([about, turn.parts], ['words more', { about: { n: turn.n, seen: 7 } }])
+  assert.deepEqual([about, turn.parts], ['words more', { about: { n: turn.n, seen: 11 } }])
 })
 
 test('channel window: the old words typed back by hand stay when somebody else saves', async () => {
@@ -8864,7 +8898,7 @@ test('channel window: the group read asked before a refusal does not fill it, th
 })
 
 for (const later of ['words more', 'old'])
-  test(`channel window: ${later === 'old' ? 'the old words typed back' : 'letters typed'} after a refused save can be saved, with the number of the words they were typed on`, async () => {
+  test(`channel window: ${later === 'old' ? 'the old words typed back' : 'letters typed'} after a refused save can be saved, with the number of the words that were read`, async () => {
     room = counted({ about: 'old' })
     await arrive('/groups/slop')
     await press('channel-edit-one')
@@ -8883,7 +8917,7 @@ for (const later of ['words more', 'old'])
     wholePuts.length = 0
     await pageEnds()
     const [{ body: { about, turn } }] = wholePuts as [{ body: { about: string; turn: { n: number; parts: object } } }]
-    assert.deepEqual([about, turn.parts], [later, { about: { n: turn.n, seen: 7 } }])
+    assert.deepEqual([about, turn.parts], [later, { about: { n: turn.n, seen: 9 } }])
   })
 
 for (const [what, answer] of [
