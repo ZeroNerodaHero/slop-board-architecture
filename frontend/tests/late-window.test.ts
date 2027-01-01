@@ -17057,6 +17057,39 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         if (beside !== 'a name') assert.deepEqual(keptNow(), ['green'])
       })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const mirror of [false, true])
+    test(`settings: a save of the form opened again that waits does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed before it, when the answer of the list saved before cancel comes after his change, saved by ${by}`, async () => {
+      const numbered = (save_seq: number) => {
+        room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
+      }
+      storing = true
+      withThree(mirror ? { roles: ['red', 'blue'] } : {})
+      numbered(7)
+      await openOne()
+      slow = /^PUT /
+      await press(mirror ? 'channel-role-blue' : 'channel-role-red')
+      await save()
+      if (has('channel-name')) await press('channel-cancel')
+      await press('channel-open-one')
+      lost = [ROLES_PUT, () => {
+        lost = null
+        return says(200, { channel: 'one', roles: ['red'], seq: 8 })
+      }]
+      numbered(9)
+      await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+      await press('channel-role-green')
+      await save()
+      const n = parts.length
+      await goAll(waits.splice(0, 1), 300)
+      assert.equal(lost, null)
+      await answeredInOrder()
+      await pass(1500)
+      assert.equal((turns.at(-1) as { seen?: number }).seen, 9)
+      assert.deepEqual([parts.slice(n), keptNow().slice().sort(), inWindow()], [[{ add: ['green'], remove: [] }], mirror ? ['blue', 'green', 'red'] : ['blue', 'green'], ''])
+      if (by === 'the keys') assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[mirror, true, true], false])
+    })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
