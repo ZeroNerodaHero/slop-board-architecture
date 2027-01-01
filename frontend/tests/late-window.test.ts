@@ -3622,9 +3622,11 @@ for (const by of ['the keys', 'the button']) {
     await pass(1000)
     parts.length = 0
   }
-  const repeatLost = async (starts: string[], hides: boolean, meanwhile?: () => Promise<void>) => {
-    withThree({ roles: starts })
-    await openOne()
+  const repeatLost = async (starts: string[], hides: boolean, meanwhile?: () => Promise<void>, isOpen = false) => {
+    if (!isOpen) {
+      withThree({ roles: starts })
+      await openOne()
+    }
     slow = /^PUT /
     await press('channel-role-red')
     await save()
@@ -4117,6 +4119,28 @@ for (const by of ['the keys', 'the button']) {
     ['another owner gives it', () => elsewhere({ roles: ['green', 'blue'] })],
     ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })]
   ]
+  for (const how of ['in turn', 'at once'])
+    test(`an older list without an answer keeps its own reason when a waiting role is held back ${how}, saved by ${by}`, async () => {
+      withThree({ roles: ['red', 'blue', 'green'] })
+      await openOne()
+      await press('channel-role-blue')
+      await saveLost('roles', noLink)
+      await press('channel-cancel')
+      await pass(600)
+      await press('channel-open-one')
+      await repeatLost([], false, undefined, true)
+      await mayOrder(false)
+      if (how === 'at once') slow = /^PUT /
+      type('channel-name', 'news')
+      await save()
+      if (how === 'at once') {
+        breaksOnce()
+        await answerAll()
+      }
+      await pass(1000)
+      assert.equal(inWindow(), here('channel visibility not saved: could not reach the server'))
+    })
+
   const blueDeleted = async () => {
     room = { ...room, roles: room.roles.filter((one) => one.id !== 'blue') }
     heard({ what: 'unrole', id: 'blue', channels_changed: true })
