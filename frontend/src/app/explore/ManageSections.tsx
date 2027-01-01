@@ -2877,8 +2877,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   });
 
   useLayoutEffect(() => {
-    for (const all of savesOn.values())
+    for (const [key, all] of savesOn)
       for (const one of all) {
+        if (lineOf(one.press) !== key) continue;
         const item = channelOf(room.channels, one.press);
         if (item && wouldChange(one, room, item)) one.mayLand = true;
         else if (one.mayLand) all.delete(one);

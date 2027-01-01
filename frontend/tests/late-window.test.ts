@@ -155,7 +155,7 @@ const Here = () => {
 }
 const Server = () => {
   const { server } = useParams<{ server: string }>()
-  return server === 'slop' ? createElement(ServerPage, { key: server, server }) : null
+  return server === 'slop' || server === 'pals' ? createElement(ServerPage, { key: server, server }) : null
 }
 const spot = (Page: () => unknown) => () => createElement(Fragment, null, createElement(Here), createElement(Page as never))
 const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/groups/:server/:channel?': spot(Server), '/elsewhere': spot(() => null), '/home': spot(RefusalsAway) }
@@ -19986,13 +19986,26 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         await press('channel-role-blue')
       }, { roles: ['blue'] }, SEERS_REFUSED, `channel visibility not saved: ${SEERS_NO}`]
     ] as [string, () => unknown, () => Promise<void>, ByOther, [RegExp, () => Response], string][])
-      for (const before of ['form before cancel', 'settings that were closed'])
+      for (const before of ['form before cancel', 'settings that were closed', 'settings that were closed, those of another group opened meanwhile,'])
         test(`settings: a refused ${what} another owner had already set is told while the save of the ${before} may still land, sent ${how}, saved by ${by}`, async () => {
           await loses(pick)
           if (how === 'in turn') await noAnswer()
           if (before === 'form before cancel') await press('channel-cancel')
           else {
             await shut()
+            if (before.includes('another group')) {
+              const own = room
+              const pals = roomOf('pals')
+              room = { ...pals, channels: pals.channels.map((one) => ({ ...one, uid: `${one.uid} of pals` })) }
+              await move('/groups/pals')
+              await press('group-manage-open')
+              await pass(300)
+              await press('manage-tab-channels')
+              assert.equal(has('channel-open-one'), true)
+              await shut()
+              room = own
+              await move('/groups/slop')
+            }
             await press('group-manage-open')
             await pass(300)
             await press('manage-tab-channels')
