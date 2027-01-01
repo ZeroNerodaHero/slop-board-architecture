@@ -136,6 +136,7 @@ import {
   keysOf,
   lineUnits,
   lineInSight,
+  leftPart,
   nameGroup,
   noticeClosed,
   namesUp,
@@ -160,6 +161,7 @@ import {
   tellPageError,
   withError,
   withErrorInForm,
+  withNoticeUp,
   withFormChanged,
   withoutGone,
   withoutLanded,
@@ -2276,7 +2278,7 @@ function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: s
 }
 
 function saidOf(one: PressError | Unsaved, alone = false): { key: string; text: string } {
-  if ('why' in one) return { key: one.mayLand ? `delete ${one.channel}` : 'error', text: one.why };
+  if ('why' in one) return { key: one.mayLand ? `delete ${one.channel}` : `error ${one.channel ?? ''}`, text: one.why };
   const { text, what } = wordsOf(one, alone);
   return { key: `part ${keysOf(one).join(' ')}`, text: what ? `${what} ${text}` : text };
 }
@@ -2341,7 +2343,7 @@ function ManageDialog({
   const [errorTab, setErrorTab] = useState(tab);
   if (errorTab !== tab) {
     setErrorTab(tab);
-    hush();
+    setTold(leftPart);
   }
 
   const onCloseRef = useRef(onClose);
@@ -2372,10 +2374,6 @@ function ManageDialog({
   useSheetBack(close);
   useSheetBack(openList, place === 'tab');
 
-  function hush() {
-    setTold(NOTHING_TOLD);
-  }
-
   const tell: Tell = (next) => {
     if (next === null) {
       const open = form.current;
@@ -2388,7 +2386,7 @@ function ManageDialog({
     const alone = next.alone && shownTab.current === tab;
     setTold((now) => withUnsaved(now, { ...next, alone }, open, sights));
   };
-  const heardOf = (kind: keyof Refusal) => () => setTold((now) => noticeClosed(now, kind, phone));
+  const heardOf = (kind: keyof Refusal) => () => setTold((now) => (now.up && now.up !== told.up ? now : noticeClosed(now, kind, phone)));
   const goneOf = (kind: keyof Refusal) => () => {
     const heldBack = window.matchMedia(MOBILE_QUERY).matches && store.get(frontAtom) !== null;
     if (!heldBack) heardOf(kind)();
@@ -2398,9 +2396,10 @@ function ManageDialog({
   if (stillTold !== told) setTold(stillTold);
   const titles = channelTitles(room);
   const waits = useAtomValue(frontAtom) !== null && phone;
-  const notice = waits ? NOTHING_TOLD.line : noticeOf(told, phone);
-  const titled = notice.error ? told : withTitles(told, titles);
-  if (titled !== told) setTold(titled);
+  const titled = withTitles(told, titles);
+  const withUp = waits ? titled : withNoticeUp(titled, phone);
+  if (withUp !== told) setTold(withUp);
+  const notice = waits ? NOTHING_TOLD.line : noticeOf(withUp, phone);
   const named = toldNow(told, titles);
   const shown = inPlace(named, openForm);
   const units = lineUnits(shown);
@@ -2423,7 +2422,7 @@ function ManageDialog({
     </p>
   );
   const unsavedUp = notice.error ? null : openFirst(notice.unsaved, told.toldOver ?? null);
-  const names = useNamesUp(unsavedUp, undefined, titles);
+  const names = useNamesUp(unsavedUp, told.turn, titles);
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
   useLayoutEffect(() => {
     store.set(settingsNoticeAtom, noticeUp);
@@ -2453,7 +2452,7 @@ function ManageDialog({
 
   function pick(next: ManageTab) {
     setPicked(next);
-    hush();
+    setTold((now) => (next === tab ? pressedAgain(now, form.current) : leftPart(now)));
     if (place === 'list') setPlace('tab');
   }
 
@@ -2609,8 +2608,8 @@ function ManageDialog({
           </div>
         )}
       </div>
-      <TextNotice id={noticeId} text={errorText(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
-      {!notice.error && <TextNotice id={noticeId} text={inNotice.text} what={inNotice.what} onGone={goneOf('unsaved')} onClose={heardOf('unsaved')} />}
+      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
+      {!notice.error && <TextNotice key={`unsaved ${told.turn ?? 0}`} id={noticeId} text={inNotice.text} what={inNotice.what} onGone={goneOf('unsaved')} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm
           id="room-delete"
