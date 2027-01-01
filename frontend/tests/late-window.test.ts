@@ -3526,6 +3526,37 @@ for (const by of ['the keys', 'the button']) {
     room = { ...room, mine: false, owner: false, perms: { ...room.perms, ban: false }, roles: [...room.roles.map((one) => ({ ...one, perms: { ...PERMS, ban: false } })), role('yellow')] } as never
     byOther({ roles })
   }
+  for (const how of ['in turn', 'at once'])
+    for (const heard of [true, false])
+      for (const beside of ['', ' beside a name'])
+        for (const [what, starts, theirs, kept] of [
+          ['gives a role above her', [], ['yellow'], ['blue', 'yellow']],
+          ['takes a role above her off', ['yellow'], [], ['blue']],
+          ['gives a role she may touch', [], ['green'], ['blue', 'green']]
+        ] as [string, string[], string[], string[]][])
+          test(`a form with nothing left to save closes by the button when another owner ${what} while her save is out, ${heard ? 'heard' : 'not heard'} before the answer: ${how}${beside}, saved by ${by}`, async () => {
+            aboveHer(starts)
+            await openOne()
+            await press('channel-role-blue')
+            if (beside) type('channel-name', 'news')
+            slow = /^PUT /
+            await save()
+            if (how === 'at once') breaksOnce()
+            if (how === 'at once') {
+              waits.splice(0, 1)[0]!.go()
+              await pass(300)
+            }
+            if (heard) await elsewhere({ roles: theirs })
+            else byOther({ roles: theirs })
+            storing = true
+            await answerAll()
+            await pass(1000)
+            const held = room.roles.filter((one) => one.channels.length > 0).map((one) => one.id).sort()
+            assert.deepEqual([held, has('channel-name'), inWindow()], [kept, by === 'the keys', ''])
+            if (beside && by === 'the keys') await renamedTo('news')
+            if (by === 'the keys') assert.deepEqual([lit('role-blue', 'role-green', 'role-yellow'), keys.save!.dirty], [[true, kept.includes('green'), kept.includes('yellow')], false])
+          })
+
   for (const starts of [[], ['red'], ['green', 'yellow']])
   for (const [what, theirs, later] of [
     ['gives it', ['red', 'yellow'], null],
