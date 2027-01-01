@@ -3138,8 +3138,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   async function sendAtOnce(asked: ChannelDraft, open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: Turn<ChannelDraft>): Promise<void> {
-    const all = [...before.map((one) => ({ ...(sameOpening(one, open) ? withStood(one) : withGiven(withStood(one), live, item)), ...(open.given && sameOpening(one, open) && { given: open.given }), refused: [...refusedOf(one).keys()] })), { ...open, refused: [...refusedOf(asked).keys()] }];
-    const { owed, at, owing, askedBy, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item, storedParts.current.get(lineOf(open)));
+    const storedNow = storedParts.current.get(lineOf(open));
+    const earlier = before.map((one, i) => withStood(afterStored(one, pressed[i]?.n ?? 0, storedNow?.seers)));
+    const all = [...before.map((one, i) => ({ ...(sameOpening(one, open) ? earlier[i]! : withGiven(earlier[i]!, live, item)), ...(open.given && sameOpening(one, open) && { given: open.given }), refused: [...refusedOf(one).keys()] })), { ...open, refused: [...refusedOf(asked).keys()] }];
+    const { owed, at, owing, askedBy, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item, storedNow);
     const refused = refusedOf(asked);
     if (orders && owed.seers === undefined && !refused.has('seers') && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
     const asking = all.find((one) => one.opening === askedBy) ?? open;
