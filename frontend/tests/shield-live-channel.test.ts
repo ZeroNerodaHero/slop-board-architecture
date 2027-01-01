@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { settle } from './quiet.ts'
 
 registerHooks({
@@ -9,7 +12,9 @@ registerHooks({
   },
   load(url, context, next) {
     if (/\/ChatEmbeds\.tsx/.test(url)) return { format: 'module', source: 'export const embedOf = () => null', shortCircuit: true }
-    return next(url, context)
+    if (!url.endsWith('.tsx')) return next(url, context)
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
   }
 })
 await import('./alias.ts')
@@ -106,11 +111,13 @@ const SID = '33333333-3333-4333-8333-333333333333'
 const GENERAL = '44444444-4444-4444-8444-444444444444'
 const CLIPS = '55555555-5555-4555-8555-555555555555'
 const { K, epoch } = await createEpoch(BEN.signer, SID, 1, 'create', [ANN.id, BEN.id], null)
-const wrap = wrapWire(await wrapTo(BEN.signer, ANN.pub, SID, 1, K))
+const second = await createEpoch(BEN.signer, SID, 2, 'manual', [ANN.id, BEN.id], K)
+const epochs = [epoch]
+const wraps = [wrapWire(await wrapTo(BEN.signer, ANN.pub, SID, 1, K))]
 
-const sealedBy = async (n: number, text: string, cid: string, channel: string, reply: string | null = null, embed: { url: string; title: string } | null = null) => ({
+const sealedBy = async (n: number, text: string, cid: string, channel: string, reply: string | null = null, embed: { url: string; title: string } | null = null, key = { epoch: 1, K }) => ({
   id: `s${n}`, from: 'ben', from_id: BEN.id, verified: true, groups: [], avatar: null, at: Date.now(), reactions: [], channel,
-  sealed: (await sealGroup(BEN.signer, { sid: SID, cid, epoch: 1, K }, textInner(text, { reply: reply ? { id: reply } : null, embed }))).wire
+  sealed: (await sealGroup(BEN.signer, { sid: SID, cid, ...key }, textInner(text, { reply: reply ? { id: reply } : null, embed }))).wire
 })
 let posted: Row[] = []
 let earlier: Row[] = []
@@ -129,7 +136,7 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
       shield: { id: SID, epoch: 1, rotate_since: null, keeper: false, keepers: [], pending_count: 0 }
     })
   if (path === '/api/groups/club/shield')
-    return Response.json({ shield_id: SID, epoch: 1, rotate_since: null, epochs: [epochWire(epoch)], my_wraps: [wrap], keepers: [], owners: ['ben'], keeper: false, members, pending: [], awaiting_keys: [] })
+    return Response.json({ shield_id: SID, epoch: epochs.length, rotate_since: null, epochs: epochs.map(epochWire), my_wraps: wraps, keepers: [], owners: ['ben'], keeper: false, members, pending: [], awaiting_keys: [] })
   if (path === '/api/groups/club/shield/keys') return Response.json([ANN.wire, BEN.wire])
   if (path.endsWith('/sealed') && init.method === 'POST') {
     const body = JSON.parse(String(init.body)) as Row
@@ -150,6 +157,9 @@ const { unlockShield } = await import('../src/infra/atoms/shield-atoms.ts')
 const { groupKeysAtom, openLines } = await import('../src/infra/atoms/shield-group-atoms.ts')
 const { send } = await import('../src/infra/shield/group-crypto.ts')
 const { store } = await import('../src/infra/store.ts')
+const { createElement } = await import('react')
+const { renderToStaticMarkup } = await import('react-dom/server')
+const { SealedPlaceholder } = await import('../src/shared-components/shield/SealedPlaceholder.tsx' as string)
 
 const until = async (what: () => boolean, why: () => string) => {
   const end = Date.now() + 10_000
@@ -233,4 +243,23 @@ test('the panel is told to keep its place when an encrypted line opens and when 
   assert.equal(told(), start + 2)
   hide(true)
   assert.equal(told(), start + 2)
+})
+
+test('a line whose key has not come says it waits for the key, and opens by itself once the key is there', async () => {
+  const line = () => store.get(chat.linesAtom).find((l) => l.id === 's401')
+  const words = (state = line()?.lock, group = true) => renderToStaticMarkup(createElement(SealedPlaceholder, { state, group })).replace(/<[^>]*>/g, '')
+  epochs.push(second.epoch)
+  hear({ type: 'group', group: 'club', what: 'epoch', epoch: 2, by: 'ben', reason: 'manual' })
+  await until(() => store.get(groupKeysAtom)?.state === 'awaiting', () => `keys: ${store.get(groupKeysAtom)?.state}`)
+  hear({ type: 'group', group: 'club', what: 'sealed', channel: 'clips', line: await sealedBy(401, 'said to a member', CLIPS, 'clips', null, null, { epoch: 2, K: second.K }) })
+  await until(() => line()?.lock === 'nokey', () => shown().join())
+  assert.equal(words(), '🔒 waiting for the key')
+  assert.equal(words('bad'), '🔒 couldn&#x27;t verify this message')
+  assert.equal(words('update'), '🔒 update the app to read this')
+  assert.equal(words('nokey', false), '🔒 sent for an older key')
+
+  wraps.push(wrapWire(await wrapTo(BEN.signer, ANN.pub, SID, 2, second.K)))
+  hear({ type: 'group', group: 'club', what: 'wrapped', who: ['ann'], epoch: 2 })
+  await until(() => line()?.lock === 'ok', () => shown().join())
+  assert.equal(line()?.text, 'said to a member')
 })
