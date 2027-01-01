@@ -192,7 +192,9 @@ at the first page.
 picture itself when there is none), under it the age and the size. Two icons lie on the preview: go to, and take
 down. Go to, and a press on the preview, open `/boards/<slug>/<thread>#<number>`: the thread's posts load
 on until that post is there, scroll to it and mark it (`useLanding` in `BoardPosts.tsx`). Where nothing
-hovers, a line above the age names the board and number. A card taken down stays where it is.
+hovers, a line above the age names the board and number. A card taken down stays where it is, and the
+site's `RemovedTile` with the words `taken down` covers its preview. The thread's posts show the same tile
+for a picture listed in `removedImages`.
 
 The size of a picture is `chat_images.bytes`, written when the picture is stored. Rows without it (older
 ones, and those a version without the column wrote) are asked from storage by `chat_images::weigh` when
@@ -203,7 +205,9 @@ for them at most and leaves out what is not known yet.
 the upload to `media_removed` (and a board video's clip and poster with it), purges its paths from
 the edge cache, and keeps the row and the stored file. A removed upload answers 410 `removed` on
 `/api/chat-images`, `/api/chat-audio`, `/api/board-files` and `/api/chat-videos`, and its row says
-`taken down`. Asking again is a 204 that changes nothing.
+`taken down`. Asking again is a 204 that changes nothing. On the site a tile with the word `removed`
+stands where the picture or the video was, in the same size, and pages that are open change to it by
+themselves (`board_picture_removed`, in `docs/boards-backend-design.md`).
 
 A board's page (`BoardThreads.tsx`) has the table of threads on the left and one panel on the right. At
 `/boards/<slug>` the panel is the settings, at `/boards/<slug>/<thread>` it is that thread's posts

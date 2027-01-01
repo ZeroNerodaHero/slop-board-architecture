@@ -10,6 +10,7 @@ export const SHARED = [
   'infra/font-arrivals.ts',
   'infra/markdown.ts',
   'infra/signed-fonts.ts',
+  'shared-components/RemovedTile.tsx',
   'shared-components/about/HtmlView.tsx',
   'shared-components/about/cut-words.ts',
   'shared-components/about/directions.ts',
@@ -20,6 +21,7 @@ export const SHARED = [
   'shared-components/about/size-boxes.ts',
   'shared-components/direction-marks.ts',
   'shared-components/few-turns.ts',
+  'shared-components/removed-face.webp',
   'shared-components/short-pieces.ts',
   'shared-components/text-bound.ts'
 ];

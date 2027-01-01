@@ -586,7 +586,7 @@ again draws them before its first paint, and the real picture takes their place 
 - A picture up to 200 KB decoded is kept in its own size (a 160px one is about 140 KB), a bigger one is made smaller. The home keeps 60
   pictures and 5 MB at most, all other pages together 40 and 2 MB. The one not seen for longest goes first.
 - A kept picture lives one hour from when it was taken. It goes at once, in every size, when it fails to load, when `whyGone` gets a
-  refusal (409 sensitive, 410 removed), when a `board_post_removed` frame names its post and when the recent list comes back without it.
+  refusal (409 sensitive, 410 removed), when a `board_post_removed` or `board_picture_removed` frame names it, when an answer marks it as removed and when the recent list comes back without it.
   All of them go when the account leaves.
 - The reason of a refusal is kept for the same hour, so the `sensitive` cover of a recent tile is also there in the first frame.
 - While a thread is open on a computer, `warmPicture` asks for its 160px picture once the browser is idle, because the thread moves to the

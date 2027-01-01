@@ -25,6 +25,7 @@ import { forgetPicture } from '@/infra/kept-pictures'
 import { linkEmbedOf, type LinkEmbed } from '@/infra/link-embed'
 import { dropOnSignChange } from '@/infra/private-read'
 import { queryClient, TAB_LONG } from '@/infra/query-client'
+import { takeRemoved } from '@/infra/removed-pictures'
 import { listenTopic, onRtFrame, rtFresh } from '@/infra/rt/client'
 import type { RtFrame } from '@/infra/rt/wire'
 import { store } from '@/infra/store'
@@ -554,6 +555,7 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
   if (opened) askNewest()
   const off = onEvents((frame) => {
     if (frame.type !== 'link') {
+      if (frame.type === 'board_picture_removed') takeRemoved(frame.srcs)
       take(frame)
       return
     }

@@ -5325,7 +5325,8 @@
       "date": "2026-12-18",
       "pr": 1071,
       "how": [
-        "The post stays and a small note says the file was removed.",
+        "The post stays. Where the picture or the video was, a tile with the site's face says \"removed\", in the same size.",
+        "The tile stands in the thread, on cards, on home and in the picture viewer. Open pages change to it by themselves.",
         "The copies kept near visitors go away within seconds."
       ],
       "also": [
@@ -5653,7 +5654,7 @@
         "Each card shows the picture, how long ago it came and its size.",
         "The arrow, or a press on the picture, opens its post in the thread.",
         "The red bin takes it down, and it asks first.",
-        "After that it is gone from the site and its card says \"taken down\"."
+        "After that the site shows the \"removed\" tile in its place, and its card says \"taken down\"."
       ],
       "also": [
         "remove picture",

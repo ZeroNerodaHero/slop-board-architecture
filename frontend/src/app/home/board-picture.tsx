@@ -4,7 +4,9 @@ import { type LeadMark, LeadThumb } from '@/app/board/lead-thumb'
 import { useBoardPictureBack } from '@/app/board/lost-picture'
 import { firstTries, pictureBack, pictureDrawn, pictureLayers, pictureLost, picturePassed, picturesWaited } from '@/app/home/picture-tries'
 import { whyPictureGone } from '@/infra/kept-pictures'
+import { isRemoved, useRemovedPictures } from '@/infra/removed-pictures'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
+import { RemovedTile } from '@/shared-components/RemovedTile'
 
 type Look = { side?: ThumbSide; mark: LeadMark | null; still: boolean; video?: boolean; className?: string }
 
@@ -25,7 +27,13 @@ function Waiting({ src, onBack, onPassed }: { src: string; onBack: () => void; o
 
 type Props = Look & { srcs: readonly string[]; near: boolean; spare?: ReactNode }
 
-export function BoardPicture({ srcs, near, spare, mark, ...look }: Props) {
+export function BoardPicture({ srcs: every, spare, ...look }: Props) {
+  useRemovedPictures()
+  const srcs = every.filter((src) => !isRemoved(src))
+  return every.length > 0 && srcs.length === 0 ? <RemovedTile /> : <ShownPicture srcs={srcs} spare={spare} {...look} />
+}
+
+function ShownPicture({ srcs, near, spare, mark, ...look }: Props) {
   const [tries, setTries] = useState(() => firstTries(srcs.length > 0 && srcs.every((src) => whyPictureGone(src) !== null)))
   const shown = pictureLayers(tries, srcs)
   return (

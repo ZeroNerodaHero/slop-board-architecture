@@ -144,6 +144,7 @@ export type ServerFrame =
   | ({ type: 'board_post' } & BoardPostEvent)
   | ({ type: 'board_post_removed' } & BoardPostRemoved)
   | ({ type: 'board_post_card' } & BoardPostCard)
+  | { type: 'board_picture_removed'; board: string; slug: string; postId: number; srcs: string[] }
   | ({ type: 'board_thread_state' } & BoardThreadState)
   | ({ type: 'board_counts' } & BoardCounts)
   | { type: 'board_list'; at: number }

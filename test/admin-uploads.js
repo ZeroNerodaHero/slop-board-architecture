@@ -45,7 +45,7 @@ function answer(url, state) {
   if (p === 'boards') return { boards: [board] };
   if (p === 'board-uploads') return state.rows ? { rows: state.rows, page, more: false } : { rows: page ? SECOND : FIRST, page, more: page === 0 };
   if (p === 'boards/tech/threads') return { rows: [thread], page, more: false };
-  if (p === 'boards/tech/threads/made-up/posts') return { rows: POSTS[page] ?? [], page, more: page === 0 };
+  if (p === 'boards/tech/threads/made-up/posts') return { rows: (POSTS[page] ?? []).map((one) => (state.marks ? { ...one, removedImages: one.images.filter((id) => state.marks.includes(id)) } : one)), page, more: page === 0 };
   return undefined;
 }
 
@@ -61,6 +61,7 @@ async function open(browser, site, { width = 1440, state = {}, theme = 'dark' } 
     const id = url.pathname.match(/^\/api\/chat-images\/([0-9a-f-]{36})$/)?.[1];
     if (!id) return route.fulfill({ status: 404, body: '' });
     state.pictures.push(`${id}${url.search}`);
+    if (state.away?.includes(id)) return route.fulfill({ status: 410, body: '' });
     if (state.noSmall && url.search.includes('thumb')) return route.fulfill({ status: 502, body: '' });
     return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: drawing(id) }).catch(() => undefined);
   });
@@ -149,7 +150,7 @@ const TESTS = {
     for (const [n, want] of [[4, 'audio'], [5, 'pdf'], [6, 'text']]) expect((await text(n)).includes(want), `${want}: ${await text(n)}`);
     expect((await text(5)).includes('a-very-long-name') && (await text(6)).includes('notes.txt'), 'a file has no name');
     expect((await text(7)).includes('unposted') && !(await card(page, 7).locator('a').count()) && (await card(page, 7).locator('button').count()) === 1, 'the unposted one');
-    expect((await text(9)).includes('taken down') && !(await card(page, 9).locator('button, img').count()) && (await card(page, 9).locator('a').count()) === 2, 'the one taken down before');
+    expect((await text(9)).includes('taken down') && !(await card(page, 9).locator('button, img:not([data-removed-tile] img)').count()) && (await card(page, 9).locator('a').count()) === 2, 'the one taken down before');
   },
   'a take down asks first and moves nothing': async (open) => {
     for (const width of [1440, 390]) {
@@ -167,7 +168,7 @@ const TESTS = {
       await card(page, 3).getByText('taken down').waitFor();
       await page.locator('#upload-ask').waitFor({ state: 'hidden' });
       expect(state.asked.slice(asked).join() === `POST board-uploads/${uuid(3)}/take-down`, state.asked.slice(asked).join());
-      expect(!(await card(page, 3).locator('button, img').count()), 'it still has its picture or its button');
+      expect(!(await card(page, 3).locator('button, img:not([data-removed-tile] img)').count()), 'it still has its picture or its button');
       expect(JSON.stringify(await boxes(page)) === JSON.stringify(before), 'the cards moved');
       await page.mouse.move(2, 2);
       await shot(page, `taken-down-${width}`);
@@ -184,6 +185,24 @@ const TESTS = {
       await landsOn(page, 299);
       expect(new URL(page.url()).pathname === '/boards/tech/made-up', page.url());
       await shot(page, `landed-${press}-${width}`);
+    }
+  },
+  'the posts of a thread show the tile for a picture taken down': async (open) => {
+    for (const width of [1440, 390]) {
+      for (const marks of [[uuid(297)], null]) {
+        const page = await open({ width, state: { marks, away: [uuid(297), uuid(288)] } });
+        await page.locator(`#upload-go-${uuid(1)}`).click();
+        await landsOn(page, 299);
+        for (const n of [297, 288, 279]) await page.locator(`#post-${n}`).scrollIntoViewIfNeeded();
+        await page.locator('#post-279 img').waitFor();
+        const tiles = async (n) => [await page.locator(`#post-${n} [data-removed-tile]`).count(), await page.locator(`#post-${n} [data-broken-tile]`).count()].join();
+        await page.locator('#post-297 [data-removed-tile]').waitFor();
+        await page.locator(`#post-288 ${marks ? '[data-broken-tile]' : '[data-removed-tile]'}`).waitFor();
+        const seen = [await tiles(297), await tiles(288), await tiles(279)].join(' ');
+        expect(seen === (marks ? '1,0 0,1 0,0' : '1,0 1,0 0,0'), `${width} ${marks ? 'with' : 'without'} marks: ${seen}`);
+        await page.locator('#post-297').scrollIntoViewIfNeeded();
+        await shot(page, `thread-${marks ? 'marks' : 'old'}-${width}`);
+      }
     }
   },
   'a phone names the place and has room for a finger': async (open) => {

@@ -5,7 +5,9 @@ import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { usePictureBack } from '@/infra/lost-pictures';
 import { keepLoaded, wasLoaded } from '@/infra/media-cache';
 import { type BoxShape, boxStyle } from '@/infra/picture-size';
+import { useRemoved } from '@/infra/removed-pictures';
 import { useMediaPending } from '@/shared-components/media-context';
+import { RemovedTile } from '@/shared-components/RemovedTile';
 import { cn } from '@/utils/cn';
 
 type Phase = 'loading' | 'ok' | 'bad';
@@ -54,7 +56,8 @@ export function MediaBox({
   children?: ReactNode;
 }) {
   const pending = useMediaPending();
-  const shown = pending ? null : src;
+  const removed = useRemoved(src);
+  const shown = pending || removed ? null : src;
   const [state, setState] = useState<Seen>(() => seenOf(shown));
   const seen = state.src === shown ? state : seenOf(shown);
   if (seen !== state) setState(seen);
@@ -62,11 +65,12 @@ export function MediaBox({
   usePictureBack(phase === 'bad' ? shown : null, () => setState({ ...seen, phase: 'ok', instant: true }), onError);
   return (
     <span
-      data-media-box={shown ? phase : 'pending'}
+      data-media-box={removed ? 'removed' : shown ? phase : 'pending'}
       className={cn('relative block overflow-hidden', phase !== 'ok' && SKELETON, className)}
       style={{ ...boxStyle({ size, max, fallback, wide }), ...style }}
     >
-      {phase === 'loading' && <span aria-hidden className={cn('absolute inset-0 rounded-[inherit] motion-safe:animate-pulse', SKELETON)} />}
+      {removed && <RemovedTile className="absolute inset-0" />}
+      {phase === 'loading' && !removed && <span aria-hidden className={cn('absolute inset-0 rounded-[inherit] motion-safe:animate-pulse', SKELETON)} />}
       {phase === 'bad' ? (
         <span data-media-broken="" className="absolute inset-0 flex items-center justify-center text-textTertiary">
           <RiFileDamageLine aria-hidden size={iconSize} />

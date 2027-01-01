@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { pictureSrc, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
+import { isRemoved, useRemovedPictures } from '@/infra/removed-pictures';
 import { isBlobUrl, sealedSensitive } from '@/infra/sealed-urls';
 import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
 import { type MediaItem, mediaKey, type VideoLeft } from '@/infra/media-gallery';
@@ -42,6 +43,7 @@ const OPEN_FIRST_MS = 1000;
 const canTouch = () => typeof window !== 'undefined' && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
 const stands = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+const isTaken = (item: MediaItem) => (item.kind === 'picture' ? isRemoved(pictureSrc(item.id)) : isRemoved(videoSrc(item.video.id)) || isRemoved(posterSrc(item.video.poster)));
 const shownKey = (item: MediaItem) => (item.kind === 'picture' ? item.id : item.video.poster);
 const isSealedSensitive = (item: MediaItem) => sealedSensitive(shownKey(item)) || (item.kind === 'video' && sealedSensitive(item.video.id));
 
@@ -70,7 +72,9 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   const count = `${at + 1} / ${items.length}${more ? '+' : ''}`;
   const item = items[at];
   const key = item === undefined ? undefined : mediaKey(item);
-  const stateOf = (i: MediaItem) => status[mediaKey(i)] ?? (isSealedSensitive(i) && !shown.has(shownKey(i)) ? 'sensitive' : undefined);
+  useRemovedPictures();
+  const taken = item !== undefined && isTaken(item);
+  const stateOf = (i: MediaItem) => isTaken(i) ? 'removed' : status[mediaKey(i)] ?? (isSealedSensitive(i) && !shown.has(shownKey(i)) ? 'sensitive' : undefined);
   const state = item && stateOf(item);
   const word = item?.kind === 'video' ? 'video' : 'picture';
 
@@ -93,7 +97,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   const close = () => dialogRef.current?.close();
   useSheetBack(close, true, false, undefined, true);
   const beside = (target: EventTarget) =>
-    target instanceof Element && !target.closest('button, a, img, video, [role="menu"], [role="slider"], [data-sensitive], [data-media-controls], [data-media-strip]');
+    target instanceof Element && !target.closest('button, a, img, video, [role="menu"], [role="slider"], [data-sensitive], [data-media-controls], [data-media-strip], [data-removed-tile]');
   const measured = (k: string, w: number, h: number) => {
     if (w && h) setRatios((all) => (all[k] === w / h ? all : { ...all, [k]: w / h }));
   };
@@ -214,7 +218,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
     for (const near of beyond) {
       const k = mediaKey(near);
       const src = stillUrl(near);
-      if (k === key || !src || (status[k] !== undefined && status[k] !== 'ok')) continue;
+      if (k === key || !src || isTaken(near) || (status[k] !== undefined && status[k] !== 'ok')) continue;
       const img = new Image();
       img.onload = () => {
         load(src);
@@ -279,6 +283,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
               by={place - motion.origin}
               moving={motion.moving}
               state={stateOf(slide)}
+              taken={isTaken(slide)}
               ratio={ratios[k]}
               shown={shown.has(shownKey(slide))}
               roomy={roomy}
@@ -309,7 +314,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
           )}
         </span>
       )}
-      {item?.kind === 'picture' ? (
+      {taken ? null : item?.kind === 'picture' ? (
         <MenuButton
           id="chat-media-download"
           menuId="chat-media-download-menu"
@@ -352,7 +357,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
           count={count}
           lookOf={(i) => {
             const s = stateOf(i);
-            return s === undefined || s === 'ok' ? 'picture' : s === 'sensitive' ? s : 'gone';
+            return isTaken(i) ? 'removed' : s === undefined || s === 'ok' ? 'picture' : s === 'sensitive' ? s : 'gone';
           }}
           srcOf={tileUrl}
           onError={(i) => {

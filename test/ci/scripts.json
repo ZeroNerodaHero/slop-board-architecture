@@ -125,6 +125,7 @@
     { "script": "second-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 100, "webkit": 120 } },
     { "script": "admin-news", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 80 } },
     { "script": "admin-uploads", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 75 } },
+    { "script": "removed-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 75 } },
     { "script": "ask-keepers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 145, "webkit": 155 } },
     { "script": "gallery-swipe", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 95 }, "env": { "LANES": "4" } },
     { "script": "group-joins", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 194, "webkit": 227 } },

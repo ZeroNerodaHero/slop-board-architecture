@@ -447,6 +447,7 @@ struct CardRow {
     op_excerpt: String,
     thumb_image_id: Option<Uuid>,
     lead_video: bool,
+    thumb_removed: bool,
     op_num: i64,
     op_text: String,
     op_name: Option<String>,
@@ -455,7 +456,8 @@ struct CardRow {
 
 const CARD_COLS: &str = "t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.archived_at, t.reply_count, t.image_count, t.view_count, t.locked_at IS NOT NULL AS locked,
     t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id,
-    EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video, op.public_id AS op_num, left(op.body, 8000) AS op_text,
+    EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video,
+    EXISTS (SELECT 1 FROM media_removed r WHERE r.id = t.thumb_image_id) AS thumb_removed, op.public_id AS op_num, left(op.body, 8000) AS op_text,
     CASE WHEN op.as_account THEN COALESCE(ou.name, 'deleted') END AS op_name,
     (SELECT p.created_at FROM board_posts p WHERE p.thread_id = t.id ORDER BY p.public_id DESC LIMIT 1) AS last_post_at
     FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op LEFT JOIN users ou ON op.as_account AND ou.id = op.author_id";
@@ -472,13 +474,22 @@ struct LastRow {
     name: Option<String>,
     image_id: Option<Uuid>,
     video: bool,
+    removed: bool,
+}
+
+pub(crate) fn with_removed(mut card: Value, removed: bool) -> Value {
+    if removed {
+        card["thumbRemoved"] = json!(true);
+    }
+    card
 }
 
 fn last_json(row: &LastRow) -> Value {
-    json!({
+    let last = json!({
         "no": row.public_id, "name": row.name, "at": ms(row.created_at), "text": row.body,
         "thumb": row.image_id.map(|id| format!("/api/chat-images/{id}")), "video": row.video,
-    })
+    });
+    with_removed(last, row.removed)
 }
 
 async fn last_replies(db: &sqlx::PgPool, threads: &[Uuid]) -> Result<HashMap<Uuid, Vec<Value>>, ApiError> {
@@ -488,7 +499,8 @@ async fn last_replies(db: &sqlx::PgPool, threads: &[Uuid]) -> Result<HashMap<Uui
     let rows: Vec<LastRow> = sqlx::query_as(
         "SELECT r.thread_id, r.public_id, r.created_at, left(r.body, $3) AS body,
                 CASE WHEN r.as_account THEN COALESCE(u.name, 'deleted') END AS name,
-                l.image_id, f.id IS NOT NULL AND f.poster IS NOT DISTINCT FROM l.image_id AS video
+                l.image_id, f.id IS NOT NULL AND f.poster IS NOT DISTINCT FROM l.image_id AS video,
+                EXISTS (SELECT 1 FROM media_removed m WHERE m.id = l.image_id) AS removed
          FROM unnest($1::uuid[]) AS t(id)
          CROSS JOIN LATERAL (
            SELECT p.id, p.thread_id, p.public_id, p.created_at, p.body, p.as_account, p.author_id
@@ -522,13 +534,14 @@ fn with_last(threads: &mut [Value], ids: &[Uuid], last: &mut HashMap<Uuid, Vec<V
 
 fn card_json(board: &str, row: &CardRow) -> Value {
     let archived = row.archived_at.is_some();
-    json!({
+    let card = json!({
         "slug": row.slug, "board": board, "subject": row.subject, "opNum": row.op_num, "createdAt": ms(row.created_at), "bumpedAt": ms(row.archived_at.unwrap_or(row.bumped_at)),
         "replies": row.reply_count, "images": row.image_count, "views": row.view_count,
         "archived": archived, "closed": archived || row.locked, "sunk": row.sunk, "sticky": row.sticky, "excerpt": row.op_excerpt,
         "thumb": row.thumb_image_id.map(|id| format!("/api/chat-images/{id}")), "video": row.lead_video,
         "opText": row.op_text, "opName": row.op_name, "lastPostAt": ms(row.last_post_at),
-    })
+    });
+    with_removed(card, row.thumb_removed)
 }
 
 async fn catalogue(State(s): State<AppState>, Path(slug): Path<String>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
@@ -973,6 +986,7 @@ struct HeldImage {
     id: Uuid,
     w: i32,
     h: i32,
+    removed: bool,
 }
 
 struct HeldAudio {
@@ -994,9 +1008,11 @@ pub(crate) struct HeldFile {
     pub(crate) width: Option<i32>,
     pub(crate) height: Option<i32>,
     pub(crate) duration_ms: Option<i32>,
+    pub(crate) removed: bool,
 }
 
-const FILE_COLS: &str = "f.id, f.kind, f.mime, f.name, f.bytes, f.pages, f.video_id, f.poster, f.width, f.height, f.duration_ms";
+const FILE_COLS: &str = "f.id, f.kind, f.mime, f.name, f.bytes, f.pages, f.video_id, f.poster, f.width, f.height, f.duration_ms,
+    f.kind = 'video' AND EXISTS (SELECT 1 FROM media_removed r WHERE r.id IN (f.id, f.video_id, f.poster)) AS removed";
 
 fn aspect_of(w: i32, h: i32) -> Option<f64> {
     if w <= 0 || h <= 0 {
@@ -1005,14 +1021,18 @@ fn aspect_of(w: i32, h: i32) -> Option<f64> {
     Some((w as f64 / h as f64 * 1000.0).round() / 1000.0)
 }
 
-fn image_json(id: Uuid, w: i32, h: i32) -> Value {
+fn image_json(held: &HeldImage) -> Value {
+    let id = held.id;
     let mut image = json!({
         "id": id,
         "src": format!("/api/chat-images/{id}"),
         "alt": "",
     });
-    if let Some(aspect) = aspect_of(w, h) {
+    if let Some(aspect) = aspect_of(held.w, held.h) {
         image["aspect"] = json!(aspect);
+    }
+    if held.removed {
+        image["removed"] = json!(true);
     }
     image
 }
@@ -1054,13 +1074,16 @@ pub(crate) fn file_json(file: &HeldFile) -> Value {
     if let Some(ms) = file.duration_ms {
         out["durationMs"] = json!(ms);
     }
+    if file.removed {
+        out["removed"] = json!(true);
+    }
     out
 }
 
 fn post_json(id: i64, anon: &str, text: &str, images: &[HeldImage], audio: Option<&HeldAudio>, file: Option<&HeldFile>, file_at: Option<i16>, reply_to: Option<i64>, reply: Option<&Value>, at: DateTime<Utc>, op: bool, author: Option<&Value>) -> Value {
     let mut post = json!({
         "id": id, "anon": anon, "text": text, "at": ms(at), "op": op,
-        "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
+        "images": images.iter().map(image_json).collect::<Vec<_>>(),
         "audio": audio.map(audio_json),
         "file": file.map(file_json),
         "fileAt": file.and(file_at),
@@ -1127,8 +1150,8 @@ async fn reply_of(db: &sqlx::PgPool, id: Option<i64>) -> Result<Option<Value>, A
 }
 
 async fn pictures_of(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashMap<Uuid, Vec<HeldImage>>, ApiError> {
-    let rows: Vec<(Uuid, Uuid, Option<i32>, Option<i32>)> = sqlx::query_as(
-        "SELECT i.post_id, i.image_id, c.width, c.height
+    let rows: Vec<(Uuid, Uuid, Option<i32>, Option<i32>, bool)> = sqlx::query_as(
+        "SELECT i.post_id, i.image_id, c.width, c.height, EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.image_id)
          FROM board_post_images i JOIN chat_images c ON c.id = i.image_id
          WHERE i.post_id = ANY($1)
          ORDER BY i.position",
@@ -1137,8 +1160,8 @@ async fn pictures_of(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashMap<Uuid, 
     .fetch_all(db)
     .await?;
     let mut map: HashMap<Uuid, Vec<HeldImage>> = HashMap::new();
-    for (post, id, w, h) in rows {
-        map.entry(post).or_default().push(HeldImage { id, w: w.unwrap_or(0), h: h.unwrap_or(0) });
+    for (post, id, w, h, removed) in rows {
+        map.entry(post).or_default().push(HeldImage { id, w: w.unwrap_or(0), h: h.unwrap_or(0), removed });
     }
     Ok(map)
 }
@@ -1436,7 +1459,7 @@ fn feed_event(id: i64, board: &str, slug: &str, subject: &str, kind: &str, text:
     let text: String = text.chars().take(280).collect();
     let mut event = json!({
         "postId": id, "board": board, "slug": slug, "subject": subject, "kind": kind, "text": text,
-        "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
+        "images": images.iter().map(image_json).collect::<Vec<_>>(),
         "audio": audio.map(audio_json),
         "file": file.map(file_json),
         "fileAt": file.and(file_at),
@@ -1487,7 +1510,7 @@ async fn claim_images(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid], channel:
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let (w, h) = claim_image(tx, *id, channel, hash).await?;
-        out.push(HeldImage { id: *id, w, h });
+        out.push(HeldImage { id: *id, w, h, removed: false });
     }
     Ok(out)
 }
@@ -2081,7 +2104,7 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>, Query(shape
         let mut item = json!({
             "postId": row.0, "board": row.1, "slug": row.2, "subject": row.3, "anon": row.10,
             "kind": if row.5 { "thread" } else { "reply" }, "text": text,
-            "images": images.iter().map(|image| image_json(image.id, image.w, image.h)).collect::<Vec<_>>(),
+            "images": images.iter().map(image_json).collect::<Vec<_>>(),
             "audio": voices.get(&row.13).map(audio_json),
             "file": files.get(&row.13).map(|f| file_json(&f.0)),
             "fileAt": files.get(&row.13).and_then(|f| f.1),
@@ -3188,11 +3211,12 @@ async fn admin_posts(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     let _actor = actor(&s, &headers).await?;
     let found = find_thread(&s, &slug, &thread).await?;
     let (page, offset) = page_of(&q);
-    let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, Vec<Uuid>, bool, Option<String>, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT p.public_id, p.anon, p.body, CASE WHEN p.as_account THEN u.name END, p.created_at, ARRAY(SELECT i.image_id FROM board_post_images i WHERE i.post_id = p.id ORDER BY i.position), p.audio_id IS NOT NULL, f.kind, NULL::text, NULL::timestamptz
+    let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, Vec<Uuid>, bool, Option<String>, Option<String>, Option<DateTime<Utc>>, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT p.public_id, p.anon, p.body, CASE WHEN p.as_account THEN u.name END, p.created_at, ARRAY(SELECT i.image_id FROM board_post_images i WHERE i.post_id = p.id ORDER BY i.position), p.audio_id IS NOT NULL, f.kind, NULL::text, NULL::timestamptz,
+                ARRAY(SELECT i.image_id FROM board_post_images i JOIN media_removed m ON m.id = i.image_id WHERE i.post_id = p.id ORDER BY i.position)
          FROM board_posts p LEFT JOIN users u ON u.id = p.author_id LEFT JOIN board_post_files f ON f.post_id = p.id WHERE p.thread_id = $1
          UNION ALL
-         SELECT r.public_id, NULL, NULL, NULL, NULL, '{}'::uuid[], false, NULL, r.actor, r.removed_at
+         SELECT r.public_id, NULL, NULL, NULL, NULL, '{}'::uuid[], false, NULL, r.actor, r.removed_at, '{}'::uuid[]
          FROM board_post_removals r WHERE r.thread_id = $1
          ORDER BY 1 LIMIT $2 OFFSET $3",
     )
@@ -3203,7 +3227,7 @@ async fn admin_posts(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     .await?;
     let posts = rows.into_iter().map(|row| match row.9 {
         Some(at) => json!({ "id": row.0, "removedBy": row.8, "removedAt": ms(at) }),
-        None => json!({ "id": row.0, "anon": row.1, "text": row.2, "author": row.3, "at": row.4.map(ms), "images": row.5, "audio": row.6, "file": row.7 }),
+        None => json!({ "id": row.0, "anon": row.1, "text": row.2, "author": row.3, "at": row.4.map(ms), "images": row.5, "audio": row.6, "file": row.7, "removedImages": row.10 }),
     }).collect();
     Ok(private_json(StatusCode::OK, paged(posts, page), None))
 }
@@ -3238,6 +3262,29 @@ async fn admin_uploads(State(s): State<AppState>, headers: HeaderMap, Query(q): 
     Ok(private_json(StatusCode::OK, paged(uploads, page), None))
 }
 
+pub(crate) async fn tell_removed(s: &AppState, ids: &[Uuid]) {
+    let found: Result<Vec<(String, String, i64, Vec<Uuid>, Vec<Uuid>)>, _> = sqlx::query_as(
+        "SELECT b.slug, t.slug, p.public_id, array_remove(array_agg(x.picture), NULL), array_remove(array_agg(x.video), NULL) FROM (
+             SELECT i.post_id, i.image_id AS picture, NULL::uuid AS video FROM board_post_images i WHERE i.image_id = ANY($1)
+             UNION ALL
+             SELECT f.post_id, f.poster, f.video_id FROM board_post_files f WHERE f.kind = 'video' AND (f.id = ANY($1) OR f.video_id = ANY($1) OR f.poster = ANY($1))
+         ) x
+         JOIN board_posts p ON p.id = x.post_id JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
+         GROUP BY b.slug, t.slug, p.public_id",
+    )
+    .bind(ids)
+    .fetch_all(&s.db)
+    .await;
+    let found = found.unwrap_or_else(|e| {
+        log::warn!("removed pictures {ids:?}: open pages not told: {e}");
+        Vec::new()
+    });
+    for (board, slug, post, pictures, videos) in found {
+        let srcs: Vec<String> = pictures.iter().map(|id| format!("/api/chat-images/{id}")).chain(videos.iter().map(|id| format!("/api/chat-videos/{id}"))).collect();
+        publish(s, "board_picture_removed", &board, &slug, json!({ "board": board, "slug": slug, "postId": post, "srcs": srcs })).await;
+    }
+}
+
 async fn board_upload(db: &sqlx::PgPool, id: Uuid) -> Result<Option<Vec<(Kind, Uuid)>>, ApiError> {
     let image: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_images WHERE id = $1 AND intended_kind = 'board')").bind(id).fetch_one(db).await?;
     if image {
@@ -3266,9 +3313,10 @@ async fn admin_upload_take_down(State(s): State<AppState>, headers: HeaderMap, P
         media::remember_removed(&mut *tx, *kind, *part, None).await?;
     }
     tx.commit().await?;
-    for (kind, part) in parts {
-        media::purge(kind, part);
+    for (kind, part) in &parts {
+        media::purge(*kind, *part);
     }
+    tell_removed(&s, &parts.iter().map(|part| part.1).collect::<Vec<_>>()).await;
     audit("upload.take_down", &actor, &format!("upload={id}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
@@ -4112,7 +4160,7 @@ mod tests {
 
     #[test]
     fn a_post_keeps_aspect_and_a_reply_target() {
-        let images = [HeldImage { id: Uuid::nil(), w: 320, h: 180 }];
+        let images = [HeldImage { id: Uuid::nil(), w: 320, h: 180, removed: false }];
         let audio = HeldAudio { id: Uuid::nil(), duration_ms: 1500, peaks: Some(vec![10, 40]) };
         let reply = json!({ "id": 9, "anon": "abcdabcdabcdabcd", "text": "earlier", "images": 1, "audio": false });
         let post = post_json(1, "a4e91c20b7d3e1f0", "hi", &images, Some(&audio), None, None, Some(9), Some(&reply), Utc::now(), false, None);
@@ -4279,6 +4327,7 @@ mod tests {
             op_excerpt: "hi".into(),
             thumb_image_id: None,
             lead_video: false,
+            thumb_removed: false,
             op_num: 17,
             op_text: "hi there".into(),
             op_name: None,
@@ -4299,7 +4348,7 @@ mod tests {
     #[test]
     fn the_first_picture_or_video_leads_a_thread() {
         let (a, b, poster) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(9));
-        let held = [a, b].map(|id| HeldImage { id, w: 1, h: 1 });
+        let held = [a, b].map(|id| HeldImage { id, w: 1, h: 1, removed: false });
         assert_eq!(lead_of(&held, None, None), Some(a));
         assert_eq!(lead_of(&held, Some(0), Some(poster)), Some(poster));
         assert_eq!(lead_of(&held, Some(1), Some(poster)), Some(a));
@@ -4331,7 +4380,7 @@ mod tests {
         assert_eq!((card["opText"].clone(), card["opName"].clone()), (json!("hi"), json!("cockkiller")));
         assert_eq!(card_json("tech", &rows[1])["opName"], Value::Null);
         let image = Uuid::from_u128(9);
-        let reply = LastRow { thread_id: rows[0].id, public_id: 40, created_at: at, body: ">>1\nyes".into(), name: None, image_id: Some(image), video: false };
+        let reply = LastRow { thread_id: rows[0].id, public_id: 40, created_at: at, body: ">>1\nyes".into(), name: None, image_id: Some(image), video: false, removed: false };
         let (mut threads, _) = card_page("tech", &rows, 2);
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
         let mut last = HashMap::from([(rows[0].id, vec![last_json(&reply)])]);
@@ -4358,6 +4407,7 @@ mod tests {
             op_excerpt: "hi".into(),
             thumb_image_id: None,
             lead_video: false,
+            thumb_removed: false,
             op_num: n as i64,
             op_text: "hi".into(),
             op_name: None,
@@ -4430,6 +4480,7 @@ mod tests {
             width: None,
             height: None,
             duration_ms: None,
+            removed: false,
         };
         assert_eq!(
             file_json(&pdf),
@@ -4448,6 +4499,7 @@ mod tests {
             width: Some(640),
             height: Some(360),
             duration_ms: Some(90_000),
+            removed: false,
         };
         let out = file_json(&clip);
         assert_eq!(out["src"], format!("/api/chat-videos/{video}"));
@@ -5726,6 +5778,102 @@ mod tests {
         let posters: Vec<Uuid> = [poster, both_poster].into_iter().flatten().collect();
         drop_boards(&db, &[board]).await;
         sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&posters).execute(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_picture_taken_down_is_marked_wherever_it_was_shown() {
+        let s = admin_state().await;
+        let db = s.db.clone();
+        let slug = format!("gon{}", std::process::id());
+        let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 1, 10, 10, 100, 86) RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
+        let (clip, poster) = video_thread(&db, board, "clip", false, true).await;
+        let drawn = card_thread(&db, board, "drawn", false, false, 2.0).await;
+        let op: (Uuid, Uuid, i64) = sqlx::query_as("SELECT id, image_id, public_id FROM board_posts WHERE thread_id = $1 AND is_op").bind(drawn).fetch_one(&db).await.unwrap();
+        let second: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, width, height, intended_kind) VALUES (gen_random_uuid(), 'image/webp', 300, 200, 'board') RETURNING id").fetch_one(&db).await.unwrap();
+        for (position, image) in [op.1, second].into_iter().enumerate() {
+            sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, $3)").bind(op.0).bind(image).bind(position as i16).execute(&db).await.unwrap();
+        }
+        let reply: (Uuid, i64) = sqlx::query_as("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a1', 'look') RETURNING id, public_id").bind(drawn).fetch_one(&db).await.unwrap();
+        let third: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, intended_kind) VALUES (gen_random_uuid(), 'image/webp', 'board') RETURNING id").fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, 0)").bind(reply.0).bind(third).execute(&db).await.unwrap();
+        let file: Uuid = sqlx::query_scalar("SELECT id FROM board_post_files WHERE post_id = $1").bind(clip).fetch_one(&db).await.unwrap();
+        let src = |id: Uuid| json!(format!("/api/chat-images/{id}"));
+
+        let thread = |name: &'static str| {
+            let (s, slug) = (s.clone(), slug.clone());
+            async move { body_of(thread_page(State(s), Path((slug, name.to_owned())), list_query(None, None)).await.unwrap()).await["thread"].clone() }
+        };
+        let cards = || {
+            let (s, slug) = (s.clone(), slug.clone());
+            async move {
+                let one = body_of(catalogue(State(s.clone()), Path(slug.clone()), list_query(None, None)).await.unwrap()).await["threads"].clone();
+                let all = first_pages(&s, 50).await.unwrap()["boards"].as_array().unwrap().iter().find(|b| b["slug"] == json!(slug)).unwrap()["threads"].clone();
+                assert_eq!(one, all);
+                one.as_array().unwrap().clone()
+            }
+        };
+        let by = |cards: &[Value], name: &str| cards.iter().find(|c| c["slug"] == json!(name)).cloned().unwrap();
+
+        let before = (thread("drawn").await, thread("clip").await, cards().await);
+        assert!(!format!("{before:?}").to_lowercase().contains("removed"), "nothing is marked while nothing is taken down: {before:?}");
+
+        let newest: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut s.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+        let since = newest.ids.first().map_or("0".to_owned(), |e| e.id.clone());
+        for id in [op.1, third, file] {
+            assert_eq!(admin_upload_take_down(State(s.clone()), ops(), Path(id)).await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        let heard: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let told: Vec<Value> = heard
+            .ids
+            .iter()
+            .filter(|e| e.get::<String>("type").as_deref() == Some("board_picture_removed") && e.get::<String>("board").as_deref() == Some(&slug))
+            .map(|e| serde_json::from_str(&e.get::<String>("data").unwrap()).unwrap())
+            .collect();
+        assert_eq!(told.len(), 3, "{told:?}");
+        assert_eq!(told[0], json!({ "board": slug, "slug": "drawn", "postId": op.2, "srcs": [src(op.1)] }));
+        assert_eq!((told[1]["postId"].clone(), told[1]["srcs"].clone()), (json!(reply.1), json!([src(third)])));
+        assert_eq!((told[2]["slug"].clone(), told[2]["srcs"][0].clone()), (json!("clip"), src(poster.unwrap())));
+        assert!(told[2]["srcs"][1].as_str().unwrap().starts_with("/api/chat-videos/"), "{told:?}");
+
+        let after = thread("drawn").await;
+        assert_eq!(after["op"]["images"][0], json!({ "id": op.1, "src": src(op.1), "alt": "", "removed": true }));
+        assert_eq!(after["op"]["images"][1], before.0["op"]["images"][1], "the picture beside it is as it was");
+        assert_eq!(after["posts"].as_array().unwrap().iter().find(|p| p["id"] == json!(reply.1)).unwrap()["images"][0]["removed"], json!(true));
+        let video = thread("clip").await["op"]["file"].clone();
+        assert_eq!((video["removed"].clone(), video["poster"].clone()), (json!(true), src(poster.unwrap())));
+        let shown = cards().await;
+        for name in ["drawn", "clip"] {
+            assert_eq!(by(&shown, name)["thumbRemoved"], json!(true), "{name}");
+            assert_eq!(by(&shown, name)["thumb"], by(&before.2, name)["thumb"], "{name}: an older page asks as before");
+        }
+        assert_eq!(by(&shown, "drawn")["last"][0]["thumbRemoved"], json!(true));
+
+        let me = crate::auth::Account { id: crate::auth::tests::row(&db, &format!("gw{}", std::process::id()), None).await, name: format!("gw{}", std::process::id()) };
+        watch_put(State(s.clone()), Path((slug.clone(), "drawn".into())), Me(Some(me.clone())), None).await.unwrap();
+        let watched = body_of(watches(State(s.clone()), Me(Some(me.clone()))).await.unwrap()).await;
+        assert_eq!(watched["watches"][0]["thumbRemoved"], json!(true), "{watched}");
+
+        let posts = |h: HeaderMap| admin_posts(State(s.clone()), h, Path((slug.clone(), "drawn".into())), first());
+        assert_eq!(posts(HeaderMap::new()).await.unwrap_err().status(), StatusCode::FORBIDDEN);
+        let rows = body_of(posts(ops()).await.unwrap()).await["rows"].clone();
+        assert_eq!((rows[0]["images"].clone(), rows[0]["removedImages"].clone()), (json!([op.1, second]), json!([op.1])));
+        assert_eq!(media::missing(&db, Kind::Image, op.1).await.status(), StatusCode::GONE, "the picture itself stays closed");
+
+        delete_post(State(s.clone()), ops(), Path((slug.clone(), "drawn".into(), reply.1))).await.unwrap();
+        let left = thread("drawn").await;
+        assert!(left["posts"].as_array().unwrap().iter().all(|p| p["id"] != json!(reply.1)), "a deleted post leaves no picture behind");
+        assert_eq!(by(&cards().await, "drawn")["last"], json!([]));
+
+        sqlx::query("DELETE FROM board_watches WHERE user_id = $1").bind(me.id).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(me.id).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_post_images WHERE post_id = $1").bind(op.0).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM board_post_removals r USING board_threads t WHERE t.id = r.thread_id AND t.board_id = $1").bind(board).execute(&db).await.unwrap();
+        let video: Uuid = sqlx::query_scalar("DELETE FROM board_post_files WHERE id = $1 RETURNING video_id").bind(file).fetch_one(&db).await.unwrap();
+        sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(video).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM media_removed WHERE id = ANY($1)").bind(vec![op.1, third, file, video, poster.unwrap()]).execute(&db).await.unwrap();
+        drop_boards(&db, &[board]).await;
+        sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(vec![op.1, second, third, poster.unwrap()]).execute(&db).await.unwrap();
     }
 
     struct Starred {

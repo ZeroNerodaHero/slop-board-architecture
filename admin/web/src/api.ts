@@ -375,6 +375,7 @@ export interface BoardPost {
   images: string[];
   audio: boolean;
   file: 'pdf' | 'text' | 'video' | null;
+  removedImages?: string[];
 }
 
 export interface RemovedPost {

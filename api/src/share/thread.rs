@@ -713,6 +713,10 @@ mod tests {
         s.s3 = shelf(vec![]).await;
         assert_eq!(lead_bytes(&s, &lead).await, None);
 
+        sqlx::query("INSERT INTO media_removed (id, kind) VALUES ($1, 'image')").bind(picture).execute(&db).await.unwrap();
+        assert_eq!(load(&db, &slug, &thread).await.unwrap().unwrap().lead, None, "a picture taken down is not in a link preview");
+        sqlx::query("DELETE FROM media_removed WHERE id = $1").bind(picture).execute(&db).await.unwrap();
+        assert_eq!(load(&db, &slug, &thread).await.unwrap().unwrap().lead, Some(lead));
         sqlx::query("UPDATE chat_images SET nsfw = true WHERE id = $1").bind(picture).execute(&db).await.unwrap();
         assert_eq!(load(&db, &slug, &thread).await.unwrap().unwrap().lead, None);
         sqlx::query("UPDATE board_threads SET archived_at = now(), archive_reason = 'admin' WHERE id = $1").bind(tid).execute(&db).await.unwrap();

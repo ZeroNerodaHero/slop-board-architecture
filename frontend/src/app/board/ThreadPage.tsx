@@ -33,6 +33,7 @@ import { isWriterChanged } from '@/infra/page-account'
 import { warmPicture } from '@/infra/kept-pictures'
 import { keepOpened, useKeepOpened } from '@/infra/my-threads'
 import { queryClient } from '@/infra/query-client'
+import { isRemoved } from '@/infra/removed-pictures'
 import { thumbSrc } from '@/infra/thumb'
 import { Badge } from '@/shared-components/Badge'
 import { clock, LineActions, ReplyQuote, stamp } from '@/shared-components/ChatLine'
@@ -267,7 +268,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
   const opened = found && openedThread(spec, slug, found)
   useKeepOpened(opened, missing ? { board, slug } : null)
   const thumb = opened?.first?.thumb ?? null
-  useEffect(() => (thumb && !phone ? warmPicture(thumbSrc(thumb, 160)) : undefined), [thumb, phone])
+  useEffect(() => (thumb && !phone && !isRemoved(thumb) ? warmPicture(thumbSrc(thumb, 160)) : undefined), [thumb, phone])
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const covered = useThreadCovered(`${board}/${slug}`) && phone

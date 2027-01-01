@@ -6,6 +6,7 @@ import { knownCard, knownHue, type ThreadPlace } from '@/app/board/known-thread'
 import type { PostPicture } from '@/app/board/lead';
 import { Head, PictureRow, Words } from '@/app/home/bulletin-parts';
 import { whyPictureGone } from '@/infra/kept-pictures';
+import { isRemoved } from '@/infra/removed-pictures';
 import { thumbSrc } from '@/infra/thumb';
 import { ClosedText } from '@/shared-components/ClosedText';
 import { CARD_W, cardWidth, clearHeight, fitCard, heightUnder, leastHeight, pictureHeight, PICTURES_MOST, type Room, type Shown } from '@/shared-components/preview-size';
@@ -18,6 +19,9 @@ import { cn } from '@/utils/cn';
 const SIDES = { below: ['bottom', 'right', 'left'], beside: ['right', 'top', 'bottom'], above: ['top', 'bottom', 'right'] } satisfies Record<string, TooltipAt[]>;
 const LINES = 5;
 const ACTION_H = 45;
+const TILE = { width: 4, height: 3 };
+
+type Lead = { small: HTMLImageElement | null; shape: { width: number; height: number } };
 
 type Place = keyof typeof SIDES;
 
@@ -37,6 +41,12 @@ function drawnPicture(tile: HTMLElement, src: string | undefined): HTMLImageElem
   if (!src) return null;
   const small = thumbSrc(src, 160);
   return [...tile.querySelectorAll('img')].find((img) => img.getAttribute('src') === small && img.complete && img.naturalWidth > 0) ?? null;
+}
+
+function leadOf(tile: HTMLElement, src: string | undefined): Lead | null {
+  if (isRemoved(src)) return { small: null, shape: TILE };
+  const small = drawnPicture(tile, src);
+  return small && { small, shape: { width: small.naturalWidth, height: small.naturalHeight } };
 }
 
 function roomAt(tile: HTMLElement, place: Place, extra: number): Room {
@@ -74,19 +84,19 @@ function fitParts(el: HTMLElement, room: number, height: number, count: number) 
   el.style.maxHeight = `${room}px`;
 }
 
-function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place, action, dim }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place; action?: ReactNode; dim: boolean }) {
+function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place, action, dim }: Preview & { lead: Lead | null; tile: HTMLElement; place: Place; action?: ReactNode; dim: boolean }) {
   const [room] = useState(() => roomAt(tile, place, action ? ACTION_H : 0));
   const [facts] = useState(() => {
     const card = knownCard(thread);
     const ink = hue ?? knownHue(thread.board);
     return { opNum: no, board: thread.board, color: ink === undefined ? undefined : boardColor(ink), replies: card?.replies ?? replies, views: card?.views };
   });
-  const [shown, setShown] = useState(() => (lead ? pictures.filter(({ src }, at) => at === 0 || (!whyPictureGone(src) && pictures.findIndex((one) => one.src === src) === at)).slice(0, PICTURES_MOST) : []));
+  const [shown, setShown] = useState(() => (lead ? pictures.filter(({ src }, at) => at === 0 || ((isRemoved(src) || !whyPictureGone(src)) && pictures.findIndex((one) => one.src === src) === at)).slice(0, PICTURES_MOST) : []));
   const [count] = useState(shown.length);
   const there = shown.filter(({ src }) => pictures.some((one) => one.src === src));
   const bare = there.length === 0;
   const card = useRef<HTMLSpanElement>(null);
-  const [height] = useState(() => (lead ? pictureHeight(shown.length, { width: lead.naturalWidth, height: lead.naturalHeight }, room.width - 18) : 0));
+  const [height] = useState(() => (lead ? pictureHeight(shown.length, lead.shape, room.width - 18) : 0));
   const bound = useMemo(() => previewBound(text), [text]);
   const lines = opLines(bound.text, most).slice(0, LINES + 1);
   useLayoutEffect(() => {
@@ -103,7 +113,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
               <PreviewPicture
                 key={picture.src}
                 {...picture}
-                small={picture === shown[0] ? lead : null}
+                small={picture === shown[0] && lead ? lead.small : null}
                 mark={there.length > 2 ? 'sm' : 'md'}
                 onLost={(src) => setShown((was) => was.filter((one) => one.src !== src))}
               />
@@ -132,7 +142,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
 
 export function ThreadPreviewCard({ place, off = false, action, dim = false, open, onHide, children, ...post }: Preview & { place: Place; off?: boolean; action?: ReactNode; dim?: boolean; open?: boolean; onHide?: () => void; children: ReactNode }) {
   const content = (tile: HTMLElement) => {
-    const lead = drawnPicture(tile, post.pictures[0]?.src);
+    const lead = leadOf(tile, post.pictures[0]?.src);
     if (!action && !lead && !post.title && !post.quote && opLines(post.text, post.most).length === 0) return null;
     return <PreviewBody {...post} lead={lead} tile={tile} place={place} action={action} dim={dim} />;
   };

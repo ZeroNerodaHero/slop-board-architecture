@@ -180,7 +180,7 @@ function Row({ card }: { card: ThreadCard }) {
 
 function CardPicture({ card }: { card: ThreadCard }) {
   const [side, setSide] = useState(() => cardSide(window.devicePixelRatio))
-  return <LeadThumb src={card.thumb} video={card.video} side={side} onBroken={side === 320 ? undefined : () => setSide(320)} />
+  return <LeadThumb src={card.thumb} video={card.video} side={side} edge onBroken={side === 320 ? undefined : () => setSide(320)} />
 }
 
 const Card = memo(function Card({ card }: { card: ThreadCard }) {

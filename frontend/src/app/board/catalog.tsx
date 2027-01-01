@@ -12,9 +12,11 @@ import { greenLine, opLines } from '@/app/board/post-format'
 import { CATALOG_GRID } from '@/app/board/shapes'
 import { CARD_MARK, FoundText } from '@/app/search/Marked'
 import { TOP_VIEW } from '@/infra/page-snap'
+import { isRemoved, useRemovedPictures } from '@/infra/removed-pictures'
 import type { Board, ThreadCard } from '@/contracts/model'
 import type { Signs } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
+import { RemovedTile } from '@/shared-components/RemovedTile'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -96,7 +98,7 @@ const TileTop = memo(function TileTop({ card, bare }: { card: ThreadCard; bare: 
   return (
     <>
       <span className="relative mb-1 flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
-        <LeadThumb src={card.thumb} video={card.video} side={320} className="group-hover:brightness-110" />
+        <LeadThumb src={card.thumb} video={card.video} side={320} edge className="group-hover:brightness-110" />
       </span>
       <span className="flex min-h-4 items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
         {!bare && (
@@ -240,12 +242,10 @@ export function BoardHead({
 }) {
   const { cards } = useThreads(board.slug)
   const box = useRef<HTMLDivElement>(null)
-  const chosen = useBoardBanner(
-    board.slug,
-    cards.flatMap((card) => (card.thumb ? [card.thumb] : [])),
-    spin,
-    box
-  )
+  useRemovedPictures()
+  const every = cards.flatMap((card) => (card.thumb ? [card.thumb] : []))
+  const pics = every.filter((src) => !isRemoved(src))
+  const chosen = useBoardBanner(board.slug, pics, spin, box)
   const hold = useCallback((ask: () => void) => {
     if (box.current && !inSight(box.current)) return afterPictures(box.current, ask)
     ask()
@@ -257,6 +257,7 @@ export function BoardHead({
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div ref={box} className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
+        {every.length > 0 && pics.length === 0 && <RemovedTile edge />}
         {chosen && (
           <img
             key={picture.asks}

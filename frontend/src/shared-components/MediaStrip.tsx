@@ -4,10 +4,11 @@ import { flushSync } from 'react-dom';
 
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
 import { GAP, placesIn, stripLeft, type StripRow, stripRow, stripSpot, type StripSpot, stripTiles, stripWindow, turnShown } from '@/infra/media-strip';
+import { RemovedTile } from '@/shared-components/RemovedTile';
 import { CHIP_BUTTON, ControlTip } from '@/shared-components/VideoControls';
 import { cn } from '@/utils/cn';
 
-export type TileLook = 'picture' | 'sensitive' | 'gone';
+export type TileLook = 'picture' | 'sensitive' | 'gone' | 'removed';
 export type TileSrc = string | null | 'soon';
 
 export const STRIP_ROOM =
@@ -86,6 +87,8 @@ function Tile({ offset, left, from, seen, row, item, look, src, onError, onPick 
           <span className="absolute inset-0 flex items-center justify-center bg-neutral-900 text-white">
             {width < WORD ? <RiEyeOffLine size={12} /> : <span className="text-[length:calc(var(--tile)*0.1875)] leading-none">sensitive</span>}
           </span>
+        ) : look === 'removed' ? (
+          <RemovedTile edge />
         ) : look === 'gone' ? (
           <span className="absolute inset-0 bg-white/10" />
         ) : (
