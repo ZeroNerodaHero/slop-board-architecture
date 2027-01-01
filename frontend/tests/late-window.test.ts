@@ -11806,6 +11806,44 @@ for (const byKey of [false, true])
     assert.deepEqual([puts, windowSent(), inWindow()], [['pond/cooldown 30'], [], ''])
   })
 
+for (const broke of [true, false])
+  for (const saves of ['once the later one is heard', 'while the later one is out'] as const)
+    for (const byKey of [false, true])
+      test(`settings: a name typed again while her first save of it is out${broke ? ', sent at once,' : ''} stays hers over her own later rename and is sent when saved ${saves}${byKey ? ', by key' : ''}`, async () => {
+        await openOne()
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await saveKey()
+        if (broke) {
+          lost = [/^PUT /, () => {
+            lost = null
+            throw new TypeError('Failed to fetch')
+          }]
+          waits.splice(0)[0]!.go()
+          await pass(500)
+        }
+        type('channel-name', 'second')
+        await saveKey()
+        type('channel-name', 'news')
+        await heardRenamed('one', 'news')
+        waits.splice(0, 1)[0]!.go()
+        await pass(1000)
+        assert.deepEqual([windowSent().at(-1)!.name, propsAt('channel-name').value, keys.save!.dirty], ['second', 'news', true])
+        const save = () => (byKey ? saveKey() : submit('channel-name'))
+        const isEarly = saves === 'while the later one is out'
+        if (isEarly) await save()
+        await heardRenamed('news', 'second')
+        slow = null
+        waits.splice(0).forEach((one) => one.go())
+        await pass(1000)
+        if (!isEarly) {
+          assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['news', true])
+          await save()
+          await pass(1000)
+        }
+        assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['news'], ''])
+      })
+
 const AFTER_ITS_SAVE: [string, string, () => Promise<void>][] = [
   ['stored by the keys', 'news', () => keyedName('news')],
   ['refused', 'one', () => keyedName('news', true)],
