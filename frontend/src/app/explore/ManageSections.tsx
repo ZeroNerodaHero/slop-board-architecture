@@ -1498,6 +1498,7 @@ interface ChannelDraft {
   typed?: boolean;
   nameTouched?: boolean;
   saved?: boolean;
+  tappedWait?: boolean;
 }
 
 let openings = 0;
@@ -1745,8 +1746,10 @@ function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel, n?: nu
   ];
 }
 
+const UNTAPPED = { tapped: undefined, tappedWait: undefined };
+
 const isPutBack = (draft: ChannelDraft, item: Channel): boolean =>
-  draft.tapped === true && draft.roles.length > 0 && !draft.cleared && !item.hidden;
+  draft.tapped === true && !draft.cleared && !item.hidden;
 
 function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, draft);
@@ -1754,7 +1757,7 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const { was, tried } = draft;
   const cooldown = item.cooldown ?? 0;
   const roles = keptTo(room, item.name).map((role) => role.id);
-  const isFree = (field: 'seers' | 'cooldown') => draft.picked?.[field] !== true || (draft.saved === true && tried[field].length === 0 && !(field === 'seers' && draft.forAll)) || (field === 'seers' && isPutBack(draft, item));
+  const isFree = (field: 'seers' | 'cooldown') => draft.picked?.[field] !== true || (draft.saved === true && tried[field].length === 0 && !(field === 'seers' && draft.forAll)) || (field === 'seers' ? isPutBack(draft, item) : draft.tappedWait === true);
   const waits = isFree('cooldown') && draft.cooldown === was.cooldown && cooldown !== was.cooldown;
   const seers = isFree('seers') && !seersChanged(draft) && seersWord(roles, item.hidden) !== seersWord(was.roles, was.hidden);
   if (!waits && !seers) return draft;
@@ -2203,11 +2206,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const isMore = (nameOwed(open, room, draftItem) && (!out || cleanName(open.name) !== cleanName(out.name))) || (!isVoice(draftItem) && cooldownOwed(open, draftItem) && open.cooldown !== out?.cooldown);
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
     const isPick = (open.picked?.seers === 'shown' || isResting(open)) && !isAside && seersOwed(open, room, draftItem) === 'send';
-    const shown: ChannelDraft = { ...open, tapped: undefined, ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
-    if (isPick || isGone || open.tapped) setDraft(isGone ? { ...shown, rests: undefined } : shown);
+    if (isPick || isGone || open.tapped || open.tappedWait) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
-      ? { ...open, tapped: undefined, aside: true, picked: { ...open.picked, seers: undefined } }
+      ? { ...open, ...UNTAPPED, aside: true, picked: { ...open.picked, seers: undefined } }
       : isAnswer(shown)
         ? { ...shown, forAll: true }
         : { ...shown };
@@ -2918,7 +2921,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                         id={`channel-cooldown-${seconds}`}
                         type="button"
                         aria-pressed={open.cooldown === seconds}
-                        onClick={() => setDraft({ ...open, picked: { ...open.picked, cooldown: true }, cooldown: seconds })}
+                        onClick={() => setDraft({ ...open, tappedWait: open.picked?.cooldown ? open.tappedWait : true, picked: { ...open.picked, cooldown: true }, cooldown: seconds })}
                         className={cn(
                           'py-1.5 text-sm font-semibold slim:min-h-10 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
                           open.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
