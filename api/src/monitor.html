@@ -412,7 +412,7 @@
   .twrap { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .twrap > .pane { flex: 1 1 auto; }
   .dpsec { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
-  .dpane { display: flex; flex-direction: column; gap: 16px; padding-bottom: 12px; }
+  .dpane { display: flex; flex-direction: column; gap: 16px; padding-bottom: calc(12px - var(--roombar, 0px)); }
   .dpblk { display: flex; flex-direction: column; gap: 4px; }
   .dpblk h2 { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
   .dpblk h2 .dim { font-weight: 400; font-size: 12px; }
@@ -712,7 +712,7 @@
   .dpdr .kv > span { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   .dpdr .on-disk { color: var(--up); } .dpdr .partial { color: var(--warn); } .dpdr .gone { color: var(--t3); }
   .dpdr .dsvc.no { color: var(--down); }
-  @media (min-width: 721px) { .dpsec .twrap > .pane { transition: margin-right .18s ease; } .dpsec .twrap.dpsplit > .pane { margin-right: min(100%, max(360px, var(--drw, 50%))); } body.resizing .dpsec .twrap > .pane { transition: none; } }
+  .dproom { height: 1px; margin-top: -1px; visibility: hidden; pointer-events: none; }
   .dpbody { display: flex; gap: 12px; min-height: 0; }
   .dpmain { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .dpside { flex: none; width: 172px; display: flex; flex-direction: column; gap: 2px; padding-right: 10px; border-right: 1px solid var(--stroke); }
@@ -5628,7 +5628,7 @@
   function applyDrawerWidth() {
     const w = drawerPx === null ? '' : `${clampDrawer(drawerPx)}px`;
     for (const d of [...Object.values(views).map((v) => v.ui && v.ui.drawer), dp.drawer]) if (d && d.style.width !== w) d.style.width = w;
-    document.documentElement.style.setProperty('--drw', w || '50%');
+    deployRoom();
   }
 
   function saveDrawerWidth() {
@@ -6995,6 +6995,7 @@
       const on = String(b.dataset.sub === dp.sub);
       if (b.getAttribute('aria-selected') !== on) b.setAttribute('aria-selected', on);
     }
+    deployRoom();
   }
 
   function slotInfo() {
@@ -7132,18 +7133,16 @@
       if (sel.tab === 'deploys') writeHash();
       if (was) queueMicrotask(() => { const tr = dp.built && dp.built.querySelector('table.dps tr.pick[data-key]'); if (tr) tr.focus({ preventScroll: true }); });
     }
-    const wrap = dr.parentElement;
     if (!dp.open || !data || at < 0) {
       if (hintAt && dr.contains(hintAt)) hideHint();
       dr.classList.remove('on');
-      if (wrap) wrap.classList.remove('dpsplit');
       dp.dsig = '';
+      deployRoom();
       return;
     }
     const f = deployFacts(dp.shown[at], data, slotInfo(), dp.rows);
     const sig = JSON.stringify([f, at, dp.order.length]);
-    if (wrap) wrap.classList.add('dpsplit');
-    if (dp.dsig === sig && dr.classList.contains('on')) return;
+    if (dp.dsig === sig && dr.classList.contains('on')) { deployRoom(); return; }
     dp.dsig = sig;
     const keep = dr.querySelector('.dr-body');
     const scroll = keep ? keep.scrollTop : 0;
@@ -7212,8 +7211,47 @@
     dr.replaceChildren(dp.grip, head, stats, body);
     body.scrollTop = scroll;
     dr.classList.add('on');
+    deployRoom();
     keepHint(dr, held);
     if (refocus) (dr.querySelector(`.dr-nav button[aria-label="${refocus}"]:not([disabled])`) || dr).focus({ preventScroll: true });
+  }
+
+  const ROOM_GAP = 8;
+
+  function deployRoom() {
+    const dr = dp.drawer;
+    if (!dr || !dp.built || !dp.built.isConnected) return;
+    const on = dr.classList.contains('on') && !TOUCH.matches;
+    for (const pane of dp.built.querySelectorAll('.dpview')) {
+      const body = pane.firstElementChild;
+      let room = pane.querySelector(':scope > .dproom');
+      if (!on) {
+        if (!room) continue;
+        room.remove();
+        body.style.removeProperty('--roombar');
+        pane.style.scrollPaddingRight = '';
+        continue;
+      }
+      if (pane.hidden) continue;
+      const right = pane.getBoundingClientRect().left + pane.clientLeft + pane.clientWidth;
+      const cover = Math.max(0, Math.ceil(right - dr.parentElement.getBoundingClientRect().right + dr.offsetWidth) + ROOM_GAP);
+      const wide = body.scrollWidth;
+      if (!room) {
+        room = el('div', 'dproom');
+        room.setAttribute('aria-hidden', 'true');
+        pane.append(room);
+      }
+      room.style.width = `${wide + cover}px`;
+      pane.style.scrollPaddingRight = `${cover}px`;
+      body.style.setProperty('--roombar', wide > pane.clientWidth ? '0px' : `${pane.offsetHeight - pane.clientHeight}px`);
+    }
+  }
+
+  function showDeployRow(tr) {
+    const pane = tr.closest('.pane');
+    const left = pane.scrollLeft;
+    tr.scrollIntoView({ block: 'nearest' });
+    if (!TOUCH.matches) pane.scrollLeft = left;
   }
 
   function markDeployRows() {
@@ -7247,7 +7285,7 @@
     if (key && dp.drawer && dp.drawer.classList.contains('on')) {
       dp.drawer.focus({ preventScroll: true });
       const tr = deployRow(key);
-      if (tr) tr.scrollIntoView({ block: 'nearest' });
+      if (tr) showDeployRow(tr);
     } else if (!key && was) {
       const tr = deployRow(was);
       if (tr) tr.focus({ preventScroll: true });
@@ -7919,6 +7957,7 @@
     if (dp.choice && !(choiceEl && e.target instanceof Node && choiceEl.contains(e.target))) closeChoice(false);
   }, true);
   window.addEventListener('resize', () => { if (dp.choice) closeChoice(false); });
+  window.addEventListener('resize', deployRoom);
   document.addEventListener('visibilitychange', () => { if (document.hidden && dp.choice) closeChoice(false); });
 
   function freshBuilds(data) {
@@ -9008,6 +9047,7 @@
     for (const e of $main.querySelectorAll('[data-scroll]')) keep.set(e.dataset.scroll, [e.scrollTop, e.scrollLeft]);
     const same = nodes.length === $main.childNodes.length && nodes.every((n, i) => $main.childNodes[i] === n);
     if (!same) $main.replaceChildren(...nodes);
+    deployRoom();
     for (const e of $main.querySelectorAll('[data-scroll]')) {
       const k = keep.get(e.dataset.scroll);
       if (k) { e.scrollTop = k[0]; e.scrollLeft = k[1]; }
