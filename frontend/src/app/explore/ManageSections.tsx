@@ -3510,6 +3510,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         noteEnd(out, err);
         if (!refusedForSure(err)) inOpen((now) => lost({ ...now, tried: add(now.tried) }));
         if (answered === 'seers') noteUnanswered(open, err);
+        listLost ||= answered === 'seers' && !refusedForSure(err) && !(err instanceof Overtaken);
         if (list) noteLost(open, err, turn, list);
         throw err;
       }
@@ -3525,6 +3526,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       press.failed(err, field);
     };
     let answered: ChannelField = 'seers';
+    let listLost = false;
     let sentSeers: ChannelOwed['seers'];
     const orLeft = async (field: ChannelField, sent: () => Promise<unknown>, asksMore = false) => {
       answered = field;
@@ -3667,7 +3669,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (!cut.aborted) {
         for (const [field, err] of whys) press.failed(err, field);
         tellUnsent(press, open, unsent);
-        if (open.gone && !whys.has('seers')) tellGone(press, open, item, live);
+        if (open.gone && !whys.has('seers') && !listLost) tellGone(press, open, item, live);
       }
       await gone;
       settled(open);
