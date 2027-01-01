@@ -23072,6 +23072,51 @@ for (const by of ['the keys', 'the button'])
       })
 
 for (const by of ['the keys', 'the button'])
+  for (const how of ['alone', 'behind a name that breaks off'])
+    test(`two roles wait and one is deleted while the power is gone: a save is told as not allowed once and the form stays open on what is stored, ${how}, saved by ${by}`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      await twoWait()
+      await mayOrder(false)
+      await roleDeleted('blue')
+      if (how !== 'alone') {
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await save()
+      }
+      await save()
+      if (how !== 'alone') {
+        breaksOnce()
+        for (const { go } of waits.splice(0)) go()
+        await pass(1000)
+        await answerAll()
+        await answerAll()
+        await renamedTo('news')
+      }
+      await pass(1000)
+      assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), keys.save!.dirty], [[], true, 'channel visibility not saved: not allowed', false])
+      await mayOrder(true)
+      assert.deepEqual([lit('role-red', 'role-green'), keys.save!.dirty], [[false, true], false])
+      type('channel-name', 'third')
+      await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), puts.at(-1), inWindow()], [[], `${how === 'alone' ? 'one' : 'news'} "third"`, ''])
+    })
+
+for (const by of ['the keys', 'the button'])
+  test(`two roles wait and a role of the other owner is deleted while the power is gone: a save alone is told as not allowed, and hers ${by === 'the keys' ? 'wait on' : 'leave with the form'}, saved by ${by}`, async () => {
+    await twoWait()
+    await mayOrder(false)
+    await roleDeleted('green')
+    if (by === 'the keys') await saveKey()
+    else await submit('channel-name')
+    await pass(1000)
+    const isClosed = by === 'the button'
+    assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], !isClosed, `${isClosed ? '#one' : 'channel'} visibility not saved: not allowed`])
+    await mayOrder(true)
+    if (!isClosed) assert.deepEqual(lit('role-blue', 'role-red'), [true, true])
+  })
+
+for (const by of ['the keys', 'the button'])
   for (const how of ['in turn', 'at once after a break'])
     test(`a second name behind a deleted waiting role ${by === 'the button' ? 'closes the form' : 'leaves the form open and clean'} when it is sent ${how}, saved by ${by}`, async () => {
       const save = by === 'the keys' ? saveKey : () => submit('channel-name')
