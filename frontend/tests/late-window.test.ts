@@ -3337,7 +3337,7 @@ test('a role taken back after a save without an answer asks for a pick and shows
   assert.deepEqual([puts, has('channel-name')], [['one/roles []'], false])
 })
 
-const askedOverEveryone = async () => {
+const askedOverEveryone = async (since = 500) => {
   byOther({ hidden: true })
   await openOne()
   await press('channel-seers-everyone')
@@ -3347,7 +3347,7 @@ const askedOverEveryone = async () => {
   await press('channel-role-red')
   await submit('channel-name')
   assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], [true, [true, false, false]])
-  await pass(500)
+  await pass(since)
   puts.length = 0
   parts.length = 0
 }
@@ -3407,6 +3407,66 @@ for (const how of ['in turn', 'at once'])
       await submit('channel-name')
       assert.deepEqual([rolePuts().length, puts.length, has('channel-name')], [1, 1, false])
     })
+
+const endsJustNow = async (how: string) => {
+  await pass(100)
+  if (how === 'at once') {
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(50)
+  }
+  assert.equal(waits.length, 1)
+  slow = null
+  waits.splice(0, 1)[0]!.go()
+  await settle()
+  await settle()
+  await pass(100)
+  puts.length = 0
+}
+
+for (const [over, starts] of [['a role in doubt', () => askedOverEveryone()], ['a hidden channel', () => askedAboutHidden()]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const [what, saves, then, changes, sent] of [
+      ['name', () => nameAndSave('solo'), 'a cooldown picked', () => press('channel-cooldown-15'), 'solo/cooldown 15'],
+      ['name', () => nameAndSave('solo'), 'another name typed', async () => type('channel-name', 'duo'), 'solo "duo"'],
+      ['cooldown', () => pickAndSave('channel-cooldown-15'), 'a name typed', async () => type('channel-name', 'solo'), 'one "solo"'],
+      ['cooldown', () => pickAndSave('channel-cooldown-15'), 'another cooldown picked', () => press('channel-cooldown-60'), 'one/cooldown 60']
+    ] as const)
+      test(`${then} while a ${what} saved beside the question about ${over} is out is saved by the first press right after it, ${how}`, async () => {
+        await starts()
+        slow = /^PUT /
+        await saves()
+        await changes()
+        await endsJustNow(how)
+        await submit('channel-name')
+        assert.deepEqual([puts, has('channel-name')], [[sent], true])
+        assert.match(inWindow(), /pick everyone or a role$/)
+        puts.length = 0
+        await submit('channel-name')
+        assert.deepEqual([puts, has('channel-name')], [[], true])
+      })
+
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves, sent] of [
+    ['name', () => nameAndSave('solo'), 'solo/roles []'],
+    ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/roles []']
+  ] as const)
+    test(`everyone pressed and saved right after a ${what} saved beside the question ends is the answer, ${how}`, async () => {
+      await askedOverEveryone()
+      slow = /^PUT /
+      await saves()
+      await endsJustNow(how)
+      await press('channel-seers-everyone')
+      await submit('channel-name')
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [[sent], false, ''])
+    })
+
+test('everyone pressed and saved right after settings first ask is the answer', async () => {
+  await askedOverEveryone(100)
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles []'], false, ''])
+})
 
 for (const [answer, gives, sent] of [
   ['pressing save once more', async () => {}, 'solo/roles []'],

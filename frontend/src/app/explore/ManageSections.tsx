@@ -2105,7 +2105,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   function persist(stay: boolean) {
     if (!open || !draftItem) return;
     const { shown: before, at = 0 } = asked.current ?? {};
-    if (before && timeNow() - at < DOUBLE_MS && sameOpening(before, open) && alikeChannel(before, open)) return;
+    if (before && timeNow() - at < DOUBLE_MS && sameOpening(before, open) && alikeChannel(before, open) && before.picked?.seers === open.picked?.seers) return;
     const out = saving?.draft.opening === open.opening ? wantedOf.current.get(open.opening) : undefined;
     const isMore = (cleanName(open.name) !== draftItem.name && cleanName(open.name) !== cleanName(out?.name ?? draftItem.name)) || (!isVoice(draftItem) && cooldownOwed(open, draftItem) && open.cooldown !== out?.cooldown);
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
@@ -2178,7 +2178,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
 
   function askedAgain(open: ChannelDraft) {
     const shown = openNow.current;
-    if (shown && asksNow(open)) asked.current = { shown, at: timeNow() };
+    if (shown && asksNow(open) && alikeChannel(shown, open)) asked.current = { shown, at: timeNow() };
   }
 
   function tellQuestion(press: Press, open: ChannelDraft) {
