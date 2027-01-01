@@ -105,12 +105,10 @@ function withPart(parts: readonly Unsaved[], next: Unsaved): readonly Unsaved[] 
   return at < 0 ? [...parts, next] : parts.map((one, i) => (i === at ? withMore(one, next) : one));
 }
 
-const isApart = ({ of }: Unsaved, open: OpenForm | null): boolean => open !== null && of !== undefined && !Object.hasOwn(of, open.key);
-
 function beside(now: Told, open: OpenForm | null): Told {
   const parts = partsOf(now);
   const isOwn = ({ of }: Unsaved) => open !== null && of !== undefined && Object.hasOwn(of, open.key);
-  const shown = [...parts.filter(isOwn), ...parts.filter((one) => !isOwn(one))].map((one) => (isOwn(one) ? { ...one, named: undefined } : one.of && (parts.length > 1 || isApart(one, open)) ? named(one) : one));
+  const shown = [...parts.filter(isOwn), ...parts.filter((one) => !isOwn(one))].map((one) => (isOwn(one) ? { ...one, named: undefined } : one.of ? named(one) : one));
   return shown.length > 0 ? withParts(now, shown) : now;
 }
 
