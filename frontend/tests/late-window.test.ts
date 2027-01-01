@@ -2746,6 +2746,45 @@ test('a role put back after the connection broke is sent by a save pressed while
 
 for (const by of ['the keys', 'the button'])
   for (const arrived of [false, true])
+    test(`a role swapped for another owner's while it was taken off and ticked again waits beside it when the repeat gets no answer${arrived ? ' and had arrived' : ''}, saved by ${by}`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      withThree({ roles: ['blue', 'red'] })
+      await openOne()
+      await LEFT_TO_THEM[2]![2](save)
+      lost = [/^PUT /, noLink]
+      await answerAll()
+      lost = null
+      assert.equal(inWindow(), 'channel visibility not saved: could not reach the server')
+      if (arrived) await elsewhere({ roles: ['green'] })
+      assert.equal(lit('role-blue')[0], true)
+      puts.length = 0
+      parts.length = 0
+      await nameAndSave('news')
+      await pass(1000)
+      assert.deepEqual([puts, has('channel-name')], [['one "news"'], true])
+      await save()
+      await pass(1000)
+      assert.deepEqual([parts.at(-1)?.add, parts.at(-1)?.remove.includes('green')], [['blue'], false])
+    })
+
+test('a role that waits after a repeat without an answer is taken away when it is unticked', async () => {
+  withThree({ hidden: true })
+  await openOne()
+  await LEFT_TO_THEM[3]![2](saveKey)
+  lost = [/^PUT /, noLink]
+  await answerAll()
+  lost = null
+  await press('channel-role-red')
+  await pass(300)
+  assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
+  parts.length = 0
+  await saveKey()
+  await pass(1000)
+  assert.deepEqual(parts.at(-1), { add: [], remove: ['red'] })
+})
+
+for (const by of ['the keys', 'the button'])
+  for (const arrived of [false, true])
     test(`a role taken off a hidden channel beside another owner's and ticked again leaves that owner's alone when the repeat gets no answer${arrived ? ' and had arrived' : ''}, saved by ${by}`, async () => {
       withThree({ hidden: true })
       await openOne()

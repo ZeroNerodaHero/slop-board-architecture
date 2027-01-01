@@ -1586,6 +1586,7 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' |
   if (isResting(open) && (cleanName(open.name) !== item.name || (!isVoice(item) && cooldownOwed(open, item)))) return null;
   const roles = keptIds(room, item);
   const wanted = seersPicked(open);
+  if (isResting(open) && open.roles.some((id) => !roles.includes(id))) return 'send';
   if (open.forAll && wanted === 'everyone' && (item.hidden || roles.length > 0)) return 'send';
   const answers = open.picked?.seers === true || (open.picked?.seers === 'shown' && cleanName(open.name) === item.name && (isVoice(item) || !cooldownOwed(open, item)));
   if (wanted !== 'hidden') return seersChanged(open) || (answers && (mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted) || takenBackIds(open, roles).length > 0)) ? 'send' : null;
@@ -2222,9 +2223,16 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (seersEnd.status === 'fulfilled' && isLater(next)) return withLater(next);
         if (seersEnd.status === 'fulfilled') return withSent(next, seers.roles);
         if (unlit && !carried('seers')) return next;
-        if (!carried('seers') && at.seers !== before.length && seersPicked(from('seers')) === 'hidden') {
-          if (refusedForSure(seersEnd.reason) || next.roles !== open.roles) return next;
-          return resting(next, [...new Set([...keptIds(live, item), ...takenAgain()])]);
+        if (refusedForSure(seersEnd.reason)) return next;
+        const again = takenAgain();
+        if (!carried('seers') && at.seers !== before.length && again.length > 0) {
+          const after = keptIds(live, item).filter((id) => !seers.change?.remove.includes(id));
+          const inDoubt = { ...next, tried: { ...next.tried, seers: [...now.tried.seers.filter((word) => word !== seersWord(from('seers').roles)), seersWord([...new Set([...after, ...(seers.change?.add ?? [])])])] } };
+          if (next.roles !== open.roles) return inDoubt;
+          const stored = channelOf(roomNow(room).channels, open);
+          const page = stored ? keptIds(roomNow(room), stored) : after;
+          const lit = [...new Set([...page, ...again])];
+          return { ...inDoubt, roles: lit, rests: lit, was: { ...next.was, roles: page, hidden: false, theirs: false } };
         }
         return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
       });
