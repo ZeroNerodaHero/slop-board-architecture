@@ -15634,6 +15634,39 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.deepEqual([parts.slice(n), keptNow(), inWindow().replace(/^#\w+ /, 'channel ')], then === 'adds blue' ? [[{ add: ['blue'], remove: [] }], ['blue'], ''] : [[], [], 'channel visibility not saved: not allowed'])
       })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const mirror of [false, true])
+    for (const mode of ['goes next', 'is sent at once with it', 'is sent at once with it as the page is left'] as const)
+      test(`settings: the form opened again learns that a list saved before cancel is stored while its own name, which ${mode}, is still out, and its next save does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since, saved by ${by}`, async () => {
+        storing = true
+        withThree(mirror ? { roles: ['red', 'blue'] } : {})
+        await openOne()
+        slow = /^PUT /
+        await press(mirror ? 'channel-role-blue' : 'channel-role-red')
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        type('channel-name', 'news')
+        await save()
+        if (mode === 'is sent at once with it') {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+        } else if (mode !== 'goes next') {
+          globalThis.dispatchEvent(new Event('pagehide'))
+          waits.splice(0, 1)
+        }
+        await pass(300)
+        await goAll(waits.splice(0, 1), 300)
+        assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['one'])
+        await press('channel-role-green')
+        await save()
+        await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+        const n = parts.length
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts.slice(n), inWindow()], [[{ add: ['green'], remove: [] }], ''])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')

@@ -3206,7 +3206,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     noteSpent(press, field, n);
     if (field === 'seers') endLost(lineOf(press), n);
     const was = storedParts.current.get(lineOf(press));
-    if ((was?.[field]?.n ?? -1) < n) storedParts.current.set(lineOf(press), { ...was, [field]: { n, press, last: Math.max(n, ...allHeld(lineOf(press)).map((one) => one.n)) } });
+    if ((was?.[field]?.n ?? -1) >= n) return;
+    storedParts.current.set(lineOf(press), { ...was, [field]: { n, press, last: Math.max(n, ...allHeld(lineOf(press)).map((one) => one.n)) } });
+    if (field === 'seers' && seersPicked(press) !== 'hidden') teachesOthers(press);
+  }
+
+  function teachesOthers(press: ChannelDraft) {
+    setDraft((now) => (now && !sameOpening(now, press) && lineOf(now) === lineOf(press) && now.onItsWay?.seers && !now.picked?.seers ? withStart(now, press) : now));
   }
 
   function tellReplaced(press: Press, item: Channel, refused: [ChannelField, ChannelDraft][]) {
