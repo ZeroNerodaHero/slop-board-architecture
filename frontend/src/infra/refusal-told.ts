@@ -31,6 +31,7 @@ export interface Told {
   quiet: boolean;
   over?: Unsaved;
   form?: InForm;
+  parts?: readonly Unsaved[];
 }
 
 export interface OpenForm {
@@ -82,7 +83,7 @@ const isNoticed = ({ where, form }: Told): boolean => [...Object.values(where), 
 
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
   const noticed = !inSight || isNoticed(now);
-  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed, ...(now.form && { form: now.form }), ...(kind === 'error' && now.over && { over: now.over }) };
+  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed, ...(now.form && { form: now.form }), ...(now.parts && { parts: now.parts }), ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
 export const withError = (now: Told, error: PressError, inSight: boolean): Told => told(now, { ...now.line, error }, 'error', inSight);
@@ -93,35 +94,54 @@ const named = (unsaved: Unsaved): Unsaved => (unsaved.named ? unsaved : namedByC
 
 const joined = (line: Unsaved | null, form: Unsaved): Unsaved => (!line ? form : isAbout(line, form) ? withMore(line, form) : withMore(named(line), named(form)));
 
+const partsOf = ({ parts, line: { unsaved } }: Told): readonly Unsaved[] => parts ?? (unsaved ? [unsaved] : []);
+
+const withParts = (now: Told, parts: readonly Unsaved[]): Told => ({ ...now, parts, line: { ...now.line, unsaved: parts.reduce<Unsaved | null>(joined, null) } });
+
+function withPart(parts: readonly Unsaved[], next: Unsaved): readonly Unsaved[] {
+  const at = parts.findIndex((one) => isAbout(one, next) || (!one.of && !next.of));
+  return at < 0 ? [...parts, next] : parts.map((one, i) => (i === at ? withMore(one, next) : one));
+}
+
 const isApart = ({ of }: Unsaved, open: OpenForm | null): boolean => open !== null && of !== undefined && !Object.hasOwn(of, open.key);
 
-const beside = (now: Told, open: OpenForm | null): Told => {
-  const { unsaved } = now.line;
-  return unsaved && !unsaved.named && isApart(unsaved, open) ? { ...now, line: { ...now.line, unsaved: named(unsaved) } } : now;
-};
+function beside(now: Told, open: OpenForm | null): Told {
+  const parts = partsOf(now);
+  const isOwn = ({ of }: Unsaved) => open !== null && of !== undefined && Object.hasOwn(of, open.key);
+  const shown = [...parts.filter(isOwn), ...parts.filter((one) => !isOwn(one))].map((one) => (isOwn(one) ? { ...one, named: undefined } : one.of && (parts.length > 1 || isApart(one, open)) ? named(one) : one));
+  return shown.length > 0 ? withParts(now, shown) : now;
+}
 
 export function inPlace(now: Told, open: OpenForm | null): Told {
   const { form, ...rest } = now;
   if (!form || form.opening === open?.opening) return beside(now, open);
   const wheres = now.line.unsaved ? [now.where.unsaved, form.where] : [form.where];
-  return beside({ ...rest, line: { ...now.line, unsaved: joined(now.line.unsaved, form.unsaved) }, where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
+  const parts = withPart(partsOf(now), form.unsaved);
+  return beside({ ...withParts(rest, parts), where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
 }
 
+export const lineParts = (shown: Told): readonly Unsaved[] => partsOf(shown);
+
 export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
-  const at = inPlace(now, open);
+  const at = now.form && now.form.opening !== open?.opening ? inPlace(now, open) : now;
   const left = at.over ? withoutOver(at, at.over) : at;
   const isOpen = open !== null && Object.hasOwn(next.of ?? {}, open.key);
-  const line = left.line.unsaved;
-  if (!isOpen || (line && isAbout(line, next))) return told(left, { ...at.line, unsaved: withMore(line, open && !isOpen ? named(next) : next) }, 'unsaved', sights.line);
+  const parts = partsOf(left);
+  if (!isOpen || parts.some((one) => isAbout(one, next))) {
+    const more = withParts(left, withPart(parts, next));
+    return told(more, { ...at.line, unsaved: more.line.unsaved }, 'unsaved', sights.line);
+  }
   const noticed = !sights.form || isNoticed(at);
-  return { line: { ...at.line, unsaved: line }, where: at.where, quiet: noticed, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line' } };
+  return { ...withParts(left, parts), where: at.where, quiet: noticed, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line' } };
 }
+
+const isOver = (one: Unsaved, over: Unsaved): boolean => !over.of || !one.of || isAbout(one, over);
 
 const withoutOver = (now: Told, over: Unsaved): Told => {
   const { form, ...rest } = now;
-  const left = form && without(form.unsaved, over);
+  const left = form && isOver(form.unsaved, over) ? without(form.unsaved, over) : form?.unsaved;
   if (form && left !== form.unsaved) return { ...rest, ...(left && { form: { ...form, unsaved: left } }) };
-  return now.line.unsaved?.named ? now : { ...now, line: { ...now.line, unsaved: without(now.line.unsaved, over) } };
+  return withParts(now, partsOf(now).flatMap((one) => (isOver(one, over) ? (without(one, over) ?? []) : one)));
 };
 
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
@@ -133,7 +153,7 @@ export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {
   if (kind === 'error') return { ...now, line: phone ? { ...now.line, error: null } : now.line, where: { ...now.where, error: 'closed' } };
   const { over, ...rest } = now;
   const { form, ...next } = over ? withoutOver(rest, over) : now;
-  return { ...next, line: phone ? { ...next.line, unsaved: null } : next.line, where: { ...next.where, unsaved: 'closed' }, ...(form && !phone && { form: { ...form, where: 'closed' as const } }) };
+  return { ...(phone ? withParts(next, []) : next), where: { ...next.where, unsaved: 'closed' }, ...(form && !phone && { form: { ...form, where: 'closed' as const } }) };
 };
 
 export function noticeOf({ line, where, form }: Told, phone: boolean): Refusal {

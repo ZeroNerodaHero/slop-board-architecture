@@ -86,7 +86,7 @@ import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import { UNREACHED } from '@/infra/unreached';
-import { namedByChannel, type Part, partsText, type Press, type SavesEnd, fieldsOut, saveInTurn, savesOut, type Tell, undone, type Unsaved, whyAlone, withoutPart } from '@/infra/unsaved';
+import { namedByChannel, type Part, partsText, type Press, type SavesEnd, fieldsOut, saveInTurn, savesOut, type Tell, type Titles, undone, type Unsaved, whyAlone, withoutPart } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -2361,7 +2361,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const asked = useRef<{ shown: ChannelDraft; isOther?: boolean } | null>(null);
   const clickedAt = useRef(0);
   const here = useWindowUp();
-  const lineAsks = useRef<number | null>(null);
+  const lineAsks = useRef<{ opening: number; of: Titles } | null>(null);
   const [read] = useState(() => new Set<number>());
   const [closed] = useState(() => new Set<number>());
   const listsOut = useRef(new Map<number, number>());
@@ -2392,7 +2392,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function tellLost(now: ChannelDraft | null) {
     const seen = now && lastSeen.get(now.opening);
     if (!now || !seen || toldGone.has(now.opening) || (listsOut.current.get(now.opening) ?? 0) > 0) return;
-    const asks = now.picked?.seers === 'shown' || lineAsks.current === now.opening || read.has(now.opening);
+    const asks = now.picked?.seers === 'shown' || lineAsks.current?.opening === now.opening || read.has(now.opening);
     const inDoubt = now.picked?.seers === true && now.tried.seers.length > 0 && seersPicked(now) !== seen.word;
     if (!asks && !isResting(now) && !inDoubt) return;
     tellBarred(now, seen.item);
@@ -2526,18 +2526,20 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   useLayoutEffect(() => {
     const isUnanswered = open !== null && (open.picked?.seers === 'shown' || (open.picked?.seers === true && seersPicked(open) === 'hidden'));
-    const asksHere = isUnanswered && (lineAsks.current === open.opening || (read.has(open.opening) && (stillAsks(open) || seersPicked(open) === 'hidden')));
+    const asksHere = isUnanswered && (lineAsks.current?.opening === open.opening || (read.has(open.opening) && (stillAsks(open) || seersPicked(open) === 'hidden')));
     if (asksHere && !orders) {
+      const of = draftItem && titled(open, draftItem, channelTitle(draftItem.name, draftItem));
       setDraft(null);
-      tell({ ...QUESTION, over: true });
+      tell({ ...QUESTION, of, over: true });
       lineAsks.current = null;
-      return tell({ ...QUESTION, whys: [NO_POWER] });
+      return tell({ ...QUESTION, of, whys: [NO_POWER] });
     }
     if (lineAsks.current === null) return;
     const isStored = open?.picked?.seers === true && open.tried.seers.length === 0 && draftItem !== undefined && isOpenToAll(room, draftItem) && seersPicked(open) === 'everyone';
-    if (open?.opening === lineAsks.current && open.picked?.seers && !isStored) return;
+    if (open?.opening === lineAsks.current.opening && open.picked?.seers && !isStored) return;
+    const { of } = lineAsks.current;
     lineAsks.current = null;
-    tell({ ...QUESTION, over: true });
+    tell({ ...QUESTION, of, over: true });
   });
 
   async function add(kind: ChannelKind) {
@@ -2596,9 +2598,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (all && !next) return;
       const now = openNow.current;
       const asking = next?.whys.includes(PICK_WHO) ? by?.seers : undefined;
-      lineAsks.current = asking !== undefined && now?.opening === asking ? asking : null;
-      if (lineAsks.current !== null) read.add(lineAsks.current);
-      const told = next && { ...next, alone: false, of: titled(held, draftItem, channelTitle(called.here() ?? called.last(), draftItem)), ...(isGone && { page: true as const }) };
+      const isOpen = asking !== undefined && now?.opening === asking;
+      const of = titled(held, draftItem, channelTitle(called.here() ?? called.last(), draftItem));
+      if (isOpen) read.add(asking);
+      if (isOpen || !now || lineOf(now) === key) lineAsks.current = isOpen ? { opening: asking, of } : null;
+      const told = next && { ...next, alone: false, of, ...(isGone && { page: true as const }) };
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
       tell(told && isApart ? namedByChannel(told) : told);
