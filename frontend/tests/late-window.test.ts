@@ -7908,8 +7908,45 @@ for (const how of ['in turn', 'at once'])
         puts.length = 0
         await nameAndSave('second')
         await pass(500)
-        assert.deepEqual([puts.map((put) => put.replace('news', 'one').replace('one/', '')), has('channel-name'), inWindow()], [[...next, 'one "second"'], false, ''])
+        const asks = where === 'hidden'
+        assert.deepEqual([puts.map((put) => put.replace('news', 'one').replace('one/', '')), has('channel-name'), inWindow()], [[...next, 'one "second"'], asks, asks ? 'channel visibility not saved: pick everyone or a role' : ''])
       })
+
+const ASKS_WHO = 'channel visibility not saved: pick everyone or a role'
+for (const how of ['in turn', 'at once'])
+  for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    for (const [where, starts, gone] of [['hidden before', { hidden: true }, ['red']], ['hidden by the delete', { roles: ['blue'] }, ['red', 'blue']]] as [string, ByOther, string[]][])
+      for (const [what, more, sent] of [
+        ['nothing else', async () => undefined, []],
+        ['another name', async () => type('channel-name', 'second'), ['one "second"']],
+        ['another cooldown', () => press('channel-cooldown-60'), ['one/cooldown 60']]
+      ] as [string, () => Promise<void>, string[]][])
+        test(`settings: nothing is lit in a hidden channel once the picked role was deleted, and the next save asks who sees it: ${where}, ${how}, saved by ${by} with ${what}`, async () => {
+          byOther(starts)
+          await openOne()
+          if (where === 'hidden by the delete') await press('channel-role-blue')
+          await press('channel-role-red')
+          await picksCooldown(30)()
+          for (const id of gone) deletes(id)
+          if (gone.includes('blue')) byOther({ hidden: true })
+          lost = how === 'in turn' ? ROLE_GONE : [/^PUT /, () => {
+            lost = ROLE_GONE
+            throw new TypeError('Failed to fetch')
+          }]
+          await save()
+          await pass(1000)
+          lost = null
+          assert.deepEqual([has('channel-name'), inWindow(), lit('seers-everyone')], [true, 'channel visibility not saved: no such role', [false]])
+          puts.length = 0
+          await more()
+          await save()
+          await pass(1000)
+          assert.deepEqual([puts.splice(0), has('channel-name'), inWindow(), lit('seers-everyone')], [sent, true, ASKS_WHO, [false]])
+          await press('channel-seers-everyone')
+          await save()
+          await pass(1000)
+          assert.deepEqual([puts.map((put) => put.slice(put.indexOf('/'))), has('channel-name'), inWindow()], [['/roles []'], by === 'the keys', ''])
+        })
 
 const BREAKS: [RegExp, () => Response] = [/^PUT /, () => {
   lost = null
