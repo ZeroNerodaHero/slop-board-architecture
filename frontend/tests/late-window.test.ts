@@ -2165,9 +2165,10 @@ const breaksOnce = () => {
 const besideBlue = async (first: string, back: string[]) => {
   byOther({ hidden: true })
   await openOne()
+  await press(first)
   await elsewhere({ roles: ['blue'], hidden: false })
   slow = /^PUT /
-  await pickAndSave(first)
+  await submit('channel-name')
   await pickAndSave(...back)
   breaksOnce()
   await answerAll()
