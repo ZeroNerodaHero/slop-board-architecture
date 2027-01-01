@@ -7298,6 +7298,126 @@ test('settings: a name saved again behind another one is sent once when it was r
   assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['news'], 'channel name not saved: name taken'])
 })
 
+const refusesOnce = (status: number): [RegExp, () => Response] => [/^PUT .*\/channels\/\w+$/, () => {
+  lost = null
+  return says(status, { error: status === 502 ? 'no answer here' : 'name taken' })
+}]
+const renamedTo = async (from: string, name: string) => {
+  room = ofOne({ name, uid: 'one' })
+  heard({ what: 'channel_renamed', channel: from, name, uid: 'one' })
+  await pass(300)
+}
+
+for (const ends of ['is answered', 'is left for another page'] as const)
+  test(`settings: the first name saved again is sent though the page shows it, while a newer one of the channel window is still out, and ${ends}`, async () => {
+    const { older, newer } = await settingsThenWindow(false)
+    await shutOne(SHUT.edit)
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+    await press('channel-open-one')
+    slow = /^PUT /
+    await nameAndSave('news')
+    windowSent()
+    await renamedTo('one', 'news')
+    if (ends === 'is answered') older.go()
+    else globalThis.dispatchEvent(new Event('pagehide'))
+    await pass(500)
+    slow = null
+    const sent = windowSent().sort((a, b) => b.n - a.n)
+    assert.deepEqual(sent.map(({ name }) => name), ends === 'is answered' ? ['news'] : ['news', 'newer'])
+    for (const { go } of waits.splice(0, 1)) go()
+    await pass(500)
+    lost = leftBehind()
+    newer.go()
+    await pass(1000)
+    assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], '', false])
+  })
+
+const secondAtOnce = async () => {
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await nameAndSave('second')
+  lost = [PUT_ONE, noLink]
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  lost = null
+  slow = null
+  await renamedTo('one', 'news')
+  windowSent()
+  return waits.splice(0)[0]!
+}
+
+for (const when of ['while that one is out', 'after that one got no answer'] as const)
+  test(`settings: the first name saved again ${when} is sent though the page shows it, when the second was sent at once`, async () => {
+    const second = await secondAtOnce()
+    const fails = async () => {
+      lost = refusesOnce(502)
+      second.go()
+      await pass(12_000)
+    }
+    if (when !== 'while that one is out') await fails()
+    await nameAndSave('news')
+    if (when === 'while that one is out') await fails()
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow(), has('channel-name')], [['news'], [], '', false])
+  })
+
+test('settings: the first name saved again is not sent when the second, sent at once, is refused', async () => {
+  const second = await secondAtOnce()
+  await nameAndSave('news')
+  lost = refusesOnce(409)
+  second.go()
+  await pass(1000)
+  assert.deepEqual([windowSent(), stage.shown, inWindow()], [[], [], ''])
+})
+
+for (const [how, answer] of NO_ANSWER)
+  for (const byKey of [false, true])
+    test(`settings: the old name put back after ${how} is sent${byKey ? ' by key' : ''}`, async () => {
+      await openOne()
+      type('channel-name', 'news')
+      await saveLost('one', answer)
+      await pass(12_000)
+      windowSent()
+      type('channel-name', 'one')
+      assert.equal(keys.save!.dirty, true)
+      await (byKey ? saveKey() : submit('channel-name'))
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow(), has('channel-name')], [['one'], [], '', byKey])
+      if (!byKey) return
+      type('channel-name', 'other')
+      type('channel-name', 'one')
+      assert.equal(keys.save!.dirty, false)
+    })
+
+test('settings: a rename without an answer that the page showed since is no reason to send the next name somebody else gave', async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveLost('one', noLink)
+  await pass(12_000)
+  await press('channel-cancel')
+  await renamedTo('one', 'news')
+  await renamedTo('news', 'garden')
+  await press('channel-open-garden')
+  type('channel-name', 'other')
+  type('channel-name', 'garden')
+  assert.equal(keys.save!.dirty, false)
+})
+
+test('settings: a name nobody touched is not sent with a cooldown after a rename without an answer', async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveLost('one', noLink)
+  await pass(12_000)
+  await press('channel-cancel')
+  await press('channel-open-one')
+  puts.length = 0
+  await pickAndSave('channel-cooldown-30')
+  assert.deepEqual(puts, ['one/cooldown 30'])
+})
+
 test('channel window: a press of both that is itself the last one stored tells its doubt when its second try gets no answer', async () => {
   await arrive('/groups/slop')
   await press('channel-edit-one')
@@ -8508,7 +8628,6 @@ for (const [what, answer, next, tells] of [
   ['breaks off and the next one there is refused', () => {
     throw new TypeError('Load failed')
   }, ['third'], /name taken$/],
-  ['gets no answer and the old name is typed back there', () => says(502, { error: 'no answer here' }), ['one'], /^$/],
   ['gets no answer, but not when that is told', () => says(502, { error: 'no answer here' }), ['third', 'newer'], /no answer here$/]
 ] as const)
   test(`channel window: a rename left unwritten is told when one in settings ${what}`, async () => {
@@ -8532,6 +8651,26 @@ for (const [what, answer, next, tells] of [
     lost = null
     assert.equal(/changed somewhere else/.test(toldNow()), !what.endsWith('told'))
   })
+
+test('channel window: a rename left unwritten is not told when one in settings gets no answer and the old name is typed back and stored there', async () => {
+  await nameLate()
+  await shutOne(SHUT.edit)
+  const [first] = waits.splice(0)
+  await settingsRenames('newer', 'one')
+  const [second] = waits.splice(0)
+  slow = null
+  lost = refusesOnce(502)
+  windowSent()
+  second!.go()
+  await pass(12_000)
+  assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['one'], ''])
+  await shut()
+  lost = leftBehind()
+  first!.go()
+  await pass(500)
+  lost = null
+  assert.equal(toldNow(), '[[],[]]')
+})
 
 const BROKE = () => {
   throw new TypeError('Load failed')
