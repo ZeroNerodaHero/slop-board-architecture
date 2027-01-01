@@ -128,7 +128,8 @@ async function open(browser, phone, how) {
         const pane = document.querySelector('[role="tabpanel"]');
         const box = pane.getBoundingClientRect();
         const own = note && document.querySelector(note).getBoundingClientRect();
-        return { x: box.x + pane.clientWidth / 2, y: box.y + box.height / 2, noteX: own && own.x + own.width / 2, noteY: own && own.y + own.height / 2, over: pane.scrollHeight - pane.clientHeight };
+        const rows = pane.lastElementChild.getBoundingClientRect();
+        return { x: rows.x + rows.width / 2, y: box.y + box.height / 2, noteX: own && own.x + own.width / 2, noteY: own && own.y + own.height / 2, over: pane.scrollHeight - pane.clientHeight };
       }, note),
     shot: (name) => (SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png` }) : undefined)
   };
