@@ -3513,13 +3513,43 @@ for (const by of ['the keys', 'the button']) {
 
   const ENDS: [string, () => Promise<void>][] = [
     ['another owner gives it', () => elsewhere({ roles: ['green', 'blue'] })],
-    ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })],
-    ['another owner deletes it from the group', async () => {
-      room = { ...room, roles: room.roles.filter((one) => one.id !== 'blue') }
-      heard({ what: 'unrole', id: 'blue', channels_changed: true })
-      await pass(300)
-    }]
+    ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })]
   ]
+  const blueDeleted = async () => {
+    room = { ...room, roles: room.roles.filter((one) => one.id !== 'blue') }
+    heard({ what: 'unrole', id: 'blue', channels_changed: true })
+    await pass(300)
+  }
+  for (const how of ['in turn', 'at once'])
+    for (const when of ['before the name is saved', 'while the name is out'])
+      test(`a waiting role deleted from the group ${when} ${how} after the power is gone is told once as no such role and leaves the form, saved by ${by}`, async () => {
+        await roleWaits()
+        await mayOrder(false)
+        if (when.startsWith('before')) await blueDeleted()
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await save()
+        if (how === 'at once') {
+          breaksOnce()
+          const held = waits.splice(0)
+          for (const { go } of held) go()
+          await pass(300)
+        }
+        if (when.startsWith('while')) await blueDeleted()
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], 'channel visibility not saved: no such role'])
+        if (by === 'the keys') {
+          type('channel-name', 'second')
+          await save()
+          await pass(1000)
+          assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+          room = { ...room, perms: { ...room.perms, channels: true } }
+          await pageNamed('second', ['green'])
+          assert.deepEqual([lit('role-red', 'role-green'), keys.save!.dirty], [[false, true], false])
+        }
+      })
+
   for (const how of ['in turn', 'at once'])
     for (const [what, change] of ENDS)
       test(`a waiting role is not told when ${what} while the name is out ${how} after the power is gone, saved by ${by}`, async () => {

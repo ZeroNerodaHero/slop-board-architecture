@@ -1639,9 +1639,15 @@ const isMissing = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean 
   return open.roles.some((id) => !roles.includes(id) && !open.was.roles.includes(id));
 };
 
+const isWaitOver = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean => {
+  const kept = keptIds(room, item);
+  const hers = open.roles.filter((id) => !kept.includes(id) && !open.was.roles.includes(id));
+  return isResting(open) && hers.length > 0 && !room.roles.some((role) => hers.includes(role.id));
+};
+
 const isAllHeld = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean => {
   const roles = keptIds(room, item);
-  return open.roles.every((id) => roles.includes(id) || !room.roles.some((role) => role.id === id));
+  return !isWaitOver(open, room, item) && open.roles.every((id) => roles.includes(id) || !room.roles.some((role) => role.id === id));
 };
 
 const isWaiting = (open: ChannelDraft, room: GroupRoom): boolean => {
@@ -1683,6 +1689,8 @@ const yieldsToOlder = (open: ChannelDraft, room: GroupRoom, item: Channel): bool
 const PICK_WHO = 'pick everyone or a role';
 
 const NO_POWER = 'not allowed';
+
+const NO_ROLE = 'no such role';
 
 const SEERS_PART = 'channel visibility';
 
@@ -1752,6 +1760,24 @@ function withKept(now: ChannelDraft, room: GroupRoom): ChannelDraft {
     picked: { ...now.picked, seers: 'shown' },
     was: { ...now.was, roles, hidden: false, theirs: false },
     tried: { ...now.tried, seers: unheard(now.tried.seers, roles) }
+  };
+}
+
+function withoutWait(now: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const item = channelOf(room.channels, now);
+  if (!item || !isWaitOver(now, room, item)) return now;
+  const roles = keptIds(room, item);
+  return {
+    ...now,
+    ...UNPRESSED,
+    roles,
+    rests: undefined,
+    closed: now.closed || item.hidden,
+    opened: opensTo(now, item, roles),
+    forAll: false,
+    picked: { ...now.picked, seers: undefined },
+    was: { ...now.was, roles, hidden: item.hidden, theirs: false },
+    tried: { ...now.tried, seers: [] }
   };
 }
 
@@ -2608,7 +2634,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   function tellUnsent(press: Press, open: ChannelDraft, fields: readonly ChannelField[]) {
-    for (const field of fields) press.unsent(field, NO_POWER);
+    const now = roomNow(room);
+    const item = channelOf(now.channels, open);
+    const isOver = fields.includes('seers') && item !== undefined && isWaitOver(open, now, item);
+    for (const field of fields) press.unsent(field, isOver && field === 'seers' ? NO_ROLE : NO_POWER);
+    if (isOver) inOpening(open)((one) => withoutWait(one, now));
     const here = roomFollowed(server);
     if (fields.length > 0 && here && !channelOf(here.channels, open)) endsGone(press, open);
   }
