@@ -8155,6 +8155,48 @@ for (const [how, answer] of NO_ANSWER)
       assert.equal(keys.save!.dirty, false)
     })
 
+const shownAgainLost = async () => {
+  const second = await secondAtOnce()
+  lost = [/^PUT .*\/channels\/\w+$/, () => says(502, { error: 'no answer here' })]
+  second.go()
+  await pass(12_000)
+  await nameAndSave('news')
+  await pass(12_000)
+  lost = null
+  assert.deepEqual([...new Set(windowSent().map(({ name }) => name))], ['news'])
+  if (has('channel-name')) await press('channel-cancel')
+  puts.length = 0
+}
+
+test('settings: a name saved again without an answer while the page shows it is no reason to send the next name somebody else gave', async () => {
+  await shownAgainLost()
+  await heardRenamed('news', 'second')
+  await heardRenamed('second', 'garden')
+  await press('channel-open-garden')
+  type('channel-name', 'other')
+  type('channel-name', 'garden')
+  assert.equal(keys.save!.dirty, false)
+  await pickAndSave('channel-cooldown-30')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name')], [['garden/cooldown 30'], false])
+})
+
+test('settings: an older rename that may still land is found after the group got a new name', async () => {
+  await openOne()
+  type('channel-name', 'second')
+  await saveLost('one', noLink)
+  await pass(12_000)
+  await press('channel-cancel')
+  room = { ...room, title: 'pond', slug: 'pond-1' } as never
+  heard({ what: 'title', title: 'pond', renamed_at: 1, slug: 'pond-1' })
+  await pass(300)
+  await press('channel-open-one')
+  windowSent()
+  await nameAndSave('one')
+  await pass(1000)
+  assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name')], [['one'], false])
+})
+
 test('settings: a rename without an answer that the page showed since is no reason to send the next name somebody else gave', async () => {
   await openOne()
   type('channel-name', 'news')
