@@ -4577,6 +4577,29 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([darkForm(), inWindow()], [DARK, PICKS])
     })
 
+  for (const when of ['before the break', 'while the repeat is out'])
+    test(`the last role taken off gets the line of a lost save and is sent again when the page shows the channel as hidden ${when} while that role is still on it, saved by ${by}`, async () => {
+      await leftDark('her')
+      slow = /^PUT /
+      await save()
+      const seen = () => elsewhere({ roles: ['blue'], hidden: true })
+      if (when === 'before the break') await seen()
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      if (when !== 'before the break') await seen()
+      lost = [/^PUT /, noLink]
+      await answerAll()
+      lost = null
+      slow = null
+      assert.deepEqual([allLit(), inWindow()], [[false, false, false, false], lostBefore])
+      parts.length = 0
+      puts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts().length, parts[0]], [1, { add: [], remove: ['blue'] }])
+    })
+
   const addStillOut = async (hidden = true) => {
     withThree({ roles: ['red', 'blue'] })
     await openOne()
