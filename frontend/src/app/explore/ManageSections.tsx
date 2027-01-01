@@ -3761,7 +3761,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
     const yields = !aside && !unsure && !isRefused('seers') && !carried('seers') && yieldsToOlder(open, live, item);
-    const isLost = before.some((one) => !sameOpening(one, open) && one.picked?.seers && seersPicked(one) !== 'hidden' && seersPicked(one) !== seersPicked(open) && isNotHeld([seersPicked(one)], one.was.roles, live, item));
+    const isLost = before.some((one, i) => (pressed[i]?.n ?? Infinity) > (storedParts.get(lineOf(open))?.seers?.n ?? -1) && !sameOpening(one, open) && one.picked?.seers && seersPicked(one) !== 'hidden' && seersPicked(one) !== seersPicked(open) && isNotHeld([seersPicked(one)], one.was.roles, live, item));
     const leavesOlder = owed.seers === undefined && yields && (isLost || isNotHeld(doubts, doubtsWas, live, item) || mayStillArrive(open, live, item));
     const answered = owed.seers === undefined && yields && !leavesOlder && isAnswered(open, live, item);
     last.current = null;

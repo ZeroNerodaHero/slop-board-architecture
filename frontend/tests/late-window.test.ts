@@ -17867,6 +17867,31 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         })
   }
 }
+for (const atOnce of [false, true])
+  for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const named of [false, true])
+    test(`settings: a red stored before the name beside it ${atOnce ? 'breaks and everything left is sent at once' : 'is stored'} is not told once she picks everyone${named ? ' with a cooldown' : ''} in the form opened again, saved by ${by}`, async () => {
+      byOther({ hidden: true })
+      await openOne()
+      slow = PUT_ONE
+      type('channel-name', 'news')
+      await pickAndSave('channel-role-red')
+      await pass(300)
+      assert.equal(waits.length, 1)
+      await elsewhere({ roles: ['red'], hidden: false })
+      await pickAndSave('channel-role-red')
+      await press('channel-cancel')
+      await elsewhere({ roles: [], hidden: false })
+      await press('channel-open-one')
+      await press('channel-role-blue')
+      await press('channel-seers-everyone')
+      if (named) await press('channel-cooldown-15')
+      await save()
+      if (atOnce) breaksOnce()
+      await answerAll()
+      await pass(1000)
+      assert.deepEqual([stage.shown, inWindow(), puts.filter((put) => put.includes('/roles'))], [[], '', ['one/roles ["red"]']])
+    })
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
