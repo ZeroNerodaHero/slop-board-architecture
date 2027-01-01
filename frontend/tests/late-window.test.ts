@@ -17931,6 +17931,27 @@ for (const atOnce of [false, true])
       assert.deepEqual([stage.shown, inWindow(), puts.filter((put) => put.includes('/roles'))], [[], '', ['one/roles ["red"]']])
     })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const closes of [false, true])
+    test(`settings: a name saved before cancel and refused is not told when the old one was typed back and saved by ${by}${closes ? ', settings closed' : ''}`, async () => {
+      const held = await carriedAtOnce(() => nameAndSave('news'), () => pickAndSave('channel-cooldown-30'))
+      type('channel-name', 'second')
+      type('channel-name', 'one')
+      await press('channel-cooldown-60')
+      await save()
+      if (closes) await shut()
+      let refused = 0
+      lost = [PUT_ONE, () => {
+        lost = null
+        refused += 1
+        return says(409, { error: 'name taken' })
+      }]
+      await goAll(held, 12_000)
+      lost = null
+      assert.equal(refused, 1)
+      assert.deepEqual([puts.includes('one/cooldown 60') || puts, stage.shown, closes ? '' : inWindow()], [true, [], ''])
+    })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
