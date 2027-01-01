@@ -8507,6 +8507,47 @@ const secondAtOnce = async () => {
   return waits.splice(0)[0]!
 }
 
+for (const [what, pick] of [['cooldown', 'channel-cooldown-30'], ['role', 'channel-role-red']] as const)
+  for (const byKey of [false, true])
+    test(`settings: the old name typed back in the form opened again is stored over a rename that waited behind the ${what} of its own save${byKey ? ', by key' : ''}`, async () => {
+      await openOne()
+      slow = /^PUT .*\/(cooldown|roles)$/
+      type('channel-name', 'news')
+      await press(pick)
+      await submit('channel-name')
+      const [part] = waits.splice(0)
+      await press('channel-cancel')
+      await press('channel-open-one')
+      type('channel-name', 'on')
+      type('channel-name', 'one')
+      assert.equal(keys.save!.dirty, true)
+      await (byKey ? saveKey() : submit('channel-name'))
+      assert.deepEqual(windowSent(), [])
+      slow = null
+      part!.go()
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow(), has('channel-name')], [['news', 'one'], [], '', byKey])
+    })
+
+test('settings: a name only touched is not sent when the rename that waited behind a cooldown was refused', async () => {
+  await openOne()
+  slow = /^PUT .*\/cooldown$/
+  type('channel-name', 'news')
+  await press('channel-cooldown-30')
+  await submit('channel-name')
+  const [part] = waits.splice(0)
+  await press('channel-cancel')
+  await press('channel-open-one')
+  type('channel-name', 'on')
+  type('channel-name', 'one')
+  await submit('channel-name')
+  slow = null
+  lost = refusesOnce(409)
+  part!.go()
+  await pass(1000)
+  assert.deepEqual(windowSent().map(({ name }) => name), ['news'])
+})
+
 for (const when of ['while that one is out', 'after that one got no answer'] as const)
   test(`settings: the first name saved again ${when} is sent though the page shows it, when the second was sent at once`, async () => {
     const second = await secondAtOnce()

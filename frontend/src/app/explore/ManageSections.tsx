@@ -78,7 +78,7 @@ import { inTurn, pressedNow, pressedOn, type Turn } from '@/infra/in-turn';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
-import { forgetDoubt, mayStillLand, ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
+import { forgetDoubt, mayStillCome, mayStillLand, ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
@@ -1713,7 +1713,8 @@ const nameAt = (room: GroupRoom, { uid, from }: ChannelDraft): string[] => [room
 
 function nameOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number): boolean {
   const name = cleanName(open.name);
-  return name !== item.name || (open.typed === true && mayStillLand(nameAt(room, open), 'name', name, n));
+  const at = nameAt(room, open);
+  return name !== item.name || (open.typed === true && (n === undefined ? mayStillCome(at, 'name', name) : mayStillLand(at, 'name', name, n)));
 }
 
 function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number): Part[] {
@@ -2250,7 +2251,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
     ).finally(called.stop);
     const ended = savesOut(key);
-    if (ended && nameOwed(held, room, draftItem)) ownPress(nameAt(room, held), 'name', pressed, ended);
+    if (ended && nameOwed(held, room, draftItem)) ownPress(nameAt(room, held), 'name', cleanName(held.name), pressed, ended);
   }
 
   const mayStillArrive = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean =>
@@ -2745,7 +2746,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
 
   const typedName = (open: ChannelDraft, name: string) => {
     const isMeant = name !== open.from || saving?.draft.opening === open.opening || renamedIn.current.has(open.opening);
-    return { name, typed: isMeant || mayStillLand(nameAt(room, open), 'name', cleanName(name)), nameTouched: !isMeant };
+    return { name, typed: isMeant || mayStillCome(nameAt(room, open), 'name', cleanName(name)), nameTouched: !isMeant };
   };
 
   const keyOf = (name: string) => byName.get(name)?.uid ?? name;
