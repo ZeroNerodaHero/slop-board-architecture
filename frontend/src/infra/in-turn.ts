@@ -60,9 +60,9 @@ export function lastHeld<P>(key: string): P | undefined {
   return last?.holds?.() as P | undefined;
 }
 
-export function allHeld<P>(key: string): { held: P; n: number }[] {
+export function allHeld<P>(key: string, untold = false): { held: P; n: number }[] {
   const line = lines.get(key);
-  const all = [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press ? [...(press.before ?? []), press] : []));
+  const all = [...(untold ? (line?.untold ?? []) : []), line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press ? [...(press.before ?? []), press] : []));
   return all.flatMap(({ holds, pressed }, i) => (holds && all.findIndex((one) => one.pressed === pressed) === i ? [{ held: holds() as P, n: pressed.n }] : []));
 }
 

@@ -18185,6 +18185,40 @@ test('settings: a role and a cooldown stored by saves sent at once leave nothing
   assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-15', 'cooldown-30'), keys.save!.dirty, inWindow()], [[false, true, true, false], false, ''])
 })
 
+for (const [how, taps] of [['put back', ['channel-cooldown-30', 'channel-cooldown-0']], ['left alone', []]] as const)
+  test(`settings: a cooldown from before cancel that broke once is lit in the form opened again, ${how} there, and the last one pressed is what is sent`, async () => {
+    const next = async (ms = 300) => {
+      waits.splice(0, 1)[0]!.go()
+      await pass(ms)
+    }
+    const again = async () => {
+      await press('channel-cancel')
+      await press('channel-open-one')
+    }
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-cooldown-15')
+    breaksOnce()
+    await next()
+    await again()
+    await pickAndSave('channel-role-red')
+    breaksOnce()
+    await next()
+    await again()
+    assert.deepEqual([lit('cooldown-0', 'cooldown-15', 'role-red'), keys.save!.dirty], [[false, true, true], false])
+    for (const id of taps) await press(id)
+    await nameAndSave('news')
+    lost = [/^PUT /, () => says(502, { error: 'no answer here' })]
+    await next()
+    while (waits.length > 1) await next()
+    lost = null
+    breaksOnce()
+    puts.length = 0
+    await answeredInOrder()
+    await pass(1000)
+    assert.deepEqual([[...new Set(puts.filter((put) => put.includes('cooldown')))], stage.shown, has('channel-name')], [[taps.length > 0 ? 'one/cooldown 0' : 'one/cooldown 15'], [], true])
+  })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')

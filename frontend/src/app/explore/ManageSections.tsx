@@ -2941,7 +2941,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function carriedFor(key: string, item: Channel, room: GroupRoom, by?: number) {
     const kept = keptIds(room, item);
-    const presses = allHeld<ChannelDraft>(key).filter(({ held }) => held.opening !== by);
+    const presses = allHeld<ChannelDraft>(key, true).filter(({ held }) => held.opening !== by);
     const stored = storedParts.get(key);
     const held = presses.map(({ held: one, n }) => ({ ...withAnswered(withGiven(withStood(afterStored(one, n, stored?.seers)), room, item), n, item), refused: [...(leftParts.get(one) ?? []), ...[...refusedOf(one)].flatMap(([field, err]) => (field === 'cooldown' && isOutOfRange(err) ? [] : field)), ...(isTakenBack(key, n, room, item) ? ['seers' as const] : [])] }));
     const numbers = presses.map(({ n }) => n);
