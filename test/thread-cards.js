@@ -178,7 +178,7 @@ const besideHide = (page) =>
       };
       const [title, site, domain] = ['title', 'site', 'domain'].map((part) => el.querySelector(`[data-embed-${part}]`));
       const hide = el.querySelector('[data-embed-hide]');
-      return { whole, hide: hide && edges(hide.getBoundingClientRect()), pad: getComputedStyle(title).paddingRight, domain: edges(domain.getBoundingClientRect()), taken: [...seen(title), edges(site.getBoundingClientRect()), ...seen(domain)] };
+      return { whole, hide: hide && edges(hide.getBoundingClientRect()), pad: getComputedStyle(title).paddingRight, domain: edges(domain.getBoundingClientRect()), taken: [...seen(title), edges(site.getBoundingClientRect()), edges(domain.getBoundingClientRect())] };
     })
   );
 
@@ -199,7 +199,11 @@ const addresses = (page) =>
       const name = chip.lastElementChild;
       const range = document.createRange();
       range.selectNodeContents(name);
-      const dots = domain.querySelector('[aria-hidden]');
+      const dots = domain.querySelector('[data-site-cut]');
+      const last = domain.querySelector('[data-site-end]');
+      const cut = Boolean(dots) && dots.getBoundingClientRect().width > 0.1;
+      const end = part(Math.max(0, text.length - 'evil.example'.length));
+      const drawn = last && edges(last.getBoundingClientRect());
       getSelection().selectAllChildren(domain);
       const copied = getSelection().toString().trim();
       getSelection().removeAllRanges();
@@ -209,7 +213,9 @@ const addresses = (page) =>
         room: edge - chip.getBoundingClientRect().left,
         box: edges(domain.getBoundingClientRect()),
         whole: part(0),
-        end: part(Math.max(0, text.length - 'evil.example'.length)),
+        end: cut ? { left: drawn.right - end.width, right: drawn.right } : end,
+        cut,
+        drawn: last?.dataset.siteEnd,
         chip: edges(chip.getBoundingClientRect()),
         icon: edges(chip.querySelector('svg').getBoundingClientRect()),
         name: { box: edges(name.getBoundingClientRect()), text: edges(range.getBoundingClientRect()) },
@@ -239,13 +245,12 @@ for (const width of [1440, 390, 320])
         expect(Math.abs(one.end.right - one.edge) < 0.6, say('the address left its right edge'));
         expect(one.words === host && (width < 768 || one.copied === host), say('the address reads as other words'));
         expect(one.icon.width >= 11.9 && one.icon.left >= one.chip.left && one.icon.right <= one.chip.right, say('the globe is cut'));
-        const shown = one.dots && one.dots.top < one.box.bottom - 1 && one.dots.bottom > one.box.top + 1;
         if (tight) continue;
         if (cut) {
-          expect(shown && Math.abs(one.dots.top - one.box.top) < 0.6 && Math.abs(one.dots.left - one.box.left) < 0.6, say('no dots stand before the cut address'));
+          expect(one.cut && one.drawn === host && Math.abs(one.dots.top - one.box.top) < 0.6 && Math.abs(one.dots.left - one.box.left) < 0.6, say('no dots stand before the cut address'));
           expect(one.name.box.width >= Math.min(20, one.name.text.width - 0.1), say('no letters of the name are left'));
         } else {
-          expect(one.whole.left >= one.box.left - 0.1 && !shown, say('a short address is cut'));
+          expect(one.whole.left >= one.box.left - 0.1 && !one.cut, say('a short address is cut'));
           if (narrow) expect(one.name.box.width > 20 && one.box.left - one.chip.right < 8.6, say('the name lost more room than it had to'));
           else expect(one.name.box.width >= one.name.text.width - 0.1 && one.chip.right < one.box.left, say('a name with room is cut'));
         }
@@ -398,9 +403,10 @@ for (const width of [1440, 390]) {
 
 const lines = (page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll('[data-embed-domain]')].map((box) => {
+    [...document.querySelectorAll('[data-embed-domain]')].map((domain) => {
       const edges = (el) => (({ left, top, right, bottom, width, height }) => ({ left, top, right, bottom, width, height }))(el.getBoundingClientRect());
-      return { box: edges(box), words: edges(box.querySelector(':scope > :not([aria-hidden])') ?? box), dots: edges(box.querySelector('[aria-hidden]') ?? box), cut: box.scrollWidth > box.clientWidth, font: getComputedStyle(box).fontSize };
+      const box = domain.querySelector('[data-site-address]');
+      return { box: edges(box), words: edges(box.lastElementChild), dots: edges(box.querySelector('[data-site-cut]')) };
     })
   );
 
@@ -409,9 +415,11 @@ const wholeLines = (all, high) => {
   for (const [i, one] of all.entries()) {
     const say = (what) => `card ${i + 1}: ${what} ${JSON.stringify(one)}`;
     expect(one.words.height >= high, say('the line is not as high as this case needs'));
-    expect(Math.abs(one.words.top - one.box.top) < 0.6 && one.words.bottom <= one.box.bottom + 0.6, say('the lower part of the address is cut'));
-    if (ADDRESSES[i].cut) expect(Math.abs(one.dots.top - one.box.top) < 0.6 && Math.abs(one.dots.height - one.words.height) < 0.6, say('the dots stand in another line'));
-    else expect(one.dots.bottom <= one.box.top + 0.6, say('dots show beside a whole address'));
+    expect(one.box.height >= one.words.height - 0.1, say('the lower part of the address is cut'));
+    if (ADDRESSES[i].cut) {
+      expect(Math.abs(one.dots.top - one.box.top) < 0.6 && one.dots.height >= one.words.height - 0.1, say('the dots stand in another line'));
+      expect(one.words.top >= one.box.bottom - 0.1, say('the uncut address shows under the dots'));
+    } else expect(Math.abs(one.words.top - one.box.top) < 0.6 && one.dots.width < 0.1, say('a whole address left its line'));
   }
 };
 

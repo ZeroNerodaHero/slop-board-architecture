@@ -29,7 +29,7 @@ const paged = (items) => ({ items, next_cursor: null, total: items.length });
 const person = (name) => ({ name, bio: 'a few words', verified: true, avatar: null, presence: 'online', followed_at: '2026-12-01T00:00:00Z', mutual: true });
 const links = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: 'example' }] };
 
-function answer(p, passkeys) {
+function answer(p, passkeys, socials) {
   if (p === '/api/me') return { id: UID, name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   if (p === '/api/groups') return groups;
   if (p === '/api/explore') return { yours: groups, discover: [], groups_per_owner: 3 };
@@ -53,11 +53,11 @@ function answer(p, passkeys) {
   if (p === '/api/dms' || p === '/api/search') return [];
   if (p === '/api/news') return { posts: [] };
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
-  if (/^\/api\/users\/\w+$/.test(p)) return { ...person(p.split('/').pop()), followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: links };
+  if (/^\/api\/users\/\w+$/.test(p)) return { ...person(p.split('/').pop()), followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials };
   return undefined;
 }
 
-async function open(browser, { width, height = 844, text = 100, shape = 'bubble', theme = 'dark', manage = false, custom = false, touch = false }) {
+async function open(browser, { width, height = 844, text = 100, shape = 'bubble', theme = 'dark', manage = false, custom = false, touch = false, socials = links }) {
   const phone = width < 768 || touch;
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: theme === 'light' ? 'light' : 'dark' });
   await context.addInitScript(
@@ -80,7 +80,7 @@ async function open(browser, { width, height = 844, text = 100, shape = 'bubble'
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
-    const body = answer(new URL(route.request().url()).pathname, true);
+    const body = answer(new URL(route.request().url()).pathname, true, socials);
     return route.fulfill({ status: body === undefined ? 404 : 200, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
   const page = await context.newPage();
