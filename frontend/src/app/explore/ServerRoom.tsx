@@ -139,8 +139,11 @@ import {
   noticeClosed,
   namesUp,
   NO_NAMES,
+  hushed,
+  lateParts,
   noticeOf,
   pressedAgain,
+  openFirst,
   NOTHING_TOLD,
   type OpenForm,
   type PressError,
@@ -157,11 +160,12 @@ import {
   withErrorInForm,
   withFormChanged,
   withoutGone,
+  withoutLanded,
   withoutOwn,
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, lateOf, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { inTurn } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -2342,7 +2346,10 @@ function ManageDialog({
   }
 
   const tell: Tell = (next) => {
-    if (next === null) return setTold((now) => pressedAgain(now, form.current));
+    if (next === null) {
+      const open = form.current;
+      return setTold((now) => hushed(now, open));
+    }
     if (next.over) return setTold((now) => (next.whats.length === 0 ? withoutOwn(now, next.of ?? {}, form.current) : withoutUnsaved(now, next, phone)));
     if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const open = form.current;
@@ -2356,6 +2363,8 @@ function ManageDialog({
     if (!heldBack) heardOf(kind)();
   };
 
+  const stillTold = withoutLanded(told, phone);
+  if (stillTold !== told) setTold(stillTold);
   const titles = channelTitles(room);
   const named = toldNow(told, titles);
   const shown = inPlace(named, openForm);
@@ -2380,7 +2389,7 @@ function ManageDialog({
   );
   const waits = useAtomValue(frontAtom) !== null && phone;
   const notice = waits ? NOTHING_TOLD.line : noticeOf(told, phone);
-  const unsavedUp = notice.error ? null : notice.unsaved;
+  const unsavedUp = notice.error ? null : openFirst(notice.unsaved, told.toldOver ?? null);
   const names = useNamesUp(unsavedUp, undefined, titles);
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
   useLayoutEffect(() => {
@@ -2442,10 +2451,7 @@ function ManageDialog({
       }}
       onClose={(event) => {
         if (event.target !== event.currentTarget) return;
-        for (const unsaved of [told.line.unsaved, told.form?.unsaved]) {
-          const late = unsaved && lateOf(unsaved);
-          if (late) onUnsaved(late);
-        }
+        for (const late of lateParts(named)) onUnsaved(late);
         onClose();
       }}
       className={cn(
