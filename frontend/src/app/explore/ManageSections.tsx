@@ -1514,6 +1514,7 @@ interface ChannelDraft {
   savedAll?: number;
   tapped?: boolean;
   sentOver?: string[];
+  addsIn?: Record<string, string[]>;
   instead?: Instead;
   lostPick?: boolean;
   behindOwn?: boolean;
@@ -1815,14 +1816,23 @@ function withKept(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   };
 }
 
+function withAddsIn(before: ChannelDraft, next: ChannelDraft, adds: string[]): ChannelDraft {
+  const fresh = next.tried.seers.filter((word) => !before.tried.seers.includes(word));
+  if (fresh.length === 0) return next;
+  const known = before.tried.seers.length > 0 ? before.addsIn : undefined;
+  return { ...next, addsIn: { ...known, ...Object.fromEntries(fresh.map((word) => [word, idsIn(word).filter((id) => adds.includes(id))])) } };
+}
+
 function withoutWait(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
   const isHere = (id: string) => room.roles.some((role) => role.id === id);
+  const addedIn = (word: string) => now.addsIn?.[word] ?? Object.values(now.addsIn ?? {}).flat();
+  const isSpent = (word: string) => idsIn(word).some((id) => !isHere(id) && addedIn(word).includes(id));
+  if (item && !isResting(now) && now.tried.seers.some(isSpent)) return { ...now, tried: { ...now.tried, seers: now.tried.seers.filter((word) => !isSpent(word)) } };
   if (!item || !isResting(now) || now.roles.every(isHere)) return now;
   if (!isWaitOver(now, room, item)) {
     const here = (ids?: string[]) => ids?.filter(isHere);
     const roles = now.roles.filter(isHere);
-    const isSpent = (word: string) => idsIn(word).some((id) => !isHere(id) && now.roles.includes(id) && !now.was.roles.includes(id));
     const seers = now.tried.seers.flatMap((word) => {
       const left = isSpent(word) ? [] : idsIn(word).filter(isHere);
       return idsIn(word).length === 0 ? [word] : left.length > 0 ? [seersWord(left)] : [];
@@ -3352,10 +3362,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const stored = channelOf(roomNow(room).channels, now);
       return now.picked?.seers === true && !open.picked?.seers && !(now.opened && now.roles.length === 0) && !(stored && seersPicked(now) === seersWord(keptIds(roomNow(room), stored), stored.hidden));
     };
+    const noted = (edit: (now: ChannelDraft) => ChannelDraft) => (now: ChannelDraft): ChannelDraft => withAddsIn(now, edit(now), [...(seers?.change?.add ?? []), ...takenAgain()]);
     const withLater = (now: ChannelDraft) => renewed(withPickOverAll({ ...now, saved: true }, roomNow(room)), roomNow(room));
     if (ends.some((end) => end.status === 'rejected')) {
       const isStored = (field: ChannelField) => isSent(field) && (field === 'seers' ? seersEnd : cooldownEnd).status === 'fulfilled' && !left.includes(field);
-      inOpen((draft) => {
+      inOpen(noted((draft) => {
         const now = withEarlier({ ...draft, saved: draft.saved || isStored('cooldown') || isStored('seers') }, (field) => field !== 'name' && carried(field) && isStored(field));
         const next =
           cooldown === undefined
@@ -3430,7 +3441,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           return { ...next, tried: withPage(page), sentOver: overOf(next), roles: lit, rests: lit, lent: [...lentBeside(page), ...again.filter((id) => !page.includes(id))], given: page.filter((id) => !again.includes(id)), touched: undefined, was: { ...next.was, roles: page.filter((id) => !again.includes(id)), hidden: false, theirs: false } };
         }
         return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
-      });
+      }));
       inOpen(withName);
       if (asks && open.picked?.seers) showKept(open);
       if (orders) showTheirs(open);
@@ -3518,7 +3529,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         return await sent;
       } catch (err) {
         noteEnd(out, err);
-        if (!refusedForSure(err)) inOpen((now) => lost({ ...now, tried: add(now.tried) }));
+        if (!refusedForSure(err)) inOpen((now) => withAddsIn(now, lost({ ...now, tried: add(now.tried) }), list?.change?.add ?? []));
         if (answered === 'seers') noteUnanswered(open, err);
         listLost ||= answered === 'seers' && !refusedForSure(err) && !(err instanceof Overtaken);
         if (list) noteLost(open, err, turn, list);
