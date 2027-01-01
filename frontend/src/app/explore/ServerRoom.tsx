@@ -150,6 +150,7 @@ import {
   tellPageError,
   withError,
   withErrorInForm,
+  withFormChanged,
   withoutOwn,
   withoutUnsaved,
   withUnsaved
@@ -2337,8 +2338,10 @@ function ManageDialog({
   const formText = [shown.errorInForm?.error.why, inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text].filter(Boolean).join(', ');
   const isInFormAlone = formText !== '' && lineText === '';
   const keepForm = useCallback((next: OpenForm | null) => {
+    const was = form.current;
     form.current = next;
     setOpenForm(next);
+    setTold((now) => withFormChanged(now, was, next));
   }, []);
   const lineIn = (longest: string) => (
     <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={(shown.form ?? shown.errorInForm)?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>

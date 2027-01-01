@@ -15447,6 +15447,36 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.deepEqual([parts.slice(n).some((one) => one?.[mirror ? 'remove' : 'add'].includes(mirror ? 'blue' : 'red')), inWindow()], [false, ''])
       })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const [refused, pick] of [['a cooldown', () => press('channel-cooldown-30')], ['a name', () => void type('channel-name', 'news')]] as const)
+    for (const told of ['with no form open', "over another channel's form"] as const)
+      test(`settings: ${refused} refused ${told} is spoken once, and not again when the form of its channel is opened and cancelled, saved by ${by}`, async () => {
+        const look = () => [inWindow().startsWith('#one '), isSpoken('group-manage-error')]
+        await openOne()
+        slow = /^PUT /
+        await pick()
+        await save()
+        await press('channel-cancel')
+        if (told !== 'with no form open') await press('channel-open-two')
+        lost = [/^PUT /, () => says(403, { error: 'not allowed' })]
+        await answeredInOrder()
+        await pass(1000)
+        assert.deepEqual(look(), [true, true])
+        if (told !== 'with no form open') await press('channel-cancel')
+        await press('channel-open-one')
+        assert.deepEqual(look(), [false, false])
+        await press('channel-cancel')
+        assert.deepEqual(look(), [true, false])
+        await press('channel-open-two')
+        slow = /^PUT /
+        await press('channel-cooldown-60')
+        await save()
+        if (has('channel-name')) await press('channel-cancel')
+        await answeredInOrder()
+        await pass(1000)
+        assert.deepEqual(look(), [true, true])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
