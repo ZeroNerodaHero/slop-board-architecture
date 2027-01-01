@@ -4027,8 +4027,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                           if (isHome) return;
                           const kept = keptTo(room, name).length > 0;
                           const isOutOther = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'everyone';
+                          const isSure = isOpenToAll(room, item) && !open.staysOn && !open.closed && !open.hid && !open.hidSince && open.was.roles.length === 0 && open.tried.seers.length === 0 && !open.lent && !open.forAll && lostAdds(open).length === 0 && saving?.draft.opening !== open.opening;
+                          if (isSure && !open.picked?.seers && everyone) return setDraft({ ...open, cleared: (open.cleared ?? 0) + 1 });
                           const isNewer = open.was.roles.length === 0 && (open.heardAll || open.tried.seers.length > 0 || saving?.draft.opening === open.opening) && kept;
-                          const pressed = pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room) || isNewer, unhides: item.hidden || (open.was.hidden && kept) });
+                          const pressed = pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room) || isNewer || (isSure && open.roles.length > 0) || (open.forAll && everyone), unhides: item.hidden || (open.was.hidden && kept) });
                           setDraft(open.heardAll && !isOutOther && isOpenToAll(room, item) && open.tried.seers.length === 0 ? withEveryone(pressed) : pressed);
                         }}
                       >
