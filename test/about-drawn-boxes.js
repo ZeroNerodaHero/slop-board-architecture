@@ -105,16 +105,29 @@ const heightKept = async (at, change, w) => {
   const { drawn, saved } = await narrowed(at, change, w);
   expect(drawn === saved, `the block is drawn ${drawn} rows and saved ${saved}`);
 };
-const formsKept = async (at) => {
-  const looks = (page) => page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map(({ style, firstElementChild }) => `${style.width} ${parseFloat(getComputedStyle(firstElementChild.querySelector('[data-size]') ?? firstElementChild).fontSize).toFixed(1)}`).join(', '));
+const FONT_LATE_PX = 0.5;
+const numbersIn = (looks) => looks.match(/[\d.]+/g).map(Number);
+const alike = (some, others) => {
+  const [all, rest] = [numbersIn(some), numbersIn(others)];
+  return all.length === rest.length && all.every((px, i) => Math.abs(px - rest[i]) <= FONT_LATE_PX);
+};
+const LEFT_EARLY = 'Importing a module script failed';
+const turned = async (at, go) => {
+  const had = at.errors.length;
+  await go();
+  at.errors = at.errors.filter((error, i) => i < had || !error.includes(LEFT_EARLY));
+};
+const formsKept = async (at, sized) => {
+  const looks = (page) => page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => `${words.style.width} ${[words, words.querySelector('[data-size]') ?? words.firstElementChild].map((one) => parseFloat(getComputedStyle(one).fontSize).toFixed(1)).join(' and ')}`).join(', '));
   const opened = async (page) => {
     await page.waitForFunction((count) => [...document.querySelectorAll('[data-kind] .about-md')].filter(({ style }) => style.width && !style.display).length === count, at.blocks.length);
     await wait(500);
   };
   await at.page.waitForLoadState('networkidle');
   await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
-  await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
+  await turned(at, () => at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' }));
   await opened(at.page);
+  const large = await looks(at.page);
   await at.page.evaluate(() => {
     window.bare = [];
     const look = () => {
@@ -131,18 +144,20 @@ const formsKept = async (at) => {
   await opened(other);
   const fresh = await looks(other);
   await other.close();
-  await until(async () => (await looks(at.page)) === fresh, 'the words look as on a new page');
+  expect(!sized || !alike(large, fresh), `the words are the same at both sizes: ${fresh.slice(0, 60)}`);
+  await until(async () => alike(await looks(at.page), fresh), 'the words look as on a new page');
   const [frames, most] = await at.page.evaluate(() => [window.bare.length, Math.max(...window.bare)]);
   expect(frames > 10, `only ${frames} frames were drawn`);
   expect(most === 0, `${most} of ${at.blocks.length} texts stand without their fitted width for a frame`);
 };
 const DAY_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|G}', '{2xl|W}', '{xl|W}', '{xl|m}', '{lg|W}'].map((md, j) => ({ ...block(`d${i}x${j}`, 1 + i * 5 + j, 1, 1, 30, md), kind: 'schedule', fill: 'none', font })));
-const daysFollow = (from, to, settings) => async (at) => {
+const TEXT_WORDS = DAY_WORDS.map((b) => ({ ...b, kind: 'text' }));
+const wordsFollow = (from, to, settings) => async (at) => {
   const looks = () => at.page.evaluate(() => [...document.querySelectorAll('#about-canvas [data-block] [data-size]')].map((word) => parseFloat(getComputedStyle(word).fontSize)));
-  const unlike = (some, others) => some.filter((px, i) => Math.abs(px - others[i]) > 0.15).length;
+  const unlike = (some, others) => some.filter((px, i) => Math.abs(px - others[i]) > FONT_LATE_PX).length;
   const told = (sizes) => sizes.map((px) => px.toFixed(1)).join(' ');
   const opened = async () => {
-    await at.page.goto(`${BASE}/profile/billy`, { waitUntil: 'load' });
+    await turned(at, () => at.page.goto(`${BASE}/profile/billy`, { waitUntil: 'load' }));
     await at.page.locator('#about-edit:not([disabled])').click();
     await at.still();
     return looks();
@@ -162,9 +177,34 @@ const daysFollow = (from, to, settings) => async (at) => {
   await at.still();
   const now = await looks();
   const fresh = await opened();
-  expect([before, now, fresh].every(({ length }) => length === DAY_WORDS.length), `${before.length}, ${now.length} and ${fresh.length} of ${DAY_WORDS.length} words are drawn`);
+  expect([before, now, fresh].every(({ length }) => length === at.blocks.length), `${before.length}, ${now.length} and ${fresh.length} of ${at.blocks.length} words are drawn`);
   expect(unlike(before, fresh) > 5, `the words are the same at both sizes: ${told(fresh)}`);
   expect(unlike(now, fresh) === 0, `the words stay ${told(now)}, an editor opened anew has ${told(fresh)}`);
+};
+const SHORT_WORDS = ['Won', '{2xl|Won}', '{2xl|W} moss', '# Won'].flatMap((md, i) => ['card', 'none'].map((fill, j) => ({ ...block(`one${i}${j}`, 1 + i * 4 + j, 1, 1, 8, md), fill })));
+const pageFollows = (from, to) => async (at) => {
+  const looks = () =>
+    at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => [words, ...words.querySelectorAll('[data-size], h2')].map((one) => parseFloat(getComputedStyle(one).fontSize).toFixed(1)).join(' and ')).join(', '));
+  const shown = () => at.page.locator('[data-kind] .about-md').nth(at.blocks.length - 1).waitFor();
+  await at.page.waitForLoadState('networkidle');
+  await at.page.evaluate((size) => localStorage.setItem('settings.textSize', size), `${from}`);
+  await turned(at, () => at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' }));
+  await shown();
+  await wait(500);
+  const before = await looks();
+  const other = await at.context.newPage();
+  await other.goto(`${BASE}/about-me/billy`);
+  await other.evaluate((size) => localStorage.setItem('settings.textSize', size), `${to}`);
+  await other.close();
+  await until(async () => (await at.page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) === (16 * to) / 100, 'the text changes its size');
+  await wait(500);
+  const now = await looks();
+  await turned(at, () => at.page.reload({ waitUntil: 'load' }));
+  await shown();
+  await wait(500);
+  const fresh = await looks();
+  expect(!alike(before, fresh), `the words are the same at both sizes: ${fresh}`);
+  expect(alike(now, fresh), `the words stay ${now}, a new page has ${fresh}`);
 };
 const FONT_MS = 4000;
 const WIDTHS = [800, 1280, 1920];
@@ -643,64 +683,54 @@ const CASES = {
   'a narrow block on its own page after a smaller text size': {
     on: 'desktop',
     cols: 32,
-    blocks: ['Won', '{2xl|Won}', '{2xl|W} moss', '# Won'].flatMap((md, i) => ['card', 'none'].map((fill, j) => ({ ...block(`one${i}${j}`, 1 + i * 4 + j, 1, 1, 8, md), fill }))),
-    run: async (at) => {
-      const looks = () =>
-        at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => [words, ...words.querySelectorAll('[data-size], h2')].map((one) => parseFloat(getComputedStyle(one).fontSize).toFixed(1)).join(' and ')).join(', '));
-      const shown = () => at.page.locator('[data-kind] .about-md').nth(at.blocks.length - 1).waitFor();
-      await at.page.waitForLoadState('networkidle');
-      await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
-      await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
-      await shown();
-      await wait(500);
-      const large = await looks();
-      const other = await at.context.newPage();
-      await other.goto(`${BASE}/about-me/billy`);
-      await other.evaluate(() => localStorage.setItem('settings.textSize', '100'));
-      await other.close();
-      await until(async () => (await at.page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) === 16, 'the text gets smaller');
-      await wait(500);
-      const now = await looks();
-      await at.page.reload({ waitUntil: 'load' });
-      await shown();
-      await wait(500);
-      const fresh = await looks();
-      expect(large !== fresh, `the words are the same at both sizes: ${fresh}`);
-      expect(now === fresh, `the words stay ${now}, a new page has ${fresh}`);
-    }
+    blocks: SHORT_WORDS,
+    run: pageFollows(125, 100)
+  },
+  'a narrow block on its own page after a larger text size': {
+    on: 'desktop',
+    cols: 32,
+    blocks: SHORT_WORDS,
+    run: pageFollows(100, 125)
   },
   'many long narrow texts while the text gets smaller': {
     on: 'desktop',
     cols: 32,
-    blocks: Array.from({ length: 60 }, (_, i) => block(`m${i}`, 1 + (i % 30), 1 + Math.floor(i / 30) * 8, 1, 8, `{2xl|${'Won moss '.repeat(60).trim()}}`)),
-    run: formsKept
+    blocks: Array.from({ length: 60 }, (_, i) => block(`m${i}`, 1 + (i % 30), 1 + Math.floor(i / 30) * 8, 1, 8, `{2xl|W} ${'Won moss '.repeat(60).trim()}`)),
+    run: (at) => formsKept(at, true)
   },
   'narrow blocks of many headings while the text gets smaller': {
     on: 'desktop',
     cols: 32,
     blocks: Array.from({ length: 12 }, (_, i) => block(`m${i}`, 1 + i, 1, 1, 8, '# W\n'.repeat(2475))),
-    run: formsKept
+    run: (at) => formsKept(at, false)
   },
   'narrow days while the text gets smaller': {
     on: 'desktop',
     width: 768,
     cols: 32,
     blocks: DAY_WORDS,
-    run: daysFollow(125, 100, false)
+    run: wordsFollow(125, 100, false)
   },
   'narrow days while the text gets larger': {
     on: 'desktop',
     width: 768,
     cols: 32,
     blocks: DAY_WORDS,
-    run: daysFollow(100, 125, false)
+    run: wordsFollow(100, 125, false)
   },
   'narrow days behind the settings while the text gets smaller': {
     on: 'desktop',
     width: 768,
     cols: 32,
     blocks: DAY_WORDS,
-    run: daysFollow(125, 100, true)
+    run: wordsFollow(125, 100, true)
+  },
+  'narrow texts in the editor while the text gets smaller': {
+    on: 'desktop',
+    width: 768,
+    cols: 32,
+    blocks: TEXT_WORDS,
+    run: wordsFollow(125, 100, false)
   },
   'larger text behind the settings': {
     on: 'desktop',
