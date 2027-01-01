@@ -1976,7 +1976,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(pressed[at[field] ?? pressed.length] ?? turn.pressed, field) });
     const name = owed.name;
     const cooldown = orders && !isVoice(item) ? owed.cooldown : undefined;
-    const seers = orders ? owed.seers : undefined;
+    const opens = asks && owed.seers?.roles.length === 0 && !owed.seers.change;
+    const seers = orders && !opens ? owed.seers : undefined;
     const isSent = (field: ChannelField) => (field === 'seers' ? seers : cooldown) !== undefined;
     const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : field === 'seers' && unsure && !orders));
     const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
