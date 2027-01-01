@@ -80,7 +80,7 @@ import {
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
-import { presses, shareRefusal } from '@/infra/atoms/group-presses';
+import { presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -1538,6 +1538,7 @@ function ChannelDialog({
     setRefused(null);
     const now = { uid: editing.uid, name: own?.name ?? base.name };
     const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
+    const hadWords = showsAny(server, now, edit);
     const same = sameAccount();
     const end = { saved: null as SavedChannel | null, errors: [] as unknown[] };
     const tries: Promise<unknown>[] = [];
@@ -1549,7 +1550,7 @@ function ChannelDialog({
         if (!same()) return;
         turn.leaving?.cut();
         const sentAgain = new Promise<void>((done) => turn.cut.addEventListener('abort', () => done(), { once: true }));
-        const ends = presses.editChannel(server, now, base, edit, turn).then(
+        const ends = presses.editChannel(server, now, base, edit, turn, hadWords).then(
           (saved) => {
             end.saved ??= saved;
             isStored();

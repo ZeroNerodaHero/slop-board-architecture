@@ -44,6 +44,17 @@ const inRoom =
     return seen ?? shown(server, looked(() => api.group(server, 1)).then(read));
   };
 
+type Edited = Pick<Channel, 'uid' | 'name'>;
+
+const editedOf = (room: GroupRoom, now: Edited, edit: Partial<Words>) => room.channels?.find((channel) => (now.uid ? channel.uid === now.uid : [edit.name, now.name].includes(channel.name)));
+const lacks = (channel: Channel | undefined, words: Partial<Words>, of: (keyof Words)[]) => of.filter((field) => channel?.[field] !== words[field]);
+
+export function showsAny(server: string, now: Edited, edit: Partial<Words>): boolean {
+  const here = roomHere(server);
+  const fields = Object.keys(edit) as (keyof Words)[];
+  return here !== null && lacks(editedOf(here, now, edit), edit, fields).length < fields.length;
+}
+
 const whether = (server: string, is: (room: GroupRoom) => boolean) => inRoom(server, (room) => (is(room) ? DONE : null));
 
 const isMember = (server: string, name: string): Promise<boolean> =>
@@ -247,17 +258,16 @@ export const presses = {
       send: () => api.createChannel(server, name, about, kind),
       look: inRoom(server, (room) => room.channels?.find((channel) => channel.name === name && channel.made_by === store.get(meAtom)) ?? null)
     }),
-  editChannel: (server: string, now: Pick<Channel, 'uid' | 'name'>, was: Words, edit: Partial<Words>, turn?: SaveTurn) => {
+  editChannel: (server: string, now: Edited, was: Words, edit: Partial<Words>, turn?: SaveTurn, hadWords = showsAny(server, now, edit)) => {
     const fields = (Object.keys(edit) as (keyof Words)[]).sort();
     const at = [server, now.uid ?? now.name];
     let missing: string[] = fields;
     const orOvertaken = turn && unlessOvertaken(at, fields, turn.pressed.n, true, () => missing);
-    const own = (room: GroupRoom) => room.channels?.find((channel) => (now.uid ? channel.uid === now.uid : [edit.name, now.name].includes(channel.name)));
+    const own = (room: GroupRoom) => editedOf(room, now, edit);
     const lastWords = () => {
       const last = fields.filter((field) => !turn || !storedSince(at, field, turn.pressed.n));
       return last.length > 0 ? last : fields;
     };
-    const lacks = (channel: Channel | undefined, words: Partial<Words>, of: (keyof Words)[]) => of.filter((field) => channel?.[field] !== words[field]);
     const saved = (room: GroupRoom) => (lacks(own(room), edit, lastWords()).length === 0 && own(room)) || null;
     const savedOrNot = (room: GroupRoom) => {
       const last = lastWords();
@@ -266,8 +276,6 @@ export const presses = {
       if (missing.length > 0) orUnknown(lacks(own(room), was, last).length < last.length);
       return missing.length === 0 ? own(room)! : null;
     };
-    const here = roomHere(server);
-    const hadWords = here !== null && lacks(own(here), edit, fields).length < fields.length;
     const parts = turn && Object.fromEntries(fields.map((field) => [field, pressedOn(turn.pressed, field)]));
     const save = async () => {
       const done = await editChannel(server, now.name, { ...edit, uid: now.uid }, turn !== undefined, turn && { ...turn, pressed: pressedOn(turn.pressed, 'name'), parts }, (send) =>

@@ -11,6 +11,7 @@ interface Out {
   ends: Promise<End>;
   queued?: boolean;
   cut?: AbortSignal;
+  isShown?: () => boolean;
 }
 
 interface Saves {
@@ -18,6 +19,7 @@ interface Saves {
   out: Set<Out>;
   last: Map<number, Out>;
   unknown: Set<number>;
+  unanswered: Map<number, () => boolean>;
 }
 
 type Numbers = { pressed: Pressed; parts?: Record<string, Pressed>; cut?: AbortSignal };
@@ -31,7 +33,7 @@ const keysOf = (at: string[]) => {
 };
 
 function noted(key: string, one: Out): void {
-  const of = saves.get(key) ?? { stored: 0, out: new Set(), last: new Map(), unknown: new Set() };
+  const of = saves.get(key) ?? { stored: 0, out: new Set(), last: new Map(), unknown: new Set(), unanswered: new Map() };
   saves.set(key, of);
   of.out.add(one);
   if (!one.queued) {
@@ -40,23 +42,24 @@ function noted(key: string, one: Out): void {
   }
   void one.ends.then((end) => {
     of.out.delete(one);
-    if (end === 'stored') of.stored = Math.max(of.stored, one.n);
+    if (end === 'stored' || (end === 'not known' && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
+    else if (end === 'not known' && one.isShown) of.unanswered.set(one.n, one.isShown);
     if (of.last.get(one.n) === one) {
       of.last.delete(one.n);
       if (end === 'not known' && !one.cut?.aborted) of.unknown.add(one.n);
     }
-    for (const n of of.unknown) if (n <= of.stored) of.unknown.delete(n);
+    for (const doubts of [of.unknown, of.unanswered]) for (const n of doubts.keys()) if (n <= of.stored) doubts.delete(n);
   });
 }
 
-export function ownSave(at: string[], fields: string[], { pressed, parts, cut }: Numbers, left: Promise<string[]>): void {
+export function ownSave(at: string[], fields: string[], { pressed, parts, cut }: Numbers, left: Promise<string[]>, isShown: (field: string) => boolean): void {
   const keyOf = keysOf(at);
   for (const field of fields) {
     const ends = left.then(
       (fields): End => (fields.includes(field) ? 'not stored' : 'stored'),
       (err: unknown): End => (surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known')
     );
-    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends, cut });
+    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends, cut, isShown: isShown(field) ? undefined : () => isShown(field) });
   }
 }
 
@@ -72,6 +75,7 @@ function overtakenIn(at: string[], fields: string[], n: number, queued: boolean)
       const newer = [...of.out].filter((one) => one.n > n && (queued || !one.queued));
       if (newer.length === 0) {
         if (left && [...of.unknown].some((unknown) => unknown > n)) return;
+        if ([...of.unanswered].some(([unanswered, isShown]) => unanswered > n && isShown())) return;
         throw NOT_OVERTAKEN;
       }
       await Promise.race(newer.map(({ ends }) => ends));

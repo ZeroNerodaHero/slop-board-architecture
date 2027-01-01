@@ -146,6 +146,7 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
       for (const { field } of sending) {
         if (!refusedForSure(err)) book.known.delete(field);
         const one = book.owed.get(field);
+        if (one && one.whyOf !== n) letGo(one);
         if (one) Object.assign(one, { why: messageOf(err), whyOf: n });
       }
     },
