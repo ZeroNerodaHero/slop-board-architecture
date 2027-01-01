@@ -13266,6 +13266,46 @@ for (const by of ['the keys', 'the button'] as const)
         assert.deepEqual([puts.filter((put) => put.includes('"news"') || put.includes('cooldown')).sort(), inWindow()], [['one "news"', 'one/cooldown 30'], `channel visibility not saved: ${why}`])
       })
 
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['in turn', 'at once'] as const)
+    for (const then of ['lands after all', 'never lands and red is the answer'] as const)
+      test(`settings: a green without an answer is taken off again although the last role taken off was stored after it, the green ${then}, ${at}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        const goes = async () => {
+          for (const { go } of waits.splice(0)) go()
+          await pass(1500)
+        }
+        storing = true
+        withThree({ roles: ['red', 'blue'] })
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-blue')
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-green')
+        await save()
+        if (at === 'at once') breaksOnce()
+        waits.splice(0, 1)[0]!.go()
+        await pass(300)
+        await press('channel-role-green')
+        await press('channel-role-red')
+        lost = [ROLES_PUT, noLink]
+        await goes()
+        await goes()
+        lost = null
+        slow = null
+        assert.equal(inWindow(), 'channel visibility not saved: could not reach the server')
+        await save()
+        await pass(1000)
+        assert.deepEqual([keptNow(), isHiddenNow(), inWindow()], [[], true, 'channel visibility not saved: pick everyone or a role'])
+        if (then === 'lands after all') await elsewhere({ roles: ['green'], hidden: false })
+        else await press('channel-role-red')
+        await save()
+        await pass(1000)
+        assert.deepEqual([parts.at(-1)?.remove.includes('green'), keptNow()], [true, then === 'lands after all' ? [] : ['red']])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
