@@ -2,7 +2,7 @@ import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, typ
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
-import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
+import { deleteChannel, editChannel, hearChannelName, reloadRoom, roomAtom, setChannelOrder, timesNameHeard } from '@/infra/atoms/room-atoms';
 import { pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
@@ -306,12 +306,21 @@ export const presses = {
   deleteChannel: (server: string, name: string, uid?: string) => {
     const own = (room: GroupRoom | null) => room?.channels?.find((channel) => (uid ? channel.uid === uid : channel.name === name));
     const called = channelTitle(name, own(roomHere(server)));
+    const isGone = (room: GroupRoom) => (own(room) ? null : DONE);
+    const look = () => {
+      const timesHeard = timesNameHeard(server, uid ?? name);
+      return inRoom(server, isGone, (room) => {
+        const channel = own(room);
+        if (channel) hearChannelName(server, uid ?? name, channel.name, channel.save_seq, timesHeard);
+        return isGone(room);
+      })();
+    };
     return press<object | void>({
       at: [server, 'delete channel', uid ?? name],
       doing: 'deleted',
       tries: `delete ${called}`,
       send: () => deleteChannel(server, name, uid),
-      look: whether(server, (room) => !own(room))
+      look
     });
   },
   createRole: (server: string, role: RoleBody) =>
