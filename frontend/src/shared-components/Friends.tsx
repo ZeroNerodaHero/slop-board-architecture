@@ -668,6 +668,12 @@ function ManageRow({ side, open }: { side: PanelSide; open: boolean }) {
   );
 }
 
+function watchHeight(el: HTMLElement, tell: (height: number) => void): () => void {
+  const watch = new ResizeObserver(() => tell(el.clientHeight));
+  watch.observe(el);
+  return () => watch.disconnect();
+}
+
 interface FriendsProps {
   open: boolean;
   side: PanelSide;
@@ -695,11 +701,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   const sizes = useMemo(() => sizesOf(rootPx(), mobile), [textSize, mobile]);
 
   useEffect(() => {
-    const el = stack.current;
-    if (!el) return;
-    const watch = new ResizeObserver(() => setRoom(el.clientHeight));
-    watch.observe(el);
-    return () => watch.disconnect();
+    if (stack.current) return watchHeight(stack.current, setRoom);
   }, []);
 
   useEffect(() => {
