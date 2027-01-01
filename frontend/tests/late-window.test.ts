@@ -13430,6 +13430,39 @@ test('settings: everyone stored beside a name by the keys goes dark when another
   assert.deepEqual([puts, has('channel-name'), inWindow()], [['news "second"'], false, ''])
 })
 
+for (const by of ['the keys', 'the button'] as const)
+  test(`settings: everyone stored at once beside a name by ${by} asks nothing more when another owner hides the channel before the name is stored`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-cooldown-15')
+    await press('channel-cancel')
+    await press('channel-open-one')
+    type('channel-name', 'news')
+    await press('channel-seers-everyone')
+    await (by === 'the keys' ? saveKey() : submit('channel-name'))
+    breaksOnce()
+    const isName = (one: { ask: string }) => one.ask.endsWith('/one')
+    for (let i = 0; i < 4 && !waits.some(isName); i += 1) {
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+    }
+    const others = waits.filter((one) => !isName(one))
+    waits = waits.filter(isName)
+    await goAll(others, 300)
+    await elsewhere({ roles: [], hidden: true })
+    await answeredInOrder()
+    await pass(500)
+    assert.deepEqual([rolePuts(), puts.filter((put) => put.includes('"news"')).length, has('channel-name'), inWindow(), stage.shown], [['one/roles []'], 1, by === 'the keys', '', []])
+    if (by === 'the button') return
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [false, false])
+    slow = null
+    puts.length = 0
+    await nameAndSave('second')
+    await pass(500)
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['news "second"'], false, ''])
+  })
+
 for (const [what, from, ids, change] of [
   ['a role pressed on and off in a channel hidden from the start', { roles: [], hidden: true }, ['role-red', 'role-red'], null],
   ['a role pressed on and off, and another owner keeps the channel to a role,', {}, ['role-red', 'role-red'], { roles: ['blue'] }],
