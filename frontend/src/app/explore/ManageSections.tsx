@@ -1656,20 +1656,25 @@ function seersPart({ roles, was, tried, opened }: ChannelDraft): SeersChange | u
 
 const sightsOf = (item: Channel | undefined) => ({ name: seenOf(item, 'name'), cooldown: seenOf(item, 'cooldown'), seers: seenOf(item, 'seers') });
 
-function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom): ChannelDraft {
+function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom, first: boolean): ChannelDraft {
   const item = channelOf(room.channels, now);
   if (!item) return now;
   const stored = { roles: keptTo(room, item.name).map((role) => role.id), hidden: item.hidden, cooldown: item.cooldown ?? 0 };
   const next = { ...now, was: { ...now.was }, tried: { ...now.tried } };
+  const follows = (field: 'seers' | 'cooldown', alike: boolean) => {
+    if (now.picked?.[field] && !(first && alike)) return false;
+    next.picked = { ...next.picked, [field]: undefined };
+    return true;
+  };
   if (left.includes('seers')) {
     const closed = now.closed || stored.hidden;
-    const follows = seersPicked(now) === seersPicked(sent);
-    Object.assign(next, { closed }, follows && { roles: stored.roles, opened: closed && !stored.hidden && stored.roles.length === 0 });
-    Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden, theirs: closed && !follows });
+    const shows = follows('seers', seersPicked(now) === seersPicked(sent));
+    Object.assign(next, { closed }, shows && { roles: stored.roles, opened: closed && !stored.hidden && stored.roles.length === 0 });
+    if (shows || first || !seersChanged(now) || seersPicked(now) === 'hidden') Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden, theirs: closed && !shows });
     next.tried.seers = [];
   }
   if (left.includes('cooldown')) {
-    if (now.cooldown === sent.cooldown) next.cooldown = stored.cooldown;
+    if (follows('cooldown', now.cooldown === sent.cooldown)) next.cooldown = stored.cooldown;
     next.was.cooldown = stored.cooldown;
     next.tried.cooldown = [];
   }
@@ -1910,8 +1915,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   function showStored(sent: ChannelDraft, left: ChannelField[]) {
     const same = sameAccount();
     const inOpen = inOpening(sent);
-    inOpen((now) => withStored(now, sent, left, roomNow(room)));
-    void readAgain(room).then((after) => same() && inOpen((now) => withStored(now, sent, left, after)));
+    inOpen((now) => withStored(now, sent, left, roomNow(room), true));
+    void readAgain(room).then((after) => same() && inOpen((now) => withStored(now, sent, left, after, false)));
   }
 
   function showKept(press: ChannelDraft) {

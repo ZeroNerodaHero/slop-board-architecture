@@ -113,6 +113,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
   return {
     at,
     pressed,
+    until,
     context,
     manage,
     fromList: async (inSettings) => {
@@ -555,6 +556,36 @@ for (const [what, { into, again, cancel, save, now }] of Object.entries(FORMS))
       same([now(it.at.room), it.at.sent.length], [{ ...start, name: 'three' }, 3], 'what is stored');
       await heard(it, new RegExp(`${named(`${what} cooldown`, 'refused').source}$`));
     };
+const openedAs = async (it, word) => {
+  await it.press('#manage-tab-channels');
+  if (word) it.at.news('seers', {});
+  await it.page.locator('#channel-open-music', { hasText: word ?? 'music' }).waitFor();
+  await it.press('#channel-open-music');
+  await it.page.locator('#channel-name').waitFor();
+};
+for (const hidden of [false, true])
+  CASES[`channel: a role is saved but another owner gave another one${hidden ? ' to the hidden channel' : ''} unheard: that one is lit and the next cooldown leaves it`] = async (it, phone) => {
+    const { save, now } = FORMS.channel;
+    const { room } = it.at;
+    room.channels[1].hidden = hidden;
+    it.at.ends = ['left'];
+    await openedAs(it, hidden ? 'hidden' : undefined);
+    await it.press('#channel-role-r1');
+    await it.press(save);
+    await it.out(1);
+    room.channels[1].hidden = false;
+    room.roles[1] = { ...room.roles[1], channels: ['music'] };
+    await it.answer();
+    await heard(it, /changed somewhere else$/);
+    if (phone) await it.press('#group-manage-error-ok');
+    const lit = () => it.page.evaluate(() => ['seers-everyone', 'role-r1', 'role-r2'].map((id) => document.getElementById(`channel-${id}`).ariaPressed).join());
+    await it.until(lit, 'false,false,true', 'who sees it');
+    await it.press('#channel-cooldown-30');
+    await it.press(save);
+    await it.out(1);
+    await it.answer();
+    same([now(room), it.at.sent, it.at.held.length], [{ name: 'music', cooldown: 30, seers: 'r2' }, [['r1'], 30], 0], 'what is stored and sent');
+  };
 const carries = async (it, first, reopened, ends = []) => {
   const { into, again, cancel, save } = FORMS.channel;
   it.at.ends = ['cut', ...ends];
