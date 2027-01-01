@@ -1926,8 +1926,10 @@ function followed(from: ChannelDraft, room: GroupRoom): ChannelDraft {
 function isSettled(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): boolean {
   const seen = followed({ ...now, saved: false }, room);
   const isAsked = seen.picked?.seers === true && seersPicked(seen) === 'hidden' && (seen.hidSince === true || seen.tried.seers.length > 0) && !(press.picked?.seers && seersPicked(press) === 'hidden');
+  const item = channelOf(room.channels, now);
+  const isSend = item !== undefined && seersOwed(now, room, item) === 'send';
   if (isAsked) return false;
-  return alikeChannel(now, press) || alikeChannel(seen, followed({ ...press, saved: false }, room));
+  return (!isSend && alikeChannel(now, press)) || alikeChannel(seen, followed({ ...press, saved: false }, room));
 }
 
 function hiddenAfterAll(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): ChannelDraft {
