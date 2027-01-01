@@ -150,6 +150,16 @@ const withoutOver = (now: Told, over: Unsaved): Told => {
   return { ...withParts(all, partsOf(now).flatMap((one) => (isOver(one, over) ? (without(one, over) ?? []) : one))), ...(news && { unread: news }) };
 };
 
+export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told {
+  const now = inPlace(told, open);
+  const isOwn = (one: Unsaved) => !one.of || Object.keys(of).some((channel) => Object.hasOwn(one.of ?? {}, channel));
+  const parts = partsOf(now).filter((one) => !isOwn(one));
+  if (parts.length === 0) return NOTHING_TOLD;
+  const { form: _form, unread, over: _over, ...rest } = now;
+  const news = unread && parts.filter((one) => isAbout(unread, one)).reduce<Unsaved | null>(joined, null);
+  return { ...withParts({ ...rest, line: { ...rest.line, error: null } }, parts), ...(news && { unread: news }) };
+}
+
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
   if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return { ...now, over };
   return withoutOver(now, over);

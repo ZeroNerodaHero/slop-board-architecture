@@ -2729,6 +2729,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const key = lineOf(held);
     const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
     const called = followChannelName(server, draftItem.name, held.uid);
+    const parts = channelParts(held, room, draftItem);
+    const sends = parts.some((part) => part.owed !== false || part.answers !== undefined);
     const tellOfIt: Tell = (all, by) => {
       const isGone = all !== null && isBarred(held);
       const next = isGone && toldGone.has(by?.seers ?? held.opening) ? withoutPart(all, SEERS_PART) : all;
@@ -2745,9 +2747,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       else leftAsks.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
+      if (!told && !sends) return tell({ whats: [], whys: [], alone: false, of, over: true });
       tell(told && isApart ? namedByChannel(told) : told);
     };
-    void saveInTurn(key, tellOfIt, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
+    void saveInTurn(key, tellOfIt, parts, held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
       ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
     ).finally(called.stop);
     const ended = savesOut(key);
