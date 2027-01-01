@@ -14367,7 +14367,7 @@ for (const ends of ['is stored', 'gets no answer', 'is refused'] as const)
     await answerAll()
     lost = null
     assert.deepEqual(puts, ['one/roles []'])
-    assert.equal(/channel visibility not saved/.test(JSON.stringify([stage.shown, inWindow()])), ends !== 'is stored')
+    assert.equal(/(channel|#one) visibility not saved/.test(JSON.stringify([stage.shown, inWindow()])), ends !== 'is stored')
   })
 
 const everyoneThen = async (...saves: (() => Promise<void>)[]) => {
@@ -14533,7 +14533,7 @@ for (const [what, first, path, look, [, sent, theirs], other, , put] of ON_ITS_W
     ['left without an answer', () => says(502, { error: 'no answer here' }), /no answer here/]
   ] as const)
     for (const again of [false, true])
-      test(`settings: a ${what} on its way is shown in the form opened again${again ? ', also after settings was closed,' : ''} and stays there to be saved again when it is ${how}`, async () => {
+      test(`settings: a ${what} on its way is shown in the form opened again${again ? ', also after settings was closed,' : ''} and ${what === 'role' && how === 'refused' && !again ? 'goes dark, to be ticked again,' : 'stays there to be saved again'} when it is ${how}`, async () => {
         await sendsOnItsWay(first, look, sent)
         if (again) {
           await shut()
@@ -14547,9 +14547,11 @@ for (const [what, first, path, look, [, sent, theirs], other, , put] of ON_ITS_W
         slow = null
         await goAll(waits.splice(0), 12_000)
         lost = null
-        assert.deepEqual([look(), keys.save!.dirty], [sent, true])
+        const isDone = what === 'role' && how === 'refused' && !again
+        assert.deepEqual([look(), keys.save!.dirty], isDone ? [[true, false, false], false] : [sent, true])
         assert.match(JSON.stringify([stage.shown, inWindow()]), why)
         puts.length = 0
+        if (isDone) await press('channel-role-red')
         await submit('channel-name')
         await pass(500)
         assert.deepEqual([puts, has('channel-name')], [[put], false])
@@ -15091,8 +15093,8 @@ for (const [what, kept, first, again] of OTHER_PICKS)
         }]
         await answerAll()
         await pass(500)
-        const stays = what !== 'everyone'
-        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], !stays && how === 'was refused' ? '' : here(`channel visibility not saved: ${why}`), stays])
+        const stays = what !== 'everyone' && how !== 'was refused'
+        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], what === 'everyone' && how === 'was refused' ? '' : here(`channel visibility not saved: ${why}`), stays])
         if (stays) assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
         assert.equal(puts.filter((put) => put.includes('"news"')).length, named ? 1 : 0)
       })
@@ -16218,6 +16220,41 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await save()
         await pass(1000)
         assert.deepEqual([puts.slice(n), inWindow(), has('channel-name')], [[`news/cooldown ${then === 'picks another one' ? 60 : 300}`], '', by === 'the keys'])
+      })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const mode of ['in turn', 'at once'] as const)
+    for (const then of ['does nothing more', 'adds blue', 'types a name'] as const)
+      test(`settings: a role saved before cancel that is refused for sure goes dark in the form that is already open, and is not sent again when she ${then}, both saves ${mode}, saved by ${by}`, async () => {
+        storing = true
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-red')
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-cooldown-15')
+        await saveKey()
+        if (mode === 'at once') {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+          await pass(300)
+        }
+        assert.deepEqual(lit('seers-everyone', 'role-red', 'cooldown-15'), [false, true, true])
+        lost = [ROLES_PUT, () => says(403, { error: 'not allowed' })]
+        await goAll(waits.splice(0, 1), 300)
+        lost = null
+        assert.deepEqual(lit('seers-everyone', 'role-red', 'cooldown-15'), [true, false, true])
+        if (then === 'adds blue') await press('channel-role-blue')
+        if (then === 'types a name') type('channel-name', 'news')
+        if (then !== 'does nothing more') await save()
+        const n = parts.length
+        await answeredInOrder()
+        await pass(1500)
+        const closes = by === 'the button' && then !== 'does nothing more'
+        assert.deepEqual([parts.slice(n), keptNow(), has('channel-name')], then === 'adds blue' ? [[{ add: ['blue'], remove: [] }], ['blue'], !closes] : [[], [], !closes])
+        if (!closes) assert.equal(keys.save!.dirty, false)
+        if (then !== 'adds blue') assert.equal(inWindow(), `${closes ? '#news' : 'channel'} visibility not saved: not allowed`)
       })
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [

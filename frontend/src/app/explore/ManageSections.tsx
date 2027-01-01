@@ -2779,31 +2779,48 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     lift: true
   });
 
-  function draftOf(item: Channel): ChannelDraft {
-    const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0, hidden: item.hidden };
-    const made: ChannelDraft = { opening: opened(), from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, closed: item.hidden, was, tried: UNTRIED };
-    const key = lineOf(made);
-    const presses = allHeld<ChannelDraft>(key);
+  function carriedFor(key: string, item: Channel, room: GroupRoom, by?: number) {
+    const kept = keptIds(room, item);
+    const presses = allHeld<ChannelDraft>(key).filter(({ held }) => held.opening !== by);
     const stored = storedParts.current.get(key);
     const held = presses.map(({ held: one, n }) => ({ ...withAnswered(withGiven(withStood(afterStored(one, n, stored?.seers)), room, item), n, item), refused: [...refusedOf(one)].flatMap(([field, err]) => (field === 'cooldown' && isOutOfRange(err) ? [] : field)) }));
     const numbers = presses.map(({ n }) => n);
     const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), numbers, room, item, stored));
     const { owed: shown = {}, at: { seers: from } = {} } = so.at(-1) ?? {};
-    const lists = so.flatMap(({ owed: { seers } }) => (seers ? [withPart(was.roles, seers)] : []));
+    const lists = so.flatMap(({ owed: { seers } }) => (seers ? [withPart(kept, seers)] : []));
     const cooldowns = so.flatMap(({ owed: { cooldown } }) => cooldown ?? []);
+    return { shown, lists, opened: from === undefined ? undefined : held[from]?.opened, tried: { seers: lists.map((roles) => seersWord(roles)), cooldown: cooldowns } };
+  }
+
+  function darkens(press: ChannelDraft) {
+    setDraft((now) => {
+      const live = roomNow(room);
+      const item = now && channelOf(live.channels, now);
+      if (!now?.onItsWay?.seers || !item || now.picked?.seers || sameOpening(now, press) || lineOf(now) !== lineOf(press)) return now;
+      const { shown, lists, tried, opened } = carriedFor(lineOf(now), item, live, now.opening);
+      const roles = lists.at(-1) ?? keptIds(live, item);
+      const seers = shown.seers && { roles, opened };
+      return { ...now, roles, opened: seers && opened, cleared: undefined, behindOwn: undefined, closed: item.hidden, tried: { ...now.tried, seers: tried.seers }, onItsWay: { ...now.onItsWay, seers } };
+    });
+  }
+
+  function draftOf(item: Channel): ChannelDraft {
+    const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0, hidden: item.hidden };
+    const made: ChannelDraft = { opening: opened(), from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, closed: item.hidden, was, tried: UNTRIED };
+    const key = lineOf(made);
+    const { shown, lists, tried, opened: everyone } = carriedFor(key, item, room);
     const ends = fieldsOut(key);
-    const tried = { seers: lists.map((roles) => seersWord(roles)), cooldown: cooldowns };
     const isBehindOwn = !made.closed && !!shown.seers?.change && shown.seers.roles.length > 0 && was.roles.some((id) => !lists.at(-1)?.includes(id));
     if (!ends) return made;
     const same = sameAccount();
     void ends.then((endOf) => same() && inOpening(made)((now) => withEnds(now, endOf, roomNow(room))));
     return {
       ...made,
-      ...(shown.seers && { roles: lists.at(-1), opened: from === undefined ? undefined : held[from]?.opened, cleared: lists.at(-1)?.length === 0 && !shown.seers.change ? 1 : undefined, ...(isBehindOwn && { behindOwn: true, closed: true }) }),
+      ...(shown.seers && { roles: lists.at(-1), opened: everyone, cleared: lists.at(-1)?.length === 0 && !shown.seers.change ? 1 : undefined, ...(isBehindOwn && { behindOwn: true, closed: true }) }),
       ...(shown.cooldown !== undefined && { cooldown: shown.cooldown }),
       ...(shown.name !== undefined && { name: shown.name }),
       tried,
-      onItsWay: { ...(shown.seers && { seers: { roles: lists.at(-1) ?? [], opened: from === undefined ? undefined : held[from]?.opened } }), ...(shown.cooldown !== undefined && { cooldown: true as const }), ...(shown.name !== undefined && { name: true as const }) }
+      onItsWay: { ...(shown.seers && { seers: { roles: lists.at(-1) ?? [], opened: everyone } }), ...(shown.cooldown !== undefined && { cooldown: true as const }), ...(shown.name !== undefined && { name: true as const }) }
     };
   }
 
@@ -3247,6 +3264,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function noteRefusal(press: ChannelDraft, field: ChannelField, err: unknown) {
     if (!refusedForSure(err) || leftUnwritten(err)) return;
     refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
+    if (field === 'seers' && !roleGone(err)) darkens(press);
     if (field === 'seers' && press.savedAll) inOpening(press)((now) => (now.savedAll === press.savedAll && !now.tried.seers.includes('everyone') ? { ...now, savedAll: undefined } : now));
   }
 
