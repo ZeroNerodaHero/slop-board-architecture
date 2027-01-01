@@ -272,7 +272,7 @@ function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high
       )}
       {live ? (
         <div data-media-controls="" className={cn(CHIP, 'h-12 w-full min-w-[17rem] max-w-[28rem] gap-2 px-1.5')}>
-          <IconButton id="chat-video-play" label={playing ? 'pause' : 'play'} tipAt="above-left" className={cn('h-9 w-9', PRESS)} onClick={toggle}>
+          <IconButton id="chat-video-play" label={playing ? 'pause' : 'play'} tipAt="above-left" className={cn('h-9 w-9 [&>[role=tooltip]]:left-[max(0px,calc(8.125rem+2px-50vw))]', PRESS)} onClick={toggle}>
             {playing ? <RiPauseFill aria-hidden size={20} /> : <RiPlayFill aria-hidden size={20} />}
           </IconButton>
           <span id="chat-video-now" className="shrink-0 text-xs tabular-nums">
