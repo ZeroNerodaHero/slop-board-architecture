@@ -10040,7 +10040,7 @@ test('settings: a cooldown that was refused is not sent again when the connectio
 
 for (const [what, first, pick, back, refusal, sent] of [
   ['cooldown', async () => type('channel-name', 'first'), picksCooldown(30), picksCooldown(0), [/\/cooldown$/, () => says(403, { error: 'not allowed' })], ['first/roles ["blue"]', 'first/roles ["blue"]']],
-  ['name', picksCooldown(15), async () => type('channel-name', 'news'), async () => type('channel-name', 'one'), REFUSES_NAME, ['one/roles ["blue"]', 'one/roles ["blue"]', 'one/cooldown 15']]
+  ['name', picksCooldown(15), async () => type('channel-name', 'news'), async () => type('channel-name', 'one'), REFUSES_NAME, ['one/roles ["blue"]', 'one/roles ["blue"]']]
 ] as [string, () => Promise<void>, () => Promise<void>, () => Promise<void>, [RegExp, () => Response], string[]][])
   test(`settings: a ${what} refused at once and put back is not sent again when the next save breaks`, async () => {
     await openOne()
@@ -17516,6 +17516,72 @@ test('settings: a role taken off without an answer is still taken off when a lat
   await letsGo(BREAKS)
   await answerAll()
   assert.deepEqual([puts, parts, lit('role-red', 'role-blue', 'role-green'), inWindow()], [['one/cooldown 60', 'one/roles ["red"]', 'one/cooldown 60'], [{ add: [], remove: ['blue'] }], [true, false, false], SEERS_LINE])
+})
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const reopens of [true, false])
+    for (const moss of [true, false]) {
+      const starts = async () => {
+        await openOne()
+        await savedLate(picksCooldown(15))
+        await letsGo(BREAKS)
+        if (reopens) {
+          await press('channel-cancel')
+          await press('channel-open-one')
+        }
+        await picksCooldown(30)()
+      }
+      const where = `${reopens ? 'in the form opened again' : 'in the same form'}${moss ? ', after another owner set a newer one' : ''}, saved by ${by}`
+      test(`settings: a cooldown that was stored is not sent again when two later connections break, ${where}`, async () => {
+        await starts()
+        type('channel-name', 'news')
+        await save()
+        await letsGo([/^PUT /, noLink])
+        type('channel-name', 'third')
+        await save()
+        await letsGo(null)
+        await elsewhere({ cooldown: 30 })
+        if (moss) await elsewhere({ cooldown: 60 })
+        puts.length = 0
+        await letsGo(BREAKS)
+        await letsGo([/^PUT /, noLink])
+        await answerAll()
+        assert.deepEqual([puts.filter((put) => put.includes('cooldown')), inWindow()], [[], 'channel name not saved: could not reach the server'])
+      })
+
+      if (reopens)
+        test(`settings: a cooldown from before cancel does not come back when one of the form opened again was stored and a later one is refused, ${where}`, async () => {
+          await starts()
+          await save()
+          await letsGo([/^PUT /, noLink])
+          await picksCooldown(60)()
+          type('channel-name', 'news')
+          await save()
+          await letsGo(null)
+          await elsewhere({ cooldown: 30 })
+          if (moss) await elsewhere({ cooldown: 5 })
+          await letsGo(COOLDOWN_REFUSED)
+          puts.length = 0
+          await letsGo(BREAKS)
+          await answerAll()
+          assert.deepEqual([puts.filter((put) => put.includes('cooldown')), lit('cooldown-60'), inWindow()], [[], [true], 'channel cooldown not saved: not allowed'])
+        })
+    }
+
+test('settings: a cooldown picked again after it was stored and another owner changed it is sent', async () => {
+  await openOne()
+  await savedLate(picksCooldown(30))
+  type('channel-name', 'news')
+  await saveKey()
+  await letsGo(null)
+  await elsewhere({ cooldown: 30 })
+  await elsewhere({ cooldown: 60 })
+  await picksCooldown(30)()
+  await saveKey()
+  puts.length = 0
+  await letsGo(BREAKS)
+  await answerAll()
+  assert.deepEqual([[...new Set(puts.filter((put) => put.includes('cooldown')))], lit('cooldown-30'), inWindow()], [['one/cooldown 30'], [true], ''])
 })
 
 test('settings: a cooldown of the form opened again goes out, and not the one from before cancel, when a later one is refused and the connection breaks', async () => {
