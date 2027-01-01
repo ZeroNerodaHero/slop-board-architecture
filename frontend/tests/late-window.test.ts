@@ -16821,6 +16821,13 @@ const readOf = (name: string, seq?: number) => {
   return () => hearChannelName('slop', 'one', name, seq, timesHeard)
 }
 const away = () => move('/home')
+const withoutOneLoading = async (isMissing = true) => {
+  const was = store.get(roomAtom)!
+  await away()
+  slow = /^GET .*\/slop$/
+  await move('/groups/slop')
+  store.set(roomAtom, { ...was, channels: was.channels!.filter((one) => !isMissing || one.uid !== 'one') })
+}
 const savesAbout = async (name: string) => {
   lost = [/^PUT .*\/channels\/[\w-]+$/, () => says(200, { name, about: 'other words', uid: 'one' })]
   await editChannel('slop', name, { about: 'other words' }, 'one')
@@ -16933,6 +16940,34 @@ for (const [what, steps, title] of [
   }, 'songs'],
   ['the channel leaves her page and news of its rename has 9', async () => {
     store.set(roomAtom, { ...store.get(roomAtom)!, channels: store.get(roomAtom)!.channels!.filter((one) => one.uid !== 'one') })
+    await newsOfName('one', 'tunes', 9)
+    await away()
+  }, 'one'],
+  ['the page is opened again without the channel, and news of its rename has 9 while the group is still loading', async () => {
+    await withoutOneLoading()
+    await newsOfName('one', 'tunes', 9)
+    await away()
+  }, 'tunes'],
+  ['the page is opened again without the channel, and news of its rename has 4 while the group is still loading', async () => {
+    await withoutOneLoading()
+    await newsOfName('one', 'tunes', 4)
+    await away()
+  }, 'one'],
+  ['the page is opened again without the channel, and news of a rename without a number comes while the group is still loading', async () => {
+    await withoutOneLoading()
+    await newsOfName('one', 'tunes')
+    await away()
+  }, 'one'],
+  ['it is deleted, and news of its rename has 9 while the group is still loading', async () => {
+    await withoutOneLoading(false)
+    heard({ what: 'unchannel', channel: 'one', uid: 'one', seq: 8 })
+    await newsOfName('one', 'tunes', 9)
+    await away()
+  }, 'one'],
+  ['the group was read without the channel, and news of its rename has 9', async () => {
+    room = { ...room, channels: room.channels.filter((one) => one.uid !== 'one') }
+    await reloadRoom()
+    await pass(500)
     await newsOfName('one', 'tunes', 9)
     await away()
   }, 'one'],

@@ -481,6 +481,7 @@ interface NameHeard {
   times: number;
   isCounted: boolean;
   olderAt: number;
+  isDeleted?: boolean;
   followers: number;
   stop: () => void;
 }
@@ -518,6 +519,13 @@ function nameHeard(server: string, channel: string, seq?: number): void {
   if (isOlderName(heard, seq)) heard.olderAt = nextCount();
   else heard.times = nextCount();
 }
+
+function hearDeleted(server: string, uid?: string): void {
+  const heard = uid && namesHeard.get(channelKey(server, uid));
+  if (heard) heard.isDeleted = true;
+}
+
+const mayStillLoad = (server: string, channel: string): boolean => !namesHeard.get(channelKey(server, channel))?.isDeleted && [...loads].some((load) => !load.stale());
 
 function hearRenameWithoutNumber(server: string, was: GroupRoom, name: string): void {
   const now = store.get(roomAtom);
@@ -1033,6 +1041,7 @@ function applyNow(change: GroupChange): void {
   for (const load of loads) load.heard.push(change);
   for (const heard of [...memberAsks, ...edits]) heard.push(change);
   const room = store.get(roomAtom);
+  if (change.what === 'unchannel') hearDeleted(open, change.uid);
   if (change.what === 'unchannel' && !takenByAnother(room?.channels, change.channel, change.uid)) dropMark(open, change.channel);
   if (!room) return hearEarly(change);
   const older = isOlder(room, change);
@@ -1040,7 +1049,9 @@ function applyNow(change: GroupChange): void {
   if (change.seq !== undefined && room.save_seq !== undefined && Date.now() - roomReadAt > ROOM_KEEPS_MS && [...loads].every((load) => load.slow || load.stale())) void loadRoom();
   if (change.what === 'channel_renamed') {
     if (older) return;
-    if (room.channels?.some((one) => isIts(one, change) || isIts(one, { ...change, channel: change.name }))) hearChannelName(room.name, change.uid ?? change.channel, change.name, change.seq);
+    const channel = change.uid ?? change.channel;
+    const isListed = room.channels?.some((one) => isIts(one, change) || isIts(one, { ...change, channel: change.name }));
+    if (isListed || (change.seq !== undefined && mayStillLoad(room.name, channel))) hearChannelName(room.name, channel, change.name, change.seq);
     hearRename(room, change.channel, change.name, change.uid);
     if (change.seq === undefined) hearRenameWithoutNumber(room.name, room, change.name);
     return store.set(roomAtom, withSeq(store.get(roomAtom) ?? room, change));
