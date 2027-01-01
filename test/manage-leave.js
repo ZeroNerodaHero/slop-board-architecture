@@ -1173,8 +1173,13 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
         await it.until(() => now(it.at.room), 'two', 'what is stored first');
         await it.page.locator('#channel-edit-submit').filter({ hasText: /^save$/ }).waitFor();
       }
+      const sees = await field.inputValue();
+      await field.focus();
       theySave(it);
       await says(it, newsOf(it));
+      await wait(350);
+      same([await field.inputValue(), await it.page.locator('#channel-edit-submit').isDisabled()], [sees, true], 'the field while it is in use, and whether save is off');
+      await it.page.locator(`#${WINDOW[what === 'name' ? 'about' : 'name'][0]}`).focus();
       const end = Date.now() + 4000;
       while ((await field.inputValue()) !== 'theirs' && Date.now() < end) await wait(20);
       same([await field.inputValue(), await it.page.locator('#channel-edit-submit').isDisabled(), it.told], ['theirs', true, []], 'the field, whether save is off, and what is told');
@@ -1465,6 +1470,19 @@ CASES['channel name: the first name saved again is stored though the page shows 
   await wait(400);
   same([it.at.room.channels[1].name, await it.page.locator('#channel-name').count(), it.told], ['one', 0, []], 'what is stored, whether the form is open, and what is told');
 };
+for (const [held, more] of [['the name box', '#channel-name'], ['a cooldown', '#channel-cooldown-30']])
+  CASES[`channel name: a form with the cursor in ${held} stays open when another manager renames the channel, and takes the name once the box is left`] = async (it) => {
+    await it.into('channels', '#channel-open-music');
+    const box = it.page.locator('#channel-name');
+    await it.page.locator(more).focus();
+    anotherSaves(it, 'channel name', 'theirs');
+    await says(it, newsOf(it));
+    await wait(350);
+    same(await box.inputValue(), more === '#channel-name' ? 'music' : 'theirs', 'the name box');
+    await it.page.locator('#channel-cooldown-30').focus();
+    await wait(100);
+    same([await box.inputValue(), it.told], ['theirs', []], 'the name box once it is left, and what is told');
+  };
 CASES['channel name: the old name put back is stored after a rename that was stored without an answer'] = async (it) => {
   const { sent } = await answeredBadly(it, 'no answer');
   await it.write('channel-name', 'one');

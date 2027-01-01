@@ -43,7 +43,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
+  type FocusEvent, type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -1511,14 +1511,23 @@ function ChannelDialog({
   const [isTold, setTold] = useState(false);
   const [hasSentName, setSentName] = useState(false);
   const [hasSentAbout, setSentAbout] = useState(false);
+  const inField = useRef<keyof Typing | null>(null);
+  const [held, setHeld] = useState<Partial<Record<keyof Typing, string>> | null>(null);
+  useLayoutEffect(() => {
+    if (!held) return;
+    const at = inField.current;
+    const words = at ? held[at] : undefined;
+    if (!at || words === undefined) setHeld(null);
+    else if (Object.keys(held).length > 1) setHeld({ [at]: words });
+  }, [held]);
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
   const isNameBack = !hasSentName && clean === base.opened.name;
   const nameOwed = () => editing !== undefined && ((clean !== base.name && !isNameBack) || (typed.name > 0 && ((hasSentName && own !== undefined && own.name !== clean) || mayStillLand([server, editing.uid ?? base.name], 'name', clean))));
   const renamed = nameOwed();
-  const isAboutBack = () => !hasSentAbout && about.trim() === base.opened.about && !mayStillLand([server, editing?.uid ?? base.name], 'about', about.trim());
-  const reworded = editing !== undefined && about.trim() !== base.about && !isAboutBack();
+  const isAboutSent = () => hasSentAbout || mayStillLand([server, editing?.uid ?? base.name], 'about', about.trim());
+  const reworded = editing !== undefined && about.trim() !== base.about && (about.trim() !== base.opened.about || isAboutSent());
   const ok = clean !== '' && (!editing || renamed || reworded || isTold);
   const voice = editing ? isVoice(editing) : kind === 'voice';
   const id = editing ? 'channel-edit' : voice ? 'voice-make' : 'channel-make';
@@ -1538,7 +1547,21 @@ function ChannelDialog({
   useSheetBack(close, true, false, place);
 
   const show = (field: keyof Typing, value: string) => (field === 'name' ? setName : setAbout)(value);
+  const shownIn = (field: keyof Typing) => held?.[field] ?? { name, about }[field];
+  const inBox = (field: keyof Typing) => ({
+    value: shownIn(field),
+    onFocus: () => {
+      inField.current = field;
+    },
+    onBlur: (e: FocusEvent<HTMLInputElement>) => {
+      if (document.activeElement === e.currentTarget) return;
+      inField.current = null;
+      if (held) setHeld(null);
+    }
+  });
   const type = (field: keyof Typing, value: string) => {
+    if (held?.[field] !== undefined) setBase((now) => ({ ...now, opened: { ...now.opened, [field]: held[field] } }));
+    if (held) setHeld(null);
     show(field, value);
     setTold(false);
     setTyped((now) => ({ ...now, [field]: now[field] + 1 }));
@@ -1551,13 +1574,14 @@ function ChannelDialog({
     settle(fills, typed);
     setBase(fills.reduce((next, field) => withField(next, stored, field), { ...stored, seen: base.seen, seenIn: base.seenIn, opened: base.opened }));
     for (const field of fills) show(field, stored[field]);
+    if (held) setHeld(null);
     setRefused(null);
   } else if (own) {
     const stored = shownOf(own);
     const mine = { name: clean, about: about.trim() };
     const isPutBack = {
       name: typed.name > 0 && ((clean === base.name && !hasSentName) || (!renamed && isNameBack)),
-      about: typed.about > 0 && mine.about !== base.about && !reworded
+      about: typed.about > 0 && !reworded && !isAboutSent()
     };
     const behind = (['name', 'about'] as const).filter((field) => (typed[field] === 0 || isPutBack[field]) && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field] || (isPutBack[field] && mine[field] !== stored[field])));
     const same = (['name', 'about'] as const).filter((field) => typed[field] > 0 && stored[field] === base.seenIn[field] && stored.seen[field]! > (base.seen[field] ?? Infinity));
@@ -1565,7 +1589,11 @@ function ChannelDialog({
     const over = (['name', 'about'] as const).filter((field) => typed[field] > 0 && !sending && !refused && ![base[field], stored[field]].includes(mine[field]) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]) && !(stored.seen[field]! < base.seen[field]!));
     if (over.length > 0) setBase((now) => ({ ...over.reduce((next, field) => withField(next, stored, field), now), opened: now.opened }));
     const putBack = behind.filter((field) => isPutBack[field] && mine[field] !== stored[field]);
-    for (const field of behind) if (base[field] !== stored[field] || putBack.includes(field)) show(field, stored[field]);
+    for (const field of behind)
+      if (base[field] !== stored[field] || putBack.includes(field)) {
+        setHeld((now) => ({ ...now, [field]: shownIn(field) }));
+        show(field, stored[field]);
+      }
     if (putBack.length > 0) {
       settle(putBack, typed);
       if (refused) setRefused({ ...refused, typed: putBack.reduce((next, field) => ({ ...next, [field]: -1 }), refused.typed) });
@@ -1579,6 +1607,7 @@ function ChannelDialog({
 
   async function saveEdit(): Promise<boolean> {
     if (!editing || !ok || sending) return false;
+    if (held) setHeld(null);
     if (fault) {
       setStatus(fault);
       return false;
@@ -1719,7 +1748,7 @@ function ChannelDialog({
             id={`${id}-name`}
             prefix="name"
             lead={voice ? <RiVolumeUpLine size={14} className="block" /> : '#'}
-            value={name}
+            {...inBox('name')}
             onChange={(e) =>
               type(
                 'name',
@@ -1738,7 +1767,7 @@ function ChannelDialog({
           <PrefixField
             id={`${id}-about`}
             prefix="about"
-            value={about}
+            {...inBox('about')}
             onChange={(e) => type('about', e.target.value)}
             maxLength={ABOUT_CAP}
             placeholder="optional"

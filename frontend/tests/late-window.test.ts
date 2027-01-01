@@ -125,15 +125,39 @@ const propsAt = (id: string) => {
   return propsOf(node)!
 }
 const EVENT = { nativeEvent: { detail: 0 }, preventDefault: () => undefined, stopPropagation: () => undefined }
+const BOXES = ['channel-edit-name', 'channel-edit-about', 'channel-name']
+let inBox: string | null = null
+const leaveBox = () => {
+  const id = inBox
+  inBox = null
+  if (id && has(id)) flushSync(() => propsAt(id).onBlur?.({ ...EVENT, currentTarget: {} }))
+}
+const enterBox = (id: string) => {
+  if (!BOXES.includes(id) || inBox === id) return
+  leaveBox()
+  inBox = id
+  flushSync(() => propsAt(id).onFocus?.({ ...EVENT, currentTarget: { select: () => undefined } }))
+}
+const boxWaits = async (id: string, sees: string, follows: string) => {
+  assert.equal(propsAt(id).value, sees)
+  leaveBox()
+  await settle()
+  assert.equal(propsAt(id).value, follows)
+}
 const press = async (id: string) => {
   assert.ok(!propsAt(id).disabled, `#${id} is off`)
+  leaveBox()
   flushSync(() => propsAt(id).onClick!(EVENT))
   await settle()
 }
-const type = (id: string, value: string) => flushSync(() => propsAt(id).onChange!({ target: { value } }))
+const type = (id: string, value: string) => {
+  enterBox(id)
+  flushSync(() => propsAt(id).onChange!({ target: { value } }))
+}
 const say = (id: string) => flushSync(() => yes[id]!())
 const submit = async (inside: string) => {
   assert.ok(find(inside), `#${inside} is not on the page`)
+  leaveBox()
   let fiber = own(find(inside)!, '__reactFiber$') as Fiber | null
   while (fiber && fiber.type !== 'form') fiber = fiber.return
   flushSync(() => propsOf(fiber!.stateNode!)!.onSubmit!(EVENT))
@@ -296,6 +320,7 @@ const move = async (to: string) => {
 }
 
 beforeEach(() => {
+  inBox = null
   storing = false
   nodes = []
   scrolled = false
@@ -3459,6 +3484,7 @@ for (const by of ['the keys', 'the button']) {
         for (const { go } of waits.splice(0)) go()
         await pass(1000)
         assert.equal(has('channel-name'), true)
+        if (by === 'the keys') await boxWaits('channel-name', 'news', theirs)
         assert.deepEqual([propsAt('channel-name').value, lit('role-red', 'role-blue'), inWindow()], [theirs, [false, true], 'channel visibility not saved: changed somewhere else'])
         if (theirs !== 'one') return
         await renamedTo('news')
@@ -10036,7 +10062,7 @@ test('channel window: letters typed after a refused save carry the number of the
   assert.deepEqual([about, turn.parts], ['words more', { about: { n: turn.n, seen: 11 } }])
 })
 
-test('channel window: the old words typed back by hand stay when somebody else saves', async () => {
+test('channel window: the old words typed back by hand follow somebody else once the box is left', async () => {
   room = counted({ about: 'old' })
   await arrive('/groups/slop')
   await press('channel-edit-one')
@@ -10044,6 +10070,8 @@ test('channel window: the old words typed back by hand stay when somebody else s
   type('channel-edit-about', 'old')
   await theirNews()
   assert.deepEqual(windowShows(), ['other', 'old', true])
+  await boxWaits('channel-edit-about', 'old', 'theirs')
+  assert.deepEqual([windowShows(), windowSent()], [['other', 'theirs', true], []])
   await shutOne(SHUT.edit)
 })
 
@@ -12521,7 +12549,7 @@ test('settings: a name touched while a cooldown save is out follows another owne
   type('channel-name', 'gardens')
   type('channel-name', 'garden')
   await heardRenamed('garden', 'news')
-  assert.equal(propsAt('channel-name').value, 'news')
+  await boxWaits('channel-name', 'garden', 'news')
   slow = null
   puts.length = 0
   windowSent()
@@ -12555,6 +12583,8 @@ for (const [then, shows] of [['brings her own rename', 'news'], ['brings another
     lost = null
     const reads = waits.splice(0)
     assert.equal(reads.length, 1)
+    leaveBox()
+    await settle()
     if (!has('channel-name')) await press('channel-open-garden')
     assert.equal(propsAt('channel-name').value, 'garden')
     puts.length = 0
@@ -12580,12 +12610,12 @@ for (const [then, shows] of [['brings her own rename', 'news'], ['brings another
       reads[0]!.go()
       await pass(300)
     }
-    assert.equal(propsAt('channel-name').value, shows)
+    await boxWaits('channel-name', 'garden', shows)
     if (shows === 'pond') {
       type('channel-name', 'ponds')
       type('channel-name', 'pond')
       await hears('pond', 'news', 11)
-      assert.equal(propsAt('channel-name').value, 'news')
+      await boxWaits('channel-name', 'pond', 'news')
     }
     if (shows === 'news') {
       await press('channel-cooldown-60')
@@ -12613,6 +12643,8 @@ for (const byKey of [false, true])
     waits.splice(0).forEach((one) => one.go())
     await pass(1000)
     lost = null
+    leaveBox()
+    await settle()
     if (!has('channel-name')) await press('channel-open-garden')
     assert.equal(propsAt('channel-name').value, 'garden')
     slow = /\/cooldown$/
@@ -12623,7 +12655,7 @@ for (const byKey of [false, true])
     room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'news', save_seq: 15 } : one)) } as never
     heard({ what: 'channel_renamed', channel: 'garden', name: 'news', uid: 'one', seq: 15 })
     await pass(300)
-    assert.equal(propsAt('channel-name').value, 'news')
+    await boxWaits('channel-name', 'garden', 'news')
     slow = null
     waits.splice(0).forEach((one) => one.go())
     await pass(500)
@@ -12812,6 +12844,7 @@ for (const touched of ['before', 'while'] as const)
       const [part] = waits.splice(0)
       if (touched === 'while') touch()
       await heardRenamed('one', 'garden')
+      if (touched === 'while') await boxWaits('channel-name', 'one', 'garden')
       assert.equal(propsAt('channel-name').value, 'garden')
       slow = null
       part!.go()
@@ -12839,8 +12872,7 @@ for (const byKey of [false, true]) {
     part!.go()
     await pass(1000)
     await heardRenamed('one', 'garden')
-    if (!has('channel-name')) await press('channel-open-garden')
-    assert.equal(propsAt('channel-name').value, 'garden')
+    await boxWaits('channel-name', 'one', 'garden')
     puts.length = 0
     await press('channel-cooldown-60')
     await (byKey ? saveKey() : submit('channel-name'))
@@ -13238,6 +13270,7 @@ const newsOverNews = async (theirs: boolean) => {
     room = numberedName('garden', 14)
     heard({ what: 'channel_renamed', channel: 'news', name: 'garden', uid: 'one', seq: 14 })
     await pass(300)
+    await boxWaits('channel-edit-name', 'news', 'garden')
   }
   return async () => {
     lost = [/^PUT /, () => says(200, channelOf('second', { uid: 'one', save_seq: 11 }))]
@@ -13296,6 +13329,7 @@ for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['
       type('channel-edit-name', 'onee')
       type('channel-edit-name', 'one')
       await heardRenamed('one', 'garden')
+      await boxWaits('channel-edit-name', 'one', 'garden')
       assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['garden', true])
       type('channel-edit-about', 'words')
       windowSent()
@@ -13338,6 +13372,7 @@ const leftWhileRead = async () => {
   type('channel-edit-name', 'one')
   heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 12 })
   await pass(300)
+  await boxWaits('channel-edit-name', 'one', 'garden')
   assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['garden', true])
   return async () => {
     room = numberedName('keepers', 14)
@@ -17254,6 +17289,7 @@ for (const field of ['about', 'name'] as const)
       assert.equal(propsAt(`channel-edit-${field}`).value, `${old}s`)
       type(`channel-edit-${field}`, old)
       await settle()
+      await boxWaits(`channel-edit-${field}`, old, Object.values(his)[0]!)
       assert.deepEqual([propsAt(`channel-edit-${field}`).value, propsAt('channel-edit-submit').disabled], [Object.values(his)[0], true])
       const [other, words] = field === 'about' ? ['name', 'second'] : ['about', 'words']
       type(`channel-edit-${other}`, words)
@@ -17309,6 +17345,94 @@ for (const [then, told] of [['left unwritten', /changed somewhere else/], ["with
       lost = null
       assert.match(toldNow(), told)
     })
+const inBoxes = async (field: 'name' | 'about') => {
+  room = counted({ about: 'old' })
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  const his = field === 'about' ? { about: 'theirs' } : { name: 'garden' }
+  const hears = async () => {
+    room = counted({ about: 'old', ...his, save_seq: 12 } as never)
+    heard({ what: field === 'about' ? 'channel_about' : 'channel_renamed', channel: 'one', ...his, uid: 'one', seq: 12 } as never)
+    await settle()
+  }
+  return { id: `channel-edit-${field}`, old: field === 'about' ? 'old' : 'one', his: Object.values(his)[0]!, other: field === 'about' ? 'name' : 'about', hears }
+}
+for (const field of ['name', 'about'] as const) {
+  test(`channel window: the ${field} box keeps what it shows while it is in use, also with letters typed and taken away, and follows when it is left`, async () => {
+    const { id, old, his, other, hears } = await inBoxes(field)
+    enterBox(`channel-edit-${other}`)
+    await settle()
+    enterBox(id)
+    await hears()
+    assert.deepEqual([propsAt(id).value, propsAt('channel-edit-submit').disabled], [old, true])
+    type(id, `${old}s`)
+    assert.deepEqual([propsAt(id).value, propsAt('channel-edit-submit').disabled], [`${old}s`, false])
+    type(id, old)
+    assert.deepEqual([propsAt(id).value, propsAt('channel-edit-submit').disabled], [old, true])
+    await boxWaits(id, old, his)
+    assert.deepEqual([propsAt('channel-edit-submit').disabled, windowSent()], [true, []])
+    await shutOne(SHUT.edit)
+  })
+
+  test(`channel window: a save by the keys from the ${field} box sends nothing for it when it reads as it showed, and the box follows`, async () => {
+    const { id, old, his, other, hears } = await inBoxes(field)
+    type(`channel-edit-${other}`, 'words')
+    enterBox(id)
+    await hears()
+    assert.equal(propsAt(id).value, old)
+    windowSent()
+    lost = [PUT_ONE, () => says(403, { error: 'not your channel' })]
+    await saveKey()
+    await pass(1000)
+    lost = null
+    assert.deepEqual([windowSent().map(({ name, about }) => ({ name, about })), propsAt(id).value], [[{ name: undefined, about: undefined, [other]: 'words' }], his])
+    await shutOne(SHUT.edit)
+  })
+}
+
+for (const then of ['untouched', 'with letters typed and taken away before', 'with letters typed before and taken away after'] as const)
+  test(`settings: the form with the name box in use, ${then} another owner renames the channel, stays open, and the box follows when it is left`, async () => {
+    await openOne()
+    enterBox('channel-name')
+    if (then !== 'untouched') type('channel-name', 'ones')
+    if (then === 'with letters typed and taken away before') type('channel-name', 'one')
+    await heardRenamed('one', 'garden')
+    if (then === 'with letters typed before and taken away after') type('channel-name', 'one')
+    assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['one', false])
+    await boxWaits('channel-name', 'one', 'garden')
+    assert.deepEqual([keys.save!.dirty, puts], [false, []])
+    await press('channel-cooldown-30')
+    await submit('channel-name')
+    await pass(1000)
+    assert.deepEqual([puts, inWindow()], [['garden/cooldown 30'], ''])
+  })
+
+test('settings: an untouched form closes on a rename once the name box is left', async () => {
+  await openOne()
+  enterBox('channel-name')
+  leaveBox()
+  await heardRenamed('one', 'garden')
+  assert.equal(has('channel-name'), false)
+})
+
+test('settings: a save by the keys from the name box sends no name when it reads as it showed, also with letters typed and taken away, and the box follows', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  enterBox('channel-name')
+  await heardRenamed('one', 'garden')
+  assert.equal(propsAt('channel-name').value, 'one')
+  type('channel-name', 'ones')
+  type('channel-name', 'one')
+  assert.equal(propsAt('channel-name').value, 'one')
+  puts.length = 0
+  slow = /\/cooldown$/
+  await saveKey()
+  assert.equal(propsAt('channel-name').value, 'garden')
+  slow = null
+  waits.splice(0).forEach((one) => one.go())
+  await pass(1000)
+  assert.deepEqual([puts, inWindow()], [['garden/cooldown 30'], ''])
+})
 
 test('channel window: a rename left unwritten is told when the newer one broke off and its second try is refused', async () => {
   await nameLate()
