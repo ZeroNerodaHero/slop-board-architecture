@@ -2383,7 +2383,10 @@ function withEnds(now: ChannelDraft, endOf: (field: ChannelField) => SavesEnd, r
     ...(named && (endOf('name') === 'not stored' ? { typed: true } : { name: item.name })),
     ...((seers || cooldown) && { picked: { ...now.picked, ...(seers && { seers: true as const }), ...(cooldown && { cooldown: true as const }) } })
   };
-  return onItsWay.seers && endOf('seers') === 'not stored' ? withoutGone(ended, room) : ended;
+  if (!onItsWay.seers || endOf('seers') !== 'not stored') return ended;
+  const left = withoutGone(ended, room);
+  const isUnpressed = left !== ended && seers && left.roles.length > 0 && !left.was.hidden && [...left.tried.seers, seersWord(left.was.roles)].every((word) => word === seersWord(left.roles));
+  return isUnpressed ? { ...left, picked: { ...left.picked, seers: undefined }, tried: { ...left.tried, seers: [] } } : left;
 }
 
 function withinKind(channels: Channel[], voice: boolean, kindOrder: string[]): string[] {
