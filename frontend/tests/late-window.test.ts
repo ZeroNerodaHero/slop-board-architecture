@@ -2905,7 +2905,7 @@ for (const by of ['the keys', 'the button'])
         if (how === 'at once') breaksOnce()
         for (let n = 0; n < 4; n += 1) await answerAll()
         await pass(1000)
-        assert.deepEqual([rolePuts(), puts.at(-1)!.split(' ')[1], inWindow()], [[], '"second"', given ? '' : 'channel visibility not saved: not allowed'])
+        assert.deepEqual([rolePuts(), puts.at(-1)!.split(' ')[1], inWindow()], [[], '"second"', given ? '' : here('channel visibility not saved: not allowed')])
       })
 
 const pageNamed = async (name: string, kept: string[]) => {
@@ -2957,7 +2957,7 @@ for (const how of ['in turn', 'at once'])
         await answerAll()
       }
       await pass(1000)
-      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [['one "news"'], false, line])
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [['one "news"'], false, here(line)])
     })
 
 test('a name saved beside a role that waited tells in a notice that the role was not allowed when settings are closed meanwhile', async () => {
@@ -3534,7 +3534,7 @@ for (const by of ['the keys', 'the button']) {
           await answerAll()
         }
         await pass(1000)
-        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], given ? '' : 'channel visibility not saved: not allowed'])
+        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], given ? '' : here('channel visibility not saved: not allowed')])
       })
 
   for (const how of ['in turn', 'at once'])
@@ -3770,7 +3770,7 @@ for (const by of ['the keys', 'the button']) {
         if (when.startsWith('while')) await blueDeleted()
         await answerAll()
         await pass(1000)
-        assert.equal(inWindow(), 'channel visibility not saved: not allowed')
+        assert.equal(inWindow(), here('channel visibility not saved: not allowed'))
         if (by === 'the keys') {
           room = { ...room, perms: { ...room.perms, channels: true } }
           await pageNamed('news', ['green'])
@@ -3838,7 +3838,7 @@ for (const by of ['the keys', 'the button']) {
         if (when.startsWith('while')) await blueDeleted()
         await answerAll()
         await pass(1000)
-        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], 'channel visibility not saved: no such role'])
+        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], here('channel visibility not saved: no such role')])
         if (by === 'the keys') {
           type('channel-name', 'second')
           await save()
@@ -4351,7 +4351,7 @@ for (const by of ['the keys', 'the button']) {
       if (after) await elsewhere(after)
       assert.deepEqual([allLit(), inWindow()], [shown, lostBefore])
       await savesNothing()
-      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? shown : false, told, false])
+      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? shown : false, here(told), false])
     })
 
   for (const [when, meanwhile, after] of [
@@ -4378,7 +4378,7 @@ for (const by of ['the keys', 'the button']) {
     await elsewhere({ roles: [], hidden: false })
     assert.deepEqual([allLit(), inWindow()], [[true, false, false, false], lostBefore])
     await savesNothing()
-    assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? [true, false, false, false] : false, lostBefore])
+    assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? [true, false, false, false] : false, here(lostBefore)])
   })
 
   const leftDark = async (by: 'her' | 'the page') => {
@@ -4490,7 +4490,7 @@ for (const by of ['the keys', 'the button']) {
       await elsewhere({ roles: [] })
       assert.deepEqual([allLit(), inWindow()], [[true, false, false, false], lostBefore])
       await savesNothing()
-      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? [true, false, false, false] : false, lostBefore, false])
+      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? [true, false, false, false] : false, here(lostBefore), false])
     })
   }
 
@@ -4523,7 +4523,7 @@ for (const by of ['the keys', 'the button']) {
     await losesBoth()
     assert.deepEqual([allLit(), inWindow()], [[true, false, false, false], lostBefore])
     await savesNothing()
-    assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? [true, false, false, false] : false, lostBefore])
+    assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? [true, false, false, false] : false, here(lostBefore)])
   })
 
   test(`a role taken off and one ticked in one save, both taken back while the repeat is out, are told in a notice when settings close before that repeat is lost, and nothing else is sent, saved by ${by}`, async () => {
@@ -4740,7 +4740,7 @@ for (const by of ['the keys', 'the button']) {
         await press('channel-role-blue')
         puts.length = 0
         await savesBeside(how)
-        assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+        assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
         if (by === 'the keys') assert.deepEqual([allLit(), keys.save!.dirty], [only('everyone'), false])
         if (ends !== 'can still give a role') {
           numbered(8)
@@ -4790,7 +4790,7 @@ for (const by of ['the keys', 'the button']) {
         await openedBefore()
         if (after) await elsewhere(after)
         await savesBeside(how)
-        assert.equal(inWindow(), lostBefore)
+        assert.equal(inWindow(), here(lostBefore))
       })
 
       test(`a lost repeat that can still arrive is told in a notice when settings are closed after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`} in a channel ${where}, saved by ${by}`, async () => {
@@ -4885,7 +4885,7 @@ for (const by of ['the keys', 'the button']) {
       await elsewhere({ roles: [gives], hidden: false })
       assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [only(gives), lostBefore, false])
       await savesNothing()
-      assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? only(gives) : false, adds ? lostBefore : ''])
+      assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? only(gives) : false, adds ? here(lostBefore) : ''])
       if (!adds) return
       await elsewhere({ roles: [gives, 'green'] })
       await shut()
@@ -4915,7 +4915,7 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [only('everyone'), lostBefore, false])
       puts.length = 0
       await savesBeside(how)
-      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+      assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
       if (by === 'the keys') assert.deepEqual(allLit(), only('everyone'))
       await shut()
       await pass(1000)
@@ -4934,7 +4934,7 @@ for (const by of ['the keys', 'the button']) {
         }
         if (how === 'at once') await heldTwice(async () => {})
         await answerAll()
-        assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+        assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
         await shut()
         await pass(1000)
         assert.deepEqual(stage.shown, [NOTED])
@@ -4990,14 +4990,14 @@ for (const by of ['the keys', 'the button']) {
       await gone('red')
       puts.length = 0
       await savesBeside(how)
-      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+      assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
     })
 
     test(`a role she took back that a lost repeat can still give to a channel another owner opened is told until it arrives, after a save ${saved}, saved by ${by}`, async () => {
       await addStillOut(false)
       puts.length = 0
       await savesBeside(how)
-      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+      assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
       if (by === 'the keys') assert.deepEqual(allLit(), [true, false, false, false])
       await shut()
       await pass(1000)
@@ -5024,7 +5024,7 @@ for (const by of ['the keys', 'the button']) {
       puts.length = 0
       if (has('channel-name')) await save()
       await pass(1000)
-      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+      assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
     }
   })
 
@@ -5052,7 +5052,7 @@ for (const by of ['the keys', 'the button']) {
       await elsewhere({ cooldown: 60 })
       puts.length = 0
       await savesBeside(how)
-      assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+      assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
       await shut()
       await pass(1000)
       assert.deepEqual(stage.shown, [NOTED])
@@ -5070,7 +5070,7 @@ for (const by of ['the keys', 'the button']) {
         await elsewhere(change)
         puts.length = 0
         await savesBeside(how)
-        assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+        assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
         await shut()
         await pass(1000)
         assert.deepEqual(stage.shown, [NOTED])
@@ -5085,7 +5085,7 @@ for (const by of ['the keys', 'the button']) {
     puts.length = 0
     await save()
     await pass(1000)
-    assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+    assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
   })
 
   test(`the line of a lost repeat stays away when another owner opens the channel again after keeping it to a role, saved by ${by}`, async () => {
@@ -6225,7 +6225,7 @@ for (const [over, starts] of QUESTIONS) {
     lost = null
     assert.equal(inWindow(), 'channel visibility and name not saved: pick everyone or a role, name taken')
     await press('channel-cancel')
-    assert.equal(inWindow(), 'channel name not saved: name taken')
+    assert.equal(inWindow(), here('channel name not saved: name taken', 'one'))
   })
 
   test(`the line of the question about ${over} leaves the reasons of a refused cooldown and a refused name, each with its part, when the form is cancelled`, async () => {
@@ -6236,14 +6236,14 @@ for (const [over, starts] of QUESTIONS) {
     lost = null
     assert.equal(inWindow(), 'channel visibility, cooldown and name not saved: pick everyone or a role, not allowed, name taken')
     await press('channel-cancel')
-    assert.equal(inWindow(), 'channel cooldown and name not saved: not allowed, name taken')
+    assert.equal(inWindow(), here('channel cooldown and name not saved: not allowed, name taken', 'one'))
   })
 
   test(`the form that asks about ${over} closes at once when the power to answer is gone, and says so`, async () => {
     await starts()
     if (over === 'a role in doubt') byOther({ roles: [], hidden: false })
     await mayOrder(false, false)
-    assert.deepEqual([has('channel-name'), inWindow(), puts], [false, 'channel visibility not saved: not allowed', []])
+    assert.deepEqual([has('channel-name'), inWindow(), puts], [false, here('channel visibility not saved: not allowed'), []])
   })
 
   test(`the form that asks about ${over} closes at once when the power to answer is gone while a name is out`, async () => {
@@ -6251,9 +6251,9 @@ for (const [over, starts] of QUESTIONS) {
     slow = /^PUT /
     await nameAndSave('solo')
     await mayOrder(false, false)
-    assert.deepEqual([has('channel-name'), inWindow()], [false, 'channel visibility not saved: not allowed'])
+    assert.deepEqual([has('channel-name'), inWindow()], [false, here('channel visibility not saved: not allowed')])
     await answerAll()
-    assert.deepEqual([puts, inWindow()], [['one "solo"'], 'channel visibility not saved: not allowed'])
+    assert.deepEqual([puts, inWindow()], [['one "solo"'], here('channel visibility not saved: not allowed')])
   })
 
   for (const how of ['in turn', 'at once'])
@@ -9466,7 +9466,7 @@ for (const [part, what, picks, put] of WITHOUT_POWER) {
     await mayOrder(false)
     await nameAndSave('news')
     await pass(500)
-    assert.deepEqual([puts, inWindow(), has('channel-name')], [['one "news"'], `${what} not saved: not allowed`, false])
+    assert.deepEqual([puts, inWindow(), has('channel-name')], [['one "news"'], here(`${what} not saved: not allowed`), false])
   })
 
   test(`settings: ${part} picked before the power to set it was gone is told beside a refused name with a reason each, and sent once the power is back`, async () => {
@@ -9568,7 +9568,7 @@ test('settings: a cooldown the server refused stays told when the next save was 
   lost = [/\/cooldown$/, () => says(403, { error: "you can't set a channel's cooldown" })]
   await answerAll()
   lost = null
-  assert.equal(inWindow(), "channel cooldown not saved: you can't set a channel's cooldown")
+  assert.equal(inWindow(), here("channel cooldown not saved: you can't set a channel's cooldown"))
 })
 
 const SEERS_NO = "you can't say who sees a channel"
@@ -10239,7 +10239,7 @@ for (const [what, answer, words] of [
     lost = answer && [...answer]
     await answerAll()
     lost = null
-    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/cooldown 30', 'one/roles ["red"]', 'one "news"'], what === 'refused', words])
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/cooldown 30', 'one/roles ["red"]', 'one "news"'], what === 'refused', here(words, 'one')])
   })
 
 test('settings: who sees a channel that was changed somewhere else beside a refused name is told as not allowed when it is held back later in the same line', async () => {
@@ -10317,7 +10317,7 @@ test('settings: who sees a channel refused by the server keeps its reason when t
   lost = [/\/roles$/, () => says(403, { error: "you can't say who sees a channel" })]
   await answerAll()
   lost = null
-  assert.equal(inWindow(), "channel visibility and cooldown not saved: you can't say who sees a channel, not allowed")
+  assert.equal(inWindow(), here("channel visibility and cooldown not saved: you can't say who sees a channel, not allowed"))
 })
 
 test("settings: a role that was stored beside another owner's without an answer is not told as not allowed, and not given back once that owner took it away", async () => {
@@ -10368,7 +10368,7 @@ for (const [what, starts, picks, later] of [
     await mayOrder(false)
     await nameAndSave('news')
     await pass(500)
-    assert.deepEqual([puts, inWindow()], [['one "news"'], 'channel visibility not saved: not allowed'])
+    assert.deepEqual([puts, inWindow()], [['one "news"'], here('channel visibility not saved: not allowed')])
   })
 
 test('settings: a cooldown that was stored after a refusal and is held back later is not told with the reason of that refusal', async () => {
@@ -10408,7 +10408,7 @@ test('settings: a cooldown picked again without the power to set it is told, tho
   await mayOrder(false)
   await submit('channel-name')
   await answerAll()
-  assert.equal(inWindow(), 'channel cooldown not saved: not allowed')
+  assert.equal(inWindow(), here('channel cooldown not saved: not allowed'))
 })
 
 test('settings: a form without the power to answer does not stay open for a role from before cancel', async () => {
@@ -10424,7 +10424,7 @@ test('settings: a form without the power to answer does not stay open for a role
   await nameAndSave('second')
   breaksOnce()
   await answerAll()
-  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: not allowed', false])
+  assert.deepEqual([inWindow(), has('channel-name')], [here('channel visibility not saved: not allowed'), false])
 })
 
 test('settings: a role that was not sent at once, because the power to set it was gone, is told and sent with the next save', async () => {
@@ -10522,7 +10522,7 @@ test('settings: a role taken back without the power to set it is told as not all
     throw new TypeError('Failed to fetch')
   }]
   await answerAll()
-  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: not allowed', false])
+  assert.deepEqual([inWindow(), has('channel-name')], [here('channel visibility not saved: not allowed'), false])
 })
 
 test('settings: a cooldown held back without the power to set it is not told once its channel is deleted', async () => {
@@ -13127,7 +13127,7 @@ test('settings: a role taken off without an answer is still told while it is the
   byOther({ cooldown: 60 })
   await answerAll()
   await pass(1000)
-  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: could not reach the server', false])
+  assert.deepEqual([inWindow(), has('channel-name')], [here('channel visibility not saved: could not reach the server'), false])
 })
 
 test('settings: a role on its way taken back in a hidden channel opened again does not open it to everyone', async () => {
@@ -13723,7 +13723,7 @@ for (const [what, kept, first, again] of OTHER_PICKS)
         await answerAll()
         await pass(500)
         const stays = what !== 'everyone'
-        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], !stays && how === 'was refused' ? '' : `channel visibility not saved: ${why}`, stays])
+        assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], !stays && how === 'was refused' ? '' : here(`channel visibility not saved: ${why}`), stays])
         if (stays) assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
         assert.equal(puts.filter((put) => put.includes('"news"')).length, named ? 1 : 0)
       })
@@ -13743,7 +13743,7 @@ test('settings: everyone saved in the form opened again tells that the role from
   }]
   await answerAll()
   await pass(500)
-  assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], 'channel visibility not saved: no answer here', false])
+  assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], here('channel visibility not saved: no answer here'), false])
 })
 
 for (const at of ['in turn', 'at once'] as const)
@@ -13767,7 +13767,7 @@ for (const at of ['in turn', 'at once'] as const)
       }]
     await answerAll()
     await pass(500)
-    assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], `channel visibility not saved: ${at === 'in turn' ? 'no answer here' : 'could not reach the server'}`, false])
+    assert.deepEqual([stage.shown, inWindow(), has('channel-name')], [[], here(`channel visibility not saved: ${at === 'in turn' ? 'no answer here' : 'could not reach the server'}`), false])
     assert.equal(puts.at(-1), 'one "news"')
   })
 
@@ -13818,7 +13818,7 @@ for (const presses of [false, true])
     lost = [ROLES_PUT, () => (lost = null, byOther({ roles: ['red'] }), says(502, { error: 'no answer here' }))]
     await answerAll()
     await pass(500)
-    assert.deepEqual([inWindow(), stage.shown, has('channel-name')], ['channel visibility not saved: no answer here', [], false])
+    assert.deepEqual([inWindow(), stage.shown, has('channel-name')], [here('channel visibility not saved: no answer here'), [], false])
     assert.deepEqual(puts, ['one/roles ["red"]', 'one/roles ["red","blue"]', 'one "news"'])
   })
 
@@ -14015,7 +14015,7 @@ for (const by of ['the keys', 'the button'] as const)
       if (at === 'at once') breaksOnce()
       await answeredInOrder()
       await pass(1000)
-      assert.deepEqual([inWindow(), inOpenForm(), puts.at(-1)], [has('channel-name') ? named : line, '', 'one/cooldown 15'])
+      assert.deepEqual([inWindow(), inOpenForm(), puts.at(-1)], [named, '', 'one/cooldown 15'])
     })
   }
 
@@ -14192,7 +14192,7 @@ for (const by of ['the keys', 'the button'] as const)
         lost = [ROLES_PUT, answer]
         await answeredInOrder()
         await pass(1500)
-        assert.deepEqual([puts.filter((put) => put.includes('"news"') || put.includes('cooldown')).sort(), inWindow()], [['one "news"', 'one/cooldown 30'], `channel visibility not saved: ${why}`])
+        assert.deepEqual([puts.filter((put) => put.includes('"news"') || put.includes('cooldown')).sort(), inWindow()], [['one "news"', 'one/cooldown 30'], here(`channel visibility not saved: ${why}`, why === 'not allowed' ? 'news' : 'one')])
       })
 
 for (const atOnce of [false, true])
@@ -14625,7 +14625,7 @@ for (const [how, roles, told] of [
       byOther({ cooldown: 60 })
       await answerAll()
       await pass(1000)
-      assert.deepEqual([inWindow(), has('channel-name')], [told ? 'channel visibility not saved: no answer here' : '', false])
+      assert.deepEqual([inWindow(), has('channel-name')], [told ? here('channel visibility not saved: no answer here') : '', false])
     })
 
 test('settings: a red that got no answer is still told after a blue saved before it, and sent again at once with a later cooldown, is stored', async () => {
@@ -14669,7 +14669,7 @@ test('settings: a red that got no answer is still told after a blue saved before
   byOther({ cooldown: 60 })
   await answerAll()
   await pass(1000)
-  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: no answer here', false])
+  assert.deepEqual([inWindow(), has('channel-name')], [here('channel visibility not saved: no answer here'), false])
 })
 
 const REMOVAL_LOST: [string, string[], (() => Promise<void>)?][] = [
@@ -14706,7 +14706,7 @@ for (const atOnce of [false, true])
       byOther({ cooldown: 60 })
       await answerAll()
       await pass(1000)
-      assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: could not reach the server', false])
+      assert.deepEqual([inWindow(), has('channel-name')], [here('channel visibility not saved: could not reach the server'), false])
     })
 
 
@@ -16877,6 +16877,8 @@ const ends = async () => {
   await land()
   await pass(500)
 }
+const nameNow = () => puts.findLast((put) => /^\w+ "\w+"$/.test(put))?.split('"')[1] ?? 'one'
+const here = (words: string, name = nameNow()) => (has('channel-name') ? words : words.replace(/^channel /, `#${name} `))
 const inWindow = () => String([inManage()].flat().join(''))
 
 for (const [what, open, id, path, , [first, second]] of PRESSED)
@@ -18529,7 +18531,7 @@ for (const first of ['one', 'two'])
         heard({ what: 'seers' })
         await pass(300)
       }
-      assert.equal(inWindow(), ends === 'cancel' ? LOST_ALONE : LOST_TWO)
+      assert.equal(inWindow(), ends === 'cancel' ? here(LOST_ALONE, 'two') : LOST_TWO)
     })
 for (const first of ['one', 'two'])
   for (const ends of ['nothing', 'a press on another channel'])
@@ -18539,7 +18541,7 @@ for (const first of ['one', 'two'])
       const asks = '#solo visibility not saved: pick everyone or a role'
       const tells = async (who: string) => answersFor(who, who === 'two' ? TWO_LOST : null)
       await tells(first)
-      assert.equal(inWindow(), first === 'two' ? LOST_ALONE : asks)
+      assert.equal(inWindow(), first === 'two' ? here(LOST_ALONE, 'two') : asks)
       await tells(first === 'two' ? 'one' : 'two')
       if (ends !== 'nothing') {
         await press('channel-open-two')
@@ -18616,7 +18618,7 @@ for (const [over, asks] of [["everyone's", () => askedOverEveryone()], ['hidden'
       await asks()
       await press(`channel-${answer}`)
       await powerGone(false)
-      assert.deepEqual([puts, has('channel-name'), inWindow()], [[], false, 'channel visibility not saved: not allowed'])
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [[], false, here('channel visibility not saved: not allowed')])
     })
 
 for (const role of ['blue', 'red']) {
@@ -18939,7 +18941,7 @@ for (const how of ['in turn', 'at once'])
             await pass(100)
           }
           await pass(300)
-          assert.deepEqual([rolePuts(), inWindow()], [[], says404 ? 'channel name not saved: no such channel' : ''])
+          assert.deepEqual([rolePuts(), inWindow()], [[], says404 ? here('channel name not saved: no such channel', 'one') : ''])
         })
 
 const roleInDoubtOverOpen = async () => {
@@ -19079,7 +19081,7 @@ for (const [over, starts] of QUESTIONS) {
     await mayOrder(false)
     assert.deepEqual([has('channel-name'), inWindow()], [true, KEEPS])
     await answerAll()
-    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], false, KEEPS])
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], false, here(KEEPS)])
   })
 }
 

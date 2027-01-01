@@ -146,13 +146,13 @@ test('what is told after a question ended while its notice is up does not carry 
   assert.deepEqual(noticeOf(withUnsaved(up, next, true), true).unsaved, next)
 })
 
-test('the line of a channel carries its name only while another channel is open', () => {
+test('the line of a channel carries its name unless the form of that channel is open', () => {
   const garden = { opening: 1, key: 'garden' }
   const cooldown = { whats: ['channel cooldown'], whys: ['not allowed'], alone: false, of: { garden: '#garden' } }
   const sights = { line: true, form: true }
   const namedIn = (now: ReturnType<typeof told.withUnsaved>, open: typeof garden | null) => told.inPlace(now, open).line.unsaved?.named
   for (const now of [told.withUnsaved(NOTHING_TOLD, cooldown, garden, sights), told.withUnsaved(NOTHING_TOLD, cooldown, null, sights)]) {
-    assert.equal(namedIn(now, null), undefined)
+    assert.deepEqual(namedIn(now, null), ['garden cooldown'])
     assert.equal(namedIn(now, { ...garden, opening: 2 }), undefined)
     assert.deepEqual(namedIn(now, { opening: 3, key: 'music' }), ['garden cooldown'])
   }
@@ -202,4 +202,13 @@ test('an error beside it leaves only the unread words in the notice', () => {
   const both = told.withUnsaved(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: false, form: true }), ofNews, MUSIC, { line: false, form: true })
   const moved = withError(told.inPlace(both, null), BROKE, false)
   assert.deepEqual(noticeOf(moved, false), { error: BROKE, unsaved: both.line.unsaved })
+})
+
+test('a line about the open channel and another one names only the other one', () => {
+  const sights = { line: true, form: true }
+  const refused = (channel: string, what: string) => ({ whats: [what], whys: ['not allowed'], alone: false, of: { [channel]: `#${channel}` } })
+  const both = told.withUnsaved(told.withUnsaved(NOTHING_TOLD, refused('garden', 'channel cooldown'), null, sights), refused('music', 'channel name'), null, sights)
+  const names = (open: { opening: number; key: string } | null) => told.lineParts(told.inPlace(both, open)).map(({ whats, named }) => named ?? whats)
+  assert.deepEqual(names({ opening: 1, key: 'music' }), [['channel name'], ['garden cooldown']])
+  assert.deepEqual(names(null), [['garden cooldown'], ['music name']])
 })
