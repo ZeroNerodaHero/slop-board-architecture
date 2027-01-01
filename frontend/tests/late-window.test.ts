@@ -3807,6 +3807,131 @@ for (const [what, path, first, back, other] of [
     assert.deepEqual([said.slice(before).filter((ask) => path.test(ask)).length, stage.shown, inWindow()], [1, [], ''])
   })
 
+const breaksBetween = async (first: () => Promise<void>, between: () => Promise<void>, last: () => Promise<void>, answers: [RegExp, () => Response]) => {
+  slow = /^PUT /
+  await first()
+  await submit('channel-name')
+  await between()
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    throw new TypeError('Failed to fetch')
+  }]
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  const atOnce = waits.splice(0)
+  slow = null
+  await last()
+  await submit('channel-name')
+  puts.length = 0
+  lost = answers
+  for (const { go } of atOnce) go()
+  await pass(12_000)
+  lost = null
+  return atOnce.map(({ ask }) => ask.split('/slop/')[1]!)
+}
+const names = (name: string) => async () => type('channel-name', name)
+const picksCooldown = (secs: number) => () => press(`channel-cooldown-${secs}`)
+
+test('settings: a cooldown put back while the one sent at once is refused is not sent, and nothing is told', async () => {
+  await openOne()
+  const sent = await breaksBetween(names('news'), picksCooldown(30), picksCooldown(0), [/\/cooldown$/, () => says(403, { error: 'not allowed' })])
+  assert.deepEqual([sent.sort(), puts.sort(), stage.shown, inWindow(), has('channel-name')], [['channels/one', 'channels/one/cooldown'], ['one "news"', 'one/cooldown 30'], [], '', false])
+})
+
+test('settings: a role taken back while the one sent at once is refused is not told, in a hidden channel', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  const picksRed = () => press('channel-role-red')
+  const sent = await breaksBetween(names('news'), picksRed, picksRed, [/\/roles$/, () => says(404, { error: 'no such role' })])
+  assert.deepEqual([sent.sort(), puts.sort(), stage.shown, inWindow(), has('channel-name')], [['channels/one', 'channels/one/roles'], ['one "news"', 'one/roles ["red"]'], [], '', false])
+})
+
+test('settings: a role taken back while the one sent at once is stored does not open a hidden channel to everyone when the name beside it is refused', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  const picksRed = () => press('channel-role-red')
+  const nameAndRed = async () => {
+    type('channel-name', 'second')
+    await picksRed()
+  }
+  await breaksBetween(names('news'), nameAndRed, picksRed, [PUT_ONE, () => says(409, { error: 'name taken' })])
+  assert.deepEqual([puts.sort(), inWindow()], [['one "second"', 'one/roles ["red"]'], 'channel visibility and name not saved: pick everyone or a role'])
+})
+
+for (const [what, picks, put] of [
+  ['cooldown', picksCooldown(30), 'one/cooldown 30'],
+  ['role', () => press('channel-role-red'), 'one/roles ["red"]']
+] as const)
+  test(`settings: a ${what} stored by the save sent at once is not sent again when the name beside it is refused`, async () => {
+    await openOne()
+    await breaksBetween(async () => void (await picks()), names('second'), names('one'), [PUT_ONE, () => says(409, { error: 'name taken' })])
+    assert.deepEqual([puts.sort(), stage.shown, inWindow(), has('channel-name')], [['one "second"', put], [], '', false])
+  })
+
+test('settings: a cooldown put back is sent when an older one broke off, though the one sent at once is refused', async () => {
+  await openOne()
+  await breaksBetween(picksCooldown(30), picksCooldown(15), picksCooldown(0), [/\/cooldown$/, () => {
+    lost = null
+    return says(403, { error: 'not allowed' })
+  }])
+  assert.deepEqual([puts, stage.shown, inWindow()], [['one/cooldown 15', 'one/cooldown 0'], [], ''])
+})
+
+test('settings: a cooldown put back is sent when the one sent at once got no answer', async () => {
+  await openOne()
+  await breaksBetween(names('news'), picksCooldown(30), picksCooldown(0), [/\/cooldown$/, () => {
+    lost = null
+    return says(502, { error: 'no answer here' })
+  }])
+  assert.deepEqual([puts.sort(), stage.shown, inWindow()], [['news/cooldown 0', 'one "news"', 'one/cooldown 30'], [], ''])
+})
+
+test('settings: a press like the one sent at once is not sent again once that one is stored', async () => {
+  await openOne()
+  await breaksBetween(picksCooldown(30), picksCooldown(15), async () => undefined, [/^GET nothing$/, () => says(500, {})])
+  assert.deepEqual([puts, stage.shown, inWindow(), has('channel-name')], [['one/cooldown 15'], [], '', false])
+})
+
+test('settings: a name saved again behind another one is sent once when it was refused before', async () => {
+  await openOne()
+  slow = /^PUT /
+  for (const name of ['news', 'second', 'news']) {
+    type('channel-name', name)
+    await submit('channel-name')
+  }
+  slow = null
+  lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
+  waits.splice(0)[0]!.go()
+  await pass(1000)
+  lost = null
+  assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['news'], 'channel name not saved: name taken'])
+})
+
+test('channel window: a press of both that is itself the last one stored tells its doubt when its second try gets no answer', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  const [first] = waits.splice(0)
+  room = ofOne({ name: 'news', about: 'old' })
+  lost = [PUT_ONE, () => {
+    throw new TypeError('Load failed')
+  }]
+  first!.go()
+  await pass(1000)
+  const [second] = waits.splice(0)
+  slow = null
+  room = named('theirs', 'words')
+  lost = [PUT_ONE, () => says(502, { error: 'no answer here' })]
+  second!.go()
+  await pass(12_000)
+  lost = null
+  assert.match(stage.shown.join(), /save channel .*no answer here/)
+  if (has(SHUT.edit)) await shutOne(SHUT.edit)
+})
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const GROUP_READ = /^GET \/api\/groups\/slop(\?|$)/
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
