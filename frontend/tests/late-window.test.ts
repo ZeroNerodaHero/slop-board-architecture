@@ -1698,15 +1698,59 @@ const answerAll = async () => {
   await pass(1000)
 }
 
+const HID: Record<string, 'heard before the pick' | 'heard before the save' | 'heard after the save' | 'heard between two saves'> = {
+  'before the role is picked': 'heard before the pick',
+  'after the role is picked': 'heard before the save',
+  'after the role is saved': 'heard after the save',
+  'while the role is being saved': 'heard between two saves'
+}
+for (const [when, at] of Object.entries(HID))
+  test(`a role picked and taken back in a channel another owner hid ${when}, while the form was open, asks for a pick and does not open it`, async () => {
+    const hides = async (now: string) => now === at && elsewhere({ roles: [], hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await hides('heard before the pick')
+    await press('channel-role-red')
+    await hides('heard before the save')
+    await submit('channel-name')
+    await hides('heard after the save')
+    await hides('heard between two saves')
+    if (at === 'heard before the save' || at === 'heard between two saves') await elsewhere({ roles: ['red'], hidden: false })
+    await press('channel-role-red')
+    if (at === 'heard before the pick' || at === 'heard after the save') assert.deepEqual(lit('seers-everyone', 'role-red'), [false, false])
+    if (at === 'heard after the save') await elsewhere({ roles: ['red'], hidden: false })
+    await submit('channel-name')
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name')], [['one/roles ["red"]'], true])
+    assert.match(inWindow(), /pick everyone or a role$/)
+  })
+
+for (const saves of [false, true])
+  test(`a channel hidden while its form was open and opened to everyone again is not asked about when a role is ${saves ? 'saved, and another' : ''} picked and taken back`, async () => {
+    await openOne()
+    await elsewhere({ roles: [], hidden: true })
+    await press('channel-role-red')
+    if (saves) await saveKey()
+    await elsewhere({ roles: [], hidden: false })
+    if (saves) await press('channel-role-red')
+    await press('channel-role-red')
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+    puts.length = 0
+    await nameAndSave('news')
+    assert.deepEqual([puts, has('channel-name')], [['one "news"'], false])
+  })
+
 test('a form whose channel another owner hid meanwhile asks for a pick when a role is taken back, and does not open it', async () => {
   byOther({ roles: ['red'] })
+  room = counted()
   await openOne()
-  await press('channel-role-blue')
   slow = /^PUT /
-  await submit('channel-name')
+  await pickAndSave('channel-cooldown-30')
+  await pickAndSave('channel-role-blue')
   await elsewhere({ roles: [], hidden: true })
   lost = [/\/roles$/, saveLeft]
   await answerAll()
+  assert.equal((turns.at(-1) as { seen?: number }).seen, 7)
   await press('channel-role-blue')
   slow = /^PUT /
   await submit('channel-name')
