@@ -2142,7 +2142,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const tellOfIt: Tell = (next) => {
       lineAsks.current = next?.whys.includes(PICK_WHO) && openNow.current?.opening === held.opening ? held.opening : null;
       if (lineAsks.current !== null) read.add(held.opening);
-      tell(next && { ...next, of: [channelTitle(called.here() ?? called.last(), draftItem)] });
+      tell(next && { ...next, of: { [held.uid ?? channelTitle(draftItem.name, draftItem)]: channelTitle(called.here() ?? called.last(), draftItem) } });
     };
     void saveInTurn(key, tellOfIt, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
       ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }

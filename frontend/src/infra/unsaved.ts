@@ -8,10 +8,12 @@ export interface Unsaved {
   whys: string[];
   alone: boolean;
   undone?: Undone[];
-  of?: string[];
+  of?: Titles;
   named?: string[];
   over?: true;
 }
+
+export type Titles = Record<string, string>;
 
 export interface Undone {
   doing: string;
@@ -79,13 +81,13 @@ const together = (a: string[], b: string[]): string[] => [...new Set([...a, ...b
 export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   if (!now) return next;
   const undone = [...(now.undone ?? []), ...(next.undone ?? [])];
-  const of = together(now.of ?? [], next.of ?? []);
+  const of = (now.of ?? next.of) && { ...now.of, ...next.of };
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
-  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of.length > 0 && { of }), ...(named && { named }) };
+  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }) };
 }
 
 export function namedByChannel(unsaved: Unsaved): Unsaved {
-  const [channel] = unsaved.of ?? [];
+  const [channel] = Object.keys(unsaved.of ?? {});
   return channel ? { ...unsaved, named: unsaved.whats.map((what) => channel + what.slice(what.indexOf(' '))) } : unsaved;
 }
 
@@ -99,10 +101,29 @@ export function namesOf(whats: string[]): string {
 
 const channelIn = (what: string): string => what.split(' ')[0] ?? '';
 
-function fieldsOf({ whats, named = whats, of = [] }: Unsaved, away: boolean): string {
+const titleIn = (of: Titles, word: string): string => (Object.hasOwn(of, word) ? (of[word] ?? word) : word);
+
+const titled = (what: string, of: Titles): string => titleIn(of, channelIn(what)) + what.slice(channelIn(what).length);
+
+function withTitles(unsaved: Unsaved): Unsaved {
+  const { named, undone: presses, of } = unsaved;
+  if (!of) return unsaved;
+  return {
+    ...unsaved,
+    ...(named && { named: together(named.map((what) => titled(what, of)), []) }),
+    ...(presses && {
+      undone: presses.map(({ what, tries, ...one }) => ({
+        ...one,
+        what: what && titled(what, of),
+        ...(tries && { tries: tries.split(' ').map((word) => titleIn(of, word)).join(' ') })
+      }))
+    })
+  };
+}
+
+function fieldsOf({ whats, named }: Unsaved): string {
+  if (!named) return namesOf(whats);
   const [first = '', second = ''] = named;
-  const ofChannels = named.every((what) => of.includes(channelIn(what)));
-  if (named === whats || (!ofChannels && !away)) return namesOf(whats);
   return named.length === 2 && channelIn(first) !== channelIn(second) ? `${first} not saved and ${second}` : namesOf(named);
 }
 
@@ -123,14 +144,16 @@ export const NAMES_THE_PRESS = /^not (\w+): /;
 
 export const whyAlone = (err: unknown): string => (err instanceof Unknown ? err.why : messageOf(err).replace(NAMES_THE_PRESS, ''));
 
-export function undone(doing: string, what: string | undefined, err: unknown, asks?: string, named = false): Unsaved {
-  if (err instanceof Unknown) return { whats: [], whys: [err.why], alone: false, undone: [{ doing, what, tries: err.tries }] };
+export function undone(doing: string, what: string | undefined, err: unknown, asks?: string, named: boolean | Titles = false): Unsaved {
+  const of = typeof named === 'object' && { of: named };
+  if (err instanceof Unknown) return { whats: [], whys: [err.why], alone: false, undone: [{ doing, what, tries: err.tries }], ...of };
   const why = messageOf(err);
   const [says = '', own = doing] = NAMES_THE_PRESS.exec(why) ?? [];
-  return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named }) }] };
+  return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named: true }) }], ...of };
 }
 
-export function refusalWords(unsaved: Unsaved, away: boolean): { text: string; what?: string; lead?: string } {
+export function refusalWords(told: Unsaved, away: boolean): { text: string; what?: string; lead?: string } {
+  const unsaved = withTitles(told);
   const presses = unsaved.undone ?? [];
   const named = away || (presses.length > 0 && presses.every((one) => one.named));
   const words = (own: boolean) =>
@@ -138,7 +161,7 @@ export function refusalWords(unsaved: Unsaved, away: boolean): { text: string; w
       presses.map(({ doing, what, asks, tries }) => tries ?? (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
       []
     );
-  if (presses.length === 0) return { text: unsavedText(unsaved), what: fieldsOf(unsaved, away) };
+  if (presses.length === 0) return { text: unsavedText(unsaved), what: fieldsOf(unsaved) };
   const many = `${words(true).length} changes`;
   if (words(named).length > 2 && presses.some(({ asks, tries }) => asks ?? tries)) return { text: `${many}: ${unsaved.whys.join(', ')}`, ...(named && { lead: many }) };
   if (words(named).length > 2) return { text: unsavedText(unsaved), what: 'changes' };
