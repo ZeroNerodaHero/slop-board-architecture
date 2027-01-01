@@ -251,11 +251,26 @@ const CASES = {
   'somebody else renames or deletes the open channel': [
     {},
     async (it) => {
+      const form = () => it.page.evaluate(() => [document.querySelector('#channel-form [role=heading]')?.textContent, document.querySelector('#channel-name')?.value]);
+      const shows = async (want, what) => {
+        for (const end = Date.now() + 4000; JSON.stringify(await form()) !== JSON.stringify(want) && Date.now() < end; ) await wait(30);
+        await wait(150);
+        same(await form(), want, what);
+      };
       await it.openChannel('music');
       await it.press('#channel-name');
       it.at.rename('music', 'songs');
+      await shows(['#songs', 'music'], 'the heading and the box with the cursor in it');
+      await it.rests('channel-name', 'after another name, the cursor in the box');
+      await it.press('#channel-form [role=heading]');
+      await shows(['#songs', 'songs'], 'the heading and the box once it was left');
+      await it.press('#channel-cancel');
       await it.gone('#channel-form');
-      await it.rests('channel-open-songs', 'after another name');
+      await it.rests('channel-open-songs', 'after cancel');
+      await it.openChannel('songs');
+      it.at.rename('songs', 'tunes');
+      await it.gone('#channel-form');
+      await it.rests('channel-open-tunes', 'after another name, the cursor in no field');
       await it.openChannel('stage');
       await it.press('#channel-name');
       it.at.drop('stage');
