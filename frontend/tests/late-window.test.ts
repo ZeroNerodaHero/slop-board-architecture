@@ -4474,9 +4474,9 @@ for (const by of ['the keys', 'the button']) {
     }
   }
 
-  for (const [what, pressed] of [
-    ['a role ticked and unticked', ['green', 'green']],
-    ['a role taken off', ['red']]
+  for (const [what, pressed, gives] of [
+    ['a role ticked and unticked', ['green', 'green'], true],
+    ['a role taken off', ['red'], false]
   ] as const) {
     test(`roles she never touched go dark with a channel another owner hid after the save of ${what} was lost, and her save asks, saved by ${by}`, async () => {
       await lostOnce(...(pressed as unknown as [string, ...string[]]))
@@ -4485,13 +4485,49 @@ for (const by of ['the keys', 'the button']) {
       await asksTwice()
     })
 
-    test(`everyone is lit and nothing is sent when another owner opens the channel after the save of ${what} was lost, saved by ${by}`, async () => {
+    test(`everyone is lit and nothing is sent when another owner opens the channel after the save of ${what} was lost, and ${gives ? 'the line stays while the role can still arrive' : 'the line goes as that save can change nothing'}, saved by ${by}`, async () => {
       await lostOnce(...(pressed as unknown as [string, ...string[]]))
       await elsewhere({ roles: [] })
       assert.deepEqual([allLit(), inWindow()], [[true, false, false, false], lostBefore])
       await savesNothing()
-      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? [true, false, false, false] : false, here(lostBefore), false])
+      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? [true, false, false, false] : false, gives ? here(lostBefore) : '', false])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, gives ? [NOTED] : [])
     })
+  }
+
+  for (const [why, answer] of NO_ANSWER) {
+    const told = why === 'a 503' ? 'database error' : 'could not reach the server'
+    const takenOff = async (...news: ByOther[]) => {
+      withThree({ roles: ['red', 'blue'] })
+      await openOne()
+      await press('channel-role-red')
+      lost = [/^PUT /, answer]
+      await save()
+      await pass(1000)
+      lost = null
+      assert.equal(inWindow(), `channel visibility not saved: ${told}`)
+      for (const one of news) await elsewhere(one)
+      puts.length = 0
+    }
+    const isOver = async () => {
+      assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    }
+
+    for (const how of ['alone', 'in turn', 'at once'])
+      for (const [what, news] of [
+        ['opens the channel', [{ roles: [] }]],
+        ['hides the channel and then gives it to a role she did not touch', [{ roles: [], hidden: true }, { roles: ['green'], hidden: false }]]
+      ] as [string, ByOther[]][])
+        test(`the line of a role taken off that ended with ${why} goes when another owner ${what}, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, and nothing is told when settings are closed, saved by ${by}`, async () => {
+          await takenOff(...news)
+          await savesBeside(how)
+          await isOver()
+        })
   }
 
   const bothTakenBack = async () => {
