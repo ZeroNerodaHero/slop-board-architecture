@@ -17504,3 +17504,60 @@ for (const how of ['in turn', 'at once'])
         await pass(600)
         assert.deepEqual([rolePuts().length, has('channel-name'), inWindow()], [1, false, ''])
       })
+
+const opensHidden = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  puts.length = 0
+}
+const redMayLand = async (asks: boolean) => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await elsewhere({ roles: ['red'], hidden: false })
+  if (!asks) return
+  await submit('channel-name')
+  await pass(600)
+  await press('channel-role-red')
+}
+const blueWhileNameIsOut = async (how: string, by: string) => {
+  slow = /^PUT /
+  type('channel-name', 'solo')
+  await (by === 'the keys' ? saveKey() : submit('channel-name'))
+  const blue = () => elsewhere({ roles: ['blue'], hidden: false })
+  if (how !== 'heard during the second try') await blue()
+  if (how !== 'in turn') {
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(10)
+  }
+  if (how === 'heard during the second try') await blue()
+}
+for (const how of ['in turn', 'heard before the connection breaks', 'heard during the second try'])
+  for (const by of ['the keys', 'the button']) {
+    for (const [from, starts] of [['hidden after settings asked', shownOverHidden], ['hidden before settings asked', askedOverHidden], ['hidden at opening', opensHidden]] as const)
+      for (const ends of ['stored', 'refused'])
+        test(`another owner's role is lit when it ends the question of a channel ${from}, ${how}, the name ${ends}, saved by ${by}`, async () => {
+          await starts()
+          await blueWhileNameIsOut(how, by)
+          if (ends === 'refused') lost = REFUSES_NAME
+          await answerAll()
+          await pass(600)
+          lost = null
+          assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], by === 'the keys' || ends === 'refused', ends === 'refused' ? 'channel name not saved: name taken' : ''])
+          if (has('channel-name')) assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], [[false, false, true], ends === 'refused'])
+        })
+    for (const asks of [false, true])
+      test(`another owner's role in place of her own ends the question ${asks ? 'she took her role off in' : 'of the first save'} ${how}, saved by ${by}`, async () => {
+        await redMayLand(asks)
+        await blueWhileNameIsOut(how, by)
+        await answerAll()
+        await pass(600)
+        assert.deepEqual([has('channel-name'), inWindow()], [by === 'the keys', ''])
+        if (by === 'the keys') assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], [[false, false, true], false])
+      })
+  }
