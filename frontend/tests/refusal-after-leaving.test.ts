@@ -270,6 +270,18 @@ test('two presses are both named, more of them are changes', () => {
   assert.deepEqual(refusalWords(refused('about'), true), { text: 'not saved: not allowed', what: 'about' })
 })
 
+test('a press that names itself on its own page does so alone and beside its like, and beside another press the notice reads as before', () => {
+  const save = (what: string, why = 'no answer') => undone('saved', what, new Error(why), undefined, true)
+  const one = save('#music about')
+  const two = withMore(one, save('#songs', 'name taken'))
+  assert.deepEqual(refusalWords(one, false), { text: 'not saved: no answer', lead: '#music about not saved' })
+  assert.deepEqual(refusalWords(one, true), refusalWords(one, false))
+  assert.deepEqual(refusalWords(two, false), { text: 'not saved: no answer, name taken', lead: '#music about not saved and #songs not saved' })
+  assert.deepEqual(refusalWords(withMore(two, save('#talk')), false), { text: 'not saved: no answer, name taken', what: 'changes' })
+  assert.deepEqual(refusalWords(withMore(one, not('kicked', 'fo3')), false), { text: 'not saved and not kicked: no answer' })
+  assert.deepEqual(refusalWords(withMore(one, not('kicked', 'fo3')), true), { text: 'not saved and not kicked: no answer', lead: '#music about not saved and fo3 not kicked' })
+})
+
 test('a field and a press of one group are two notices, in the order they came, on its page and after it', () => {
   const words = () => {
     passes()

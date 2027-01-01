@@ -53,12 +53,18 @@ export function leftUnwritten(err: unknown): boolean {
 
 export const LEFT_WORDS = 'changed somewhere else';
 
-export const partsLeft = (left: string[]): ApiError => new ApiError(LEFT_WORDS, 409, { code: 'save_left', left });
-
-export function leftOf(err: unknown): string[] | undefined {
-  const data = leftUnwritten(err) && err instanceof ApiError ? (err.data as { left?: string[] }) : {};
-  return data.left;
+interface PartsLeft {
+  left?: string[];
+  name?: string;
 }
+
+export const partsLeft = (left: string[], name: string): ApiError => new ApiError(LEFT_WORDS, 409, { code: 'save_left', left, name });
+
+const partsOf = (err: unknown): PartsLeft => (leftUnwritten(err) && err instanceof ApiError ? (err.data as PartsLeft) : {});
+
+export const leftOf = (err: unknown): string[] | undefined => partsOf(err).left;
+
+export const nameBeside = (err: unknown): string | undefined => partsOf(err).name;
 
 export class CutShort extends ApiError {
   constructor(message: string) {

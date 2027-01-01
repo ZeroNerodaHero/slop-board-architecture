@@ -16,6 +16,7 @@ await setStage(
     [/Reorderable\.tsx$/, 'export const useReorder = ({ keys }) => ({ order: keys, list: {}, item: () => ({}), handle: () => ({}) }); export const movedTo = () => []'],
     [/GroupColorPick\.tsx$/, "import { createElement } from 'react'; export const GROUP_SWATCHES = [{ hex: '#112233' }]; export const GroupColorPick = ({ id, value, onChange }) => createElement('input', { id, value, onChange: (e) => onChange(e.target.value) }); export const GroupTextPick = () => null"],
     [/VoiceRoom\.tsx$/, 'export const useVoiceView = () => ({ view: null, open: () => {} })'],
+    [/VoicePanel\.tsx$/, "import { createElement } from 'react'; export const VoicePanel = ({ room, onEdit }) => room.channels.filter(({ kind }) => kind === 'voice').map((one) => createElement('button', { key: one.uid, id: `voice-edit-${one.name}`, onClick: () => onEdit(one) }))"],
     [/FileDrop\.tsx$/, 'import { createContext } from "react"; export const useFileDrop = () => ({ handlers: {}, over: false }); export const DropSinkContext = createContext(null)'],
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
     [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
@@ -4575,6 +4576,60 @@ test('channel window: an older press of both that nobody overtook in the name is
   assert.deepEqual(stage.shown, ['group-action-error: not saved: changed somewhere else'])
 })
 
+const TAKEN = () => says(409, { error: 'name taken' })
+const NOTHING_WRITTEN = () => says(409, { error: 'changed somewhere else', code: 'save_left' })
+const allBut = (left: string, name: string) => () => says(200, channelOf(name, { uid: 'one', about: 'theirs', save_seq: 9, left: [left] }))
+const theyRename = async () => {
+  room = ofOne({ name: 'songs' })
+  heard({ what: 'channel_renamed', channel: 'one', name: 'songs', uid: 'one' })
+  await settle()
+}
+for (const [what, edit, meanwhile, answer, title, why] of [
+  ['the about, the name is stored', { name: 'news', about: 'words' }, null, allBut('about', 'news'), '#news about', 'changed somewhere else'],
+  ['the name, the about is stored', { name: 'news', about: 'words' }, null, allBut('name', 'other'), '#other name', 'changed somewhere else'],
+  ['the only part, the about', { about: 'words' }, null, NOTHING_WRITTEN, '#one about', 'changed somewhere else'],
+  ['the only part, the name somebody else changed', { name: 'news' }, theyRename, NOTHING_WRITTEN, '#songs name', 'changed somewhere else'],
+  ['both', { name: 'news', about: 'words' }, null, NOTHING_WRITTEN, '#one', 'changed somewhere else'],
+  ['both, after somebody else changed the name', { name: 'news', about: 'words' }, theyRename, NOTHING_WRITTEN, '#songs', 'changed somewhere else'],
+  ['a name that is taken', { name: 'news' }, null, TAKEN, '#one', 'name taken'],
+  ['both, the name is taken', { name: 'news', about: 'words' }, null, TAKEN, '#one', 'name taken']
+] as const)
+  for (const away of [false, true])
+    test(`channel window: closed, not saved: ${what}: the title names the channel${away ? ' behind its group on another page' : ''}`, async () => {
+      await arrive('/groups/slop')
+      await press('channel-edit-one')
+      for (const [field, words] of Object.entries(edit)) type(`channel-edit-${field}`, words)
+      slow = PUT_ONE
+      await submit('channel-edit-name')
+      await shutOne(SHUT.edit)
+      await meanwhile?.()
+      if (away) await move('/home')
+      const [late] = waits.splice(0)
+      slow = null
+      lost = [PUT_ONE, answer]
+      late!.go()
+      await pass(500)
+      lost = null
+      assert.deepEqual([stage.shown, notice.group, notice.lead], [[`group-action-error: not saved: ${why}`], away ? 'slop' : undefined, `${title} not saved`])
+    })
+
+test('channel window: closed, a voice channel that is not saved is named as its window names it', async () => {
+  room = ofOne({ kind: 'voice' })
+  await arrive('/groups/slop')
+  await press('voice-edit-one')
+  type('channel-edit-name', 'news')
+  slow = PUT_ONE
+  await submit('channel-edit-name')
+  await shutOne(SHUT.edit)
+  const [late] = waits.splice(0)
+  slow = null
+  lost = leftBehind()
+  late!.go()
+  await pass(500)
+  lost = null
+  assert.deepEqual([stage.shown, notice.lead], [['group-action-error: not saved: changed somewhere else'], 'one name not saved'])
+})
+
 test('channel window: an older rename the api leaves unwritten behind a newer one is not told', async () => {
   await nameLate()
   await pressAgain('name', 'newer')
@@ -5235,7 +5290,7 @@ test('a channel saved from the room, the window shut and the page left: no answe
     store.set(auth.meAtom, next)
     await givesUp(PUT_ONE)
     assert.deepEqual(stage.shown, next === 'ann' ? ['group-action-error: not saved: no answer'] : [])
-    if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['slop', 'channel not saved'])
+    if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['slop', '#one not saved'])
     leave()
   }
 })
