@@ -2995,6 +2995,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (unlit && !carried('seers')) return next;
         const again = takenAgain();
         const isRefusal = refusedForSure(seersEnd.reason);
+        const isOutrun = leftUnwritten(seersEnd.reason);
         if (isRefusal && isWhole(next)) return whole(next);
         if (isRefusal && isHeld(again)) return next;
         if (!carried('seers') && at.seers !== before.length && again.length > 0) {
@@ -3004,6 +3005,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           const lentBeside = (ids: string[]) => (seers.change?.add ?? []).filter((id) => from('seers').was.roles.includes(id) && !ids.includes(id));
           const stored = channelOf(roomNow(room).channels, open);
           const withPage = (ids: string[]) => {
+            if (isOutrun) return { ...next.tried, seers: own };
             if (isRefusal) return next.tried;
             const inDoubt = doubtOf(ids);
             return ids.some((id) => again.includes(id)) ? { ...inDoubt, seers: [...inDoubt.seers, seersWord(ids)] } : inDoubt;
@@ -3032,7 +3034,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                 picked: { ...next.picked, seers: isHidden ? true : undefined },
                 was: { ...next.was, roles: [], hidden: isHidden, theirs: false },
                 sentOver: overOf(next),
-                stillAdds: isHidden ? undefined : seers.change?.add.filter((id) => !held.includes(id)),
+                stillAdds: isHidden || isOutrun ? undefined : seers.change?.add.filter((id) => !held.includes(id)),
                 tried: lent.length > 0 || (isHidden && seers.change?.add.length) ? withPage(held) : { ...next.tried, seers: own },
                 ...(isHidden || lent.length > 0 ? { lent, given: [], touched } : { lent: undefined, given: undefined, touched: undefined })
               };

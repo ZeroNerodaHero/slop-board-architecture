@@ -4663,6 +4663,35 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual(stage.shown, [NOTED])
       })
 
+  for (const how of ['alone', 'in turn', 'at once'])
+    for (const adds of [false, true])
+      test(`a repeat answered with changed somewhere else ${adds ? 'that would give a role ' : ''}is told so, and the line goes after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, saved by ${by}`, async () => {
+        withThree({ roles: ['red', 'blue'] })
+        await openOne()
+        const pressed = adds ? ['red', 'green'] : ['red']
+        for (const id of pressed) await press(`channel-role-${id}`)
+        slow = /^PUT /
+        await save()
+        await elsewhere({ roles: [] })
+        for (const id of pressed) await press(`channel-role-${id}`)
+        await save()
+        breaksOnce()
+        for (const { go } of waits.splice(0)) go()
+        await pass(300)
+        await press('channel-role-red')
+        lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+        await answerAll()
+        lost = null
+        assert.deepEqual([allLit(), inWindow()], [only('everyone'), 'channel visibility not saved: changed somewhere else'])
+        puts.length = 0
+        await savesBeside(how)
+        assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+        if (by === 'the keys') assert.deepEqual(allLit(), only('everyone'))
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, [])
+      })
+
   for (const how of ['alone', 'in turn', 'at once']) {
     const saved = how === 'alone' ? 'of nothing' : `of a name sent ${how}`
     for (const [what, start, ends] of LINE_GOES)
