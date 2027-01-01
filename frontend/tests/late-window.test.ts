@@ -15228,6 +15228,38 @@ for (const by of ['the keys', 'the button'] as const) {
     })
 }
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const mirror of [false, true])
+    for (const [when, sendsNow] of [['the connection of the first breaks', () => {
+      breaksOnce()
+      waits.splice(0, 1)[0]!.go()
+    }], ['the page is left', () => void globalThis.dispatchEvent(new Event('pagehide'))]] as const)
+      test(`settings: a save of the form opened again that is sent at once when ${when} does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since the first list was stored, though a second save pressed before that is carried, saved by ${by}`, async () => {
+        storing = true
+        withThree(mirror ? { roles: ['red', 'blue'] } : {})
+        room = { ...room, roles: [...room.roles, role('yellow')] }
+        await openOne()
+        slow = /^PUT /
+        await press(mirror ? 'channel-role-blue' : 'channel-role-red')
+        type('channel-name', 'news')
+        await save()
+        await press('channel-role-green')
+        await save()
+        await goAll(waits.splice(0, 1), 300)
+        await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+        await press('channel-cancel')
+        await press('channel-open-one')
+        assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), mirror ? [true, true, true] : [false, true, true])
+        await press('channel-role-yellow')
+        await save()
+        const n = parts.length
+        sendsNow()
+        await pass(300)
+        await answeredInOrder()
+        await pass(1000)
+        assert.deepEqual([parts.slice(n).some((one) => one?.[mirror ? 'remove' : 'add'].includes(mirror ? 'blue' : 'red')), keptNow(), inWindow()], [false, mirror ? ['blue', 'green', 'red', 'yellow'] : ['blue', 'green', 'yellow'], ''])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
