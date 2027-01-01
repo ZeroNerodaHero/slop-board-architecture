@@ -58,6 +58,8 @@ export interface Told {
   form?: InForm;
   errorInForm?: ErrorInForm;
   deletes?: readonly OpenDelete[];
+  later?: readonly PressError[];
+  turn?: number;
   parts?: readonly Unsaved[];
 }
 
@@ -113,7 +115,7 @@ const isNoticed = ({ where, deletes = [] }: Told): boolean => [...Object.values(
 
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
   const noticed = !inSight || isNoticed(now);
-  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.errorInForm && { errorInForm: now.errorInForm }), ...(now.deletes && { deletes: now.deletes }), ...(now.parts && { parts: now.parts }), ...(kind === 'error' && now.unread && { unread: now.unread }), ...(kind === 'error' && now.over && { over: now.over }) };
+  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.errorInForm && { errorInForm: now.errorInForm }), ...(now.deletes && { deletes: now.deletes }), ...(now.later && { later: now.later }), ...(now.turn && { turn: now.turn }), ...(now.parts && { parts: now.parts }), ...(kind === 'error' && now.unread && { unread: now.unread }), ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
 const closedInPlace = (now: Told, open: OpenForm | null): Told => ([now.form, now.errorInForm].some((one) => one && one.opening !== open?.opening) ? inPlace(now, open) : now);
@@ -152,6 +154,8 @@ function errorInPlace(now: Told, open: OpenForm | null): Told {
   if (error.mayLand) return { ...withDelete(rest, error, where), quiet: true };
   return { ...rest, quiet: true, ...(!now.line.error && { line: { ...now.line, error }, where: { ...now.where, error: where } }) };
 }
+
+export const withLater = (now: Told, error: PressError): Told => ({ ...now, later: [...(now.later ?? []), error] });
 
 export function pressedAgain(told: Told, open: OpenForm | null): Told {
   const { errorInForm, deletes } = inPlace(told, open);
@@ -260,7 +264,7 @@ const withoutOver = (now: Told, over: Unsaved): Told => {
 
 export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told {
   const { form: _form, errorInForm, unread, over = [], ...now } = inPlace(told, open);
-  const stays = { ...(errorInForm?.error.mayLand && { errorInForm }), ...(now.deletes && { quiet: true, deletes: now.deletes }) };
+  const stays = { ...(errorInForm?.error.mayLand && { errorInForm }), ...(now.deletes && { quiet: true, deletes: now.deletes }), ...(now.later && { later: now.later }) };
   const isOwn = (one: Unsaved) => isAbout(one, { ...one, of });
   const ended = over.filter((one) => !isOwn(one));
   const parts = lineParts(now).filter((one) => !isOwn(one));
@@ -325,8 +329,10 @@ export function withNames(drawn: Unsaved, kept: Titles): Unsaved {
 
 export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {
   if (kind === 'error') {
-    const { errorInForm, deletes, ...left } = now;
-    return { ...left, ...(deletes && !phone && { deletes: deletes.flatMap((one) => (one.isAway ? [] : [{ ...one, where: 'closed' as const }])) }), line: phone ? { ...now.line, error: null } : now.line, where: { ...now.where, error: 'closed' }, ...(errorInForm && !phone && { errorInForm: { ...errorInForm, where: 'closed' as const } }) };
+    const { errorInForm, deletes, later = [], ...left } = now;
+    const [next, ...others] = later;
+    const closed: Told = { ...left, ...(deletes && !phone && { deletes: deletes.flatMap((one) => (one.isAway ? [] : [{ ...one, where: 'closed' as const }])) }), line: phone ? { ...now.line, error: null } : now.line, where: { ...now.where, error: 'closed' }, ...(errorInForm && !phone && { errorInForm: { ...errorInForm, where: 'closed' as const } }) };
+    return next ? { ...closed, line: { ...closed.line, error: next }, where: { ...closed.where, error: 'notice' }, quiet: true, turn: (now.turn ?? 0) + 1, ...(others.length > 0 && { later: others }) } : closed;
   }
   const { form, unread: _, ...next } = withoutEnded(now);
   return { ...(phone ? withParts(next, []) : next), where: { ...next.where, unsaved: 'closed' }, ...(form && !phone && { form: { ...form, where: 'closed' as const } }) };

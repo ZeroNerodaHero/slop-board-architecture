@@ -156,6 +156,7 @@ import {
   tellPageError,
   withError,
   withErrorInForm,
+  withLater,
   withFormChanged,
   withoutGone,
   withoutOwn,
@@ -2389,7 +2390,8 @@ function ManageDialog({
         const open = form.current;
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
-        setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
+        const isPhone = window.matchMedia(MOBILE_QUERY).matches;
+        setTold((now) => (isPhone && !error.mayLand && noticeOf(now, true).error ? withLater(now, error) : isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
       } else onUnsaved(afterClose ? afterClose(err) : undone(doing, what, err));
     }
   };
@@ -2555,7 +2557,7 @@ function ManageDialog({
           </div>
         )}
       </div>
-      <TextNotice id={noticeId} text={errorText(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
+      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
       {!notice.error && <TextNotice id={noticeId} text={inNotice.text} what={inNotice.what} onGone={goneOf('unsaved')} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm

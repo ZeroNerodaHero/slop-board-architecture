@@ -350,3 +350,15 @@ test('two deletes stand in the order pressed, whichever is told first, also in t
   const again = withError(late, { ...first!, pressed: 2 }, null, true)
   assert.deepEqual(order(again), ['music', BROKE.why, 'songs'])
 })
+
+test('a failure that waits on a phone comes after ok in a notice of its own, one after the other', () => {
+  const up = withError(NOTHING_TOLD, { ...SONGS }, null, true)
+  const late = [BROKE, { what: 'not deleted', why: 'not allowed' }]
+  const now = withError(late.reduce(told.withLater, up), { ...SONGS, channel: 'music', why: 'delete #music: no answer here' }, null, true)
+  assert.equal(noticeOf(now, true).error?.why, 'delete #songs: no answer here; delete #music: no answer here')
+  const first = noticeClosed(now, 'error', true)
+  const second = noticeClosed(first, 'error', true)
+  const end = noticeClosed(second, 'error', true)
+  assert.deepEqual([first, second, end].map((one) => noticeOf(one, true).error), [...late, null])
+  assert.equal(new Set([now, first, second].map((one) => one.turn)).size, 3)
+})

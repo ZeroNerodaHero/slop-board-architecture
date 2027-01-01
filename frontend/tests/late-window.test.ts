@@ -19920,6 +19920,55 @@ for (const [what, answer, says7] of [
           assert.equal(inWindow(), both.join('; '))
         })
 
+  const onPhone = () => {
+    stage.phone = true
+    flushSync(() => globalThis.dispatchEvent(new Event('resize')))
+  }
+  if (mayLand)
+    for (const [second, work, refusal, title] of [
+      ['a refused delete', async () => {
+        await press('channel-delete')
+        say('manage-channel-delete-two')
+      }, [/^DELETE /, () => says(403, { error: 'not allowed' })], 'not deleted: not allowed'],
+      ['a refused cooldown', async () => {
+        await press('channel-cooldown-30')
+        await saveKey()
+      }, COOLDOWN_REFUSED, 'not saved: not allowed']
+    ] as [string, () => Promise<void>, [RegExp, () => Response], string][])
+      for (const open of [true, false])
+        test(`settings on a phone: ${second} that comes while a delete without an answer has its notice is told after ok${open ? ', its form open' : ''}`, async () => {
+          try {
+            await openOne()
+            await deletesIt(false)
+            await press('channel-open-two')
+            await work()
+            await settle()
+            if (second === 'a refused delete' && open) await press('channel-open-two')
+            if (!open && has('channel-cancel')) await press('channel-cancel')
+            onPhone()
+            const later = waits.splice(waits.findIndex(({ ask }) => !ask.endsWith('/one')))
+            lost = [new RegExp(`^DELETE |${GROUP_READ.source}`), answer]
+            waits.splice(0)[0]!.go()
+            await pass(12_000)
+            const up = [`group-manage-error: ${says7}`]
+            assert.deepEqual(stage.shown, up)
+            lost = refusal
+            later[0]!.go()
+            await pass(500)
+            lost = null
+            assert.deepEqual(stage.shown, up)
+            closeNotice()
+            await pass(100)
+            assert.deepEqual(stage.shown, [`group-manage-error: ${title}`])
+            closeNotice()
+            await pass(100)
+            assert.deepEqual(stage.shown, [])
+          } finally {
+            stage.phone = false
+            globalThis.dispatchEvent(new Event('resize'))
+          }
+        })
+
   for (const at of ['its form open', 'no form open', 'a refusal of another channel beside it'])
     test(`settings: a delete that ${what} ${mayLand ? 'is told once over settings' : 'is not told again'} when another part opens, ${at}`, async () => {
       await openOne()
