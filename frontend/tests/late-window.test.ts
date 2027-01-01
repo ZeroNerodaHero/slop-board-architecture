@@ -5644,7 +5644,7 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(stage.shown, [`group-action-error: ${told}`])
     })
 
-  for (const ends of ['stored', 'answered with changed somewhere else'])
+  for (const ends of ['stored', 'answered with changed somewhere else, as another owner kept the channel to theirs meanwhile'])
     test(`a lost save is told no more once a later list of the same form, that waited behind a cooldown, is ${ends}, saved by ${by}`, async () => {
       await addStillOut(false, 7)
       slow = /^PUT /
@@ -5655,15 +5655,19 @@ for (const by of ['the keys', 'the button']) {
       turns.length = 0
       waits.splice(0, 1)[0]!.go()
       await pass(300)
-      if (ends !== 'stored') lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+      if (ends === 'stored') storing = true
+      else {
+        byOther({ roles: ['green'] })
+        lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+      }
       slow = null
       await answerAll()
       lost = null
       assert.equal((turns as { seen?: number }[]).at(-1)?.seen, 7)
-      numbered(8)
-      await elsewhere({ roles: [] })
-      if (allLit()[2]) await press('channel-role-blue')
-      assert.deepEqual(allLit(), only('everyone'))
+      numbered(9)
+      heard({ what: 'seers' })
+      await pass(300)
+      assert.deepEqual([rolesKept(), allLit()], ends === 'stored' ? [['blue'], only('blue')] : [['green'], only('green')])
       puts.length = 0
       await savesBeside('alone')
       assert.deepEqual([rolePuts(), inWindow()], [[], ''])
