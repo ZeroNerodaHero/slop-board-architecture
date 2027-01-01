@@ -3537,7 +3537,7 @@
       "where": "about editor, add a \"media\" block",
       "date": "2026-12-10",
       "how": [
-        "A picture can be 2 MB and a video 12 MB.",
+        "A picture can be 2 MB and a video 12 MB. You can skip to any point of a video.",
         "Big pictures are shrunk to fit when they can be. A picture that did not load is tried again by itself.",
         "You can also drop or paste a picture.",
         "One person can have 60 files, and uploads go through the picture check."
