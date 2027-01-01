@@ -22962,6 +22962,28 @@ for (const by of ['the keys', 'the button']) {
 
 for (const by of ['the keys', 'the button'])
   for (const how of ['in turn', 'at once after a break'])
+    for (const [gone, kept, tells] of [
+      ['the other owner gave alone', ['green'], false],
+      ['the other owner gave beside another', ['green', 'gold'], false],
+      ['the other owner gave alone, with one of hers', ['green'], true]
+    ] as [string, string[], boolean][])
+      test(`two roles wait and a role that ${gone} is deleted: hers are stored and ${tells ? 'no such role is told once' : 'nothing is told'}, sent ${how}, saved by ${by}`, async () => {
+        const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+        await twoWait()
+        await elsewhere({ roles: kept })
+        await roleDeleted('green')
+        if (tells) await roleDeleted('blue')
+        if (how !== 'in turn') breaksOnce()
+        await save()
+        await pass(1000)
+        const isClosed = by === 'the button'
+        const line = tells ? `${isClosed ? '#one' : 'channel'} visibility not saved: no such role` : ''
+        assert.deepEqual([parts.at(-1), has('channel-name'), inWindow()], [{ add: tells ? ['red'] : ['blue', 'red'], remove: [] }, !isClosed, line])
+        if (!isClosed) assert.deepEqual([lit('role-red'), keys.save!.dirty], [[true], false])
+      })
+
+for (const by of ['the keys', 'the button'])
+  for (const how of ['in turn', 'at once after a break'])
     test(`a second name behind a deleted waiting role ${by === 'the button' ? 'closes the form' : 'leaves the form open and clean'} when it is sent ${how}, saved by ${by}`, async () => {
       const save = by === 'the keys' ? saveKey : () => submit('channel-name')
       await roleWaits()
