@@ -2282,7 +2282,7 @@ function ManageDialog({
   const tell: Tell = (next) => {
     if (next === null) return hush();
     if (next.over) return setTold((now) => withoutUnsaved(now, next, phone));
-    if (!here.current) return onUnsaved(namedByChannel(next));
+    if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const inForm = form.current && next.of && Object.hasOwn(next.of, form.current.key) ? form.current.opening : undefined;
     const sights = { line: lineInSight(line.current), form: lineInSight(formLine.current, line.current?.parentElement) };
     const alone = next.alone && shownTab.current === tab;

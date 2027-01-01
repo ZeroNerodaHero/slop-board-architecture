@@ -13,6 +13,7 @@ export interface Unsaved {
   of?: Titles;
   named?: string[];
   over?: true;
+  page?: true;
   late?: Late;
 }
 
@@ -123,6 +124,14 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
   const merged = named && of && eachTogether(now, next, of);
   return { whats: together(now.whats, next.whats), whys: merged ? merged.whys : together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(merged && { each: merged.each, kept: merged.kept }), ...((next.late ?? now.late) && { late: next.late ?? now.late }) };
+}
+
+export function withoutPart(unsaved: Unsaved, part: string): Unsaved | null {
+  const { whats, each = [] } = unsaved;
+  const left = whats.flatMap((what, i) => (what === part ? [] : [[what, each[i] ?? ''] as const]));
+  if (left.length === 0) return null;
+  const why = left.map(([, one]) => one);
+  return { ...unsaved, whats: left.map(([what]) => what), whys: reasonsOf(why), each: why };
 }
 
 export function namedByChannel(unsaved: Unsaved): Unsaved {
