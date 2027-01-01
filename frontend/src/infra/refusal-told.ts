@@ -4,7 +4,7 @@ import { messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
-import { NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore } from '@/infra/unsaved';
+import { lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
 
 export interface PressError {
   what: string | null;
@@ -57,6 +57,7 @@ export interface Told {
   form?: InForm;
   errorInForm?: ErrorInForm;
   deletes?: readonly OpenDelete[];
+  toldOver?: OpenForm;
   parts?: readonly Unsaved[];
 }
 
@@ -112,7 +113,7 @@ const isNoticed = ({ where, deletes = [] }: Told): boolean => [...Object.values(
 
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
   const noticed = !inSight || isNoticed(now);
-  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.errorInForm && { errorInForm: now.errorInForm }), ...(now.deletes && { deletes: now.deletes }), ...(now.parts && { parts: now.parts }), ...(kind === 'error' && now.unread && { unread: now.unread }), ...(kind === 'error' && now.over && { over: now.over }) };
+  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.errorInForm && { errorInForm: now.errorInForm }), ...(now.deletes && { deletes: now.deletes }), ...(now.parts && { parts: now.parts }), ...(now.toldOver && { toldOver: now.toldOver }), ...(kind === 'error' && now.unread && { unread: now.unread }), ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
 const closedInPlace = (now: Told, open: OpenForm | null): Told => ([now.form, now.errorInForm].some((one) => one && one.opening !== open?.opening) ? inPlace(now, open) : now);
@@ -174,7 +175,7 @@ const isAbout = (unsaved: Unsaved, { of = {} }: Unsaved): boolean => Object.keys
 
 const named = (unsaved: Unsaved): Unsaved => (unsaved.named ? unsaved : namedByChannel(unsaved));
 
-const joined = (line: Unsaved | null, form: Unsaved): Unsaved => (!line ? form : isAbout(line, form) ? withMore(line, form) : withMore(named(line), named(form)));
+const joined = (line: Unsaved | null, form: Unsaved): Unsaved => (!line ? form : isAbout(line, form) ? withMore(line, line.named ? named(form) : form) : withMore(named(line), named(form)));
 
 export const lineParts = ({ parts, line: { unsaved } }: Told): readonly Unsaved[] => parts ?? (unsaved ? [unsaved] : []);
 
@@ -188,13 +189,25 @@ function withParts(now: Told, parts: readonly Unsaved[]): Told {
 
 function withPart(parts: readonly Unsaved[], next: Unsaved): readonly Unsaved[] {
   const at = parts.findIndex((one) => isAbout(one, next) || (!one.of && !next.of));
-  return at < 0 ? [...parts, next] : parts.map((one, i) => (i === at ? withMore(one, next) : one));
+  return at < 0 ? [...parts, next] : parts.map((one, i) => (i === at ? withMore(one, one.named ? named(next) : next) : one));
+}
+
+const isOwn = ({ of }: Unsaved, open: OpenForm): boolean => of !== undefined && Object.hasOwn(of, open.key);
+
+const isApart = ({ of }: Unsaved, open: OpenForm | null): boolean => of !== undefined && !(open && Object.hasOwn(of, open.key));
+
+export function openFirst(unsaved: Unsaved | null, open: OpenForm | null): Unsaved | null {
+  if (unsaved && !unsaved.owners) return isApart(unsaved, open) ? named(unsaved) : unsaved;
+  const own = open && unsaved?.owners?.find((one) => isOwn(one, open));
+  if (!own || !unsaved?.owners) return unsaved;
+  const all = unsaved.owners.filter((one) => one !== own).reduce<Unsaved>((now, one) => withMore(now, one.of ? named(one) : one), { ...own, named: undefined });
+  return { ...all, named: all.named ?? all.whats };
 }
 
 function beside(now: Told, open: OpenForm | null): Told {
   const parts = lineParts(now);
-  const isOwn = ({ of }: Unsaved) => open !== null && of !== undefined && Object.hasOwn(of, open.key);
-  const shown = [...parts.filter(isOwn), ...parts.filter((one) => !isOwn(one))].map((one) => (isOwn(one) ? { ...one, named: undefined } : one.of ? named(one) : one));
+  const isOpen = (one: Unsaved) => open !== null && isOwn(one, open);
+  const shown = [...parts.filter(isOpen), ...parts.filter((one) => !isOpen(one))].map((one) => (isOpen(one) ? { ...one, named: undefined } : one.of ? named(one) : one));
   return shown.length > 0 ? withParts(now, shown) : now;
 }
 
@@ -204,9 +217,38 @@ export function inPlace(told: Told, open: OpenForm | null): Told {
   if (!form || form.opening === open?.opening) return beside(now, open);
   const wheres = now.line.unsaved ? [now.where.unsaved, form.where] : [form.where];
   const isNews = wheres.includes('notice') && wheres.some((where) => where !== 'notice');
-  const unread = form.where === 'notice' ? form.unsaved : (now.unread ?? now.line.unsaved);
+  const unread = form.where === 'notice' ? joined(now.unread ?? null, form.unsaved) : (now.unread ?? now.line.unsaved);
   const parts = withPart(lineParts(now), form.unsaved);
-  return beside({ ...withParts(rest, parts), quiet: true, ...(isNews && unread && { unread }), where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
+  return beside({ ...withParts(rest, parts), quiet: true, ...((isNews || now.unread) && unread && { unread }), where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
+}
+
+const allParts = (now: Told): readonly Unsaved[] => [...lineParts(now), ...(now.form ? [now.form.unsaved] : [])];
+
+export const lateParts = (now: Told): readonly Unsaved[] => allParts(now).flatMap((one) => lateOf(one) ?? []);
+
+export function hushed(now: Told, open: OpenForm | null): Told {
+  const still = allParts(now).flatMap((one) => {
+    const late = open && isOwn(one, open) ? null : lateOf(one);
+    return late ? [{ ...late, late: one.late, kept: true as const }] : [];
+  });
+  const next = pressedAgain(now, open);
+  if (still.length === 0) return next;
+  const deletes = inPlace(now, open).deletes?.map((one) => ({ ...one, after: null }));
+  return { ...withParts({ ...next, ...(deletes && { deletes }) }, still), where: { error: 'line', unsaved: now.where.unsaved }, quiet: true };
+}
+
+const hasLanded = ({ kept, late }: Unsaved): boolean => kept === true && late !== undefined && !late.isOut();
+
+function withoutLate({ late, ...one }: Unsaved): Unsaved | null {
+  const left = (late?.unsaved.whats ?? []).reduce<Unsaved | null>((now, what) => now && withoutPart(now, what), { ...one, kept: undefined, named: undefined });
+  return left && (one.named ? namedByChannel(left) : left);
+}
+
+export function withoutLanded(now: Told, phone: boolean): Told {
+  if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return now;
+  const parts = lineParts(now);
+  if (!parts.some(hasLanded)) return now;
+  return withParts(now, parts.flatMap((one) => (hasLanded(one) ? (withoutLate(one) ?? []) : one)));
 }
 
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
@@ -227,6 +269,11 @@ export function lineUnits(shown: Told): readonly LineUnit[] {
 }
 
 export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
+  const { toldOver: _, ...more } = withNext(now, next, open, sights);
+  return { ...more, ...(open && { toldOver: open }) };
+}
+
+function withNext(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
   const at = closedInPlace(now, open);
   const left = withoutEnded(at);
   const isOpen = open !== null && Object.hasOwn(next.of ?? {}, open.key);
@@ -234,8 +281,9 @@ export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sig
   if (!isOpen || parts.some((one) => isAbout(one, next))) {
     const more = withParts(left, withPart(parts, next));
     const after = told(more, { ...at.line, unsaved: more.line.unsaved }, 'unsaved', sights.line);
-    const hasMoved = at !== now && left.where.unsaved !== 'notice';
-    return after.where.unsaved === 'notice' && (hasMoved || at.unread) ? { ...after, unread: joined(left.unread ?? null, next) } : after;
+    const isBesideKept = parts.some(({ kept }) => kept);
+    const hasRead = (at !== now || isBesideKept) && left.where.unsaved !== 'notice';
+    return after.where.unsaved === 'notice' && (hasRead || at.unread) ? { ...after, unread: joined(left.unread ?? null, next) } : after;
   }
   const noticed = !sights.form || at.form?.where === 'notice';
   return { ...withParts(left, parts), where: at.where, quiet: at.quiet, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line', quiet: !sights.form } };
@@ -243,13 +291,15 @@ export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sig
 
 const isOver = (one: Unsaved, over: Unsaved): boolean => !over.of || !one.of || isAbout(one, over);
 
+const lessOver = (all: readonly Unsaved[], over: Unsaved): Unsaved[] => all.flatMap((one) => (isOver(one, over) ? (without(one, over) ?? []) : one));
+
 const withoutOver = (now: Told, over: Unsaved): Told => {
   const { form, ...rest } = now;
   const left = form && isOver(form.unsaved, over) ? without(form.unsaved, over) : form?.unsaved;
   if (form && left !== form.unsaved) return { ...rest, ...(left && { form: { ...form, unsaved: left } }) };
   const { unread, ...all } = now;
-  const news = unread && isOver(unread, over) ? without(unread, over) : unread;
-  return { ...withParts(all, lineParts(now).flatMap((one) => (isOver(one, over) ? (without(one, over) ?? []) : one))), ...(news && { unread: news }) };
+  const news = unread && lessOver(unread.owners ?? [unread], over).reduce<Unsaved | null>(joined, null);
+  return { ...withParts(all, lessOver(lineParts(now), over)), ...(news && { unread: news }) };
 };
 
 export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told {
@@ -257,7 +307,7 @@ export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told 
   const stays = { ...(errorInForm?.error.mayLand && { errorInForm }), ...(now.deletes && { quiet: true, deletes: now.deletes }) };
   const isOwn = (one: Unsaved) => isAbout(one, { ...one, of });
   const ended = over.filter((one) => !isOwn(one));
-  const parts = lineParts(now).filter((one) => !isOwn(one));
+  const parts = lineParts(now).flatMap((one) => (isOwn(one) ? [] : one.late ? { ...one, kept: true as const } : one));
   const { error } = now.line;
   if (parts.length === 0 && error === null) return withParts({ ...NOTHING_TOLD, ...stays }, []);
   const news = unread && parts.filter((one) => isAbout(unread, one) || (!unread.of && !one.of)).reduce<Unsaved | null>(joined, null);
@@ -275,9 +325,10 @@ export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
 }
 
 function retitled(unsaved: Unsaved, titles: Titles): Unsaved {
-  const { of } = unsaved;
+  const { of, owners } = unsaved;
   const isNew = ([channel, title]: [string, string]) => Object.hasOwn(titles, channel) && titles[channel] !== title;
-  return of && Object.entries(of).some(isNew) ? { ...unsaved, of: Object.fromEntries(Object.entries(of).map(([channel, title]) => [channel, titles[channel] ?? title])) } : unsaved;
+  if (!of || !Object.entries(of).some(isNew)) return unsaved;
+  return { ...unsaved, of: Object.fromEntries(Object.entries(of).map(([channel, title]) => [channel, titles[channel] ?? title])), ...(owners && { owners: owners.map((one) => retitled(one, titles)) }) };
 }
 
 export function toldNow(now: Told, titles: Titles): Told {
@@ -303,7 +354,7 @@ export function namesUp(kept: Titles, drawn: Unsaved | null, titles: Titles): Ti
 }
 
 export function withNames(drawn: Unsaved, kept: Titles): Unsaved {
-  const { of: told, named, undone: presses } = drawn;
+  const { of: told, named, undone: presses, owners } = drawn;
   if (!told) return drawn;
   const of: Titles = Object.fromEntries(Object.entries(told).map(([channel, title]) => [channel, kept[channel] ?? title]));
   const own = (part: string): string => {
@@ -314,7 +365,7 @@ export function withNames(drawn: Unsaved, kept: Titles): Unsaved {
     of[key] = title;
     return key + part.slice(channel.length);
   };
-  return { ...drawn, of, ...(named && { named: named.map(own) }), ...(presses && { undone: presses.map((one) => ({ ...one, ...(one.what && { what: own(one.what) }) })) }) };
+  return { ...drawn, of, ...(named && { named: named.map(own) }), ...(presses && { undone: presses.map((one) => ({ ...one, ...(one.what && { what: own(one.what) }) })) }), ...(owners && { owners: owners.map((one) => withNames(one, kept)) }) };
 }
 
 export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {

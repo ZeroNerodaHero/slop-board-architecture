@@ -5,7 +5,7 @@ import './alias.ts'
 
 const { errorText, lineInSight, NOTHING_TOLD, noticeClosed, noticeOf, readable, withError, withoutUnsaved, ...told } = await import('../src/infra/refusal-told.ts')
 
-const { refusalWords } = await import('../src/infra/unsaved.ts')
+const { namedByChannel, refusalWords, withMore } = await import('../src/infra/unsaved.ts')
 
 const withUnsaved = (now: Parameters<typeof told.withUnsaved>[0], next: Parameters<typeof told.withUnsaved>[1], inSight: boolean) => told.withUnsaved(now, next, null, { line: inSight, form: false })
 
@@ -204,6 +204,124 @@ test('an error beside it leaves only the unread words in the notice', () => {
   const both = told.withUnsaved(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: false, form: true }), ofNews, MUSIC, { line: false, form: true })
   const moved = withError(told.inPlace(both, null), BROKE, null, false)
   assert.deepEqual(noticeOf(moved, false), { error: BROKE, unsaved: { ...both.line.unsaved!, named: ['news cooldown'] } })
+})
+
+const ofChannel = (channel: string, what: string, why: string) => ({ whats: [`channel ${what}`], whys: [why], alone: true, of: { [channel]: `#${channel}` } })
+const wordsIn = (unsaved: Parameters<typeof refusalWords>[0] | null) => {
+  const { what, text } = refusalWords(unsaved!, false)
+  return `${what} ${text}`
+}
+
+test('the notice of three channels names each of them, the open one first', () => {
+  const open = { opening: 1, key: 'songs' }
+  const all = [ofChannel('music', 'name', 'name taken'), ofChannel('songs', 'cooldown', 'not allowed'), ofChannel('talk', 'name', 'name taken')]
+  const line = all.reduce((now, one) => withUnsaved(now, one, false), NOTHING_TOLD)
+  const { unsaved } = noticeOf(line, false)
+  assert.equal(wordsIn(told.openFirst(unsaved, open)), 'channel cooldown not saved, #music name not saved and #talk name not saved: not allowed; name taken; name taken')
+  assert.equal(wordsIn(told.openFirst(unsaved, null)), '#music name not saved, #songs cooldown not saved and #talk name not saved: name taken; not allowed; name taken')
+})
+
+test('a reason stands once only when every part of every channel has it', () => {
+  const words = (...all: [string, string, string][]) => wordsIn(noticeOf(all.map(([channel, what, why]) => ofChannel(channel, what, why)).reduce((now, one) => withUnsaved(now, one, false), NOTHING_TOLD), false).unsaved)
+  const music = [['music', 'cooldown', 'not allowed'], ['music', 'name', 'name taken']] as [string, string, string][]
+  assert.equal(words(['music', 'cooldown', 'not allowed'], ['songs', 'name', 'not allowed'], ['talk', 'name', 'not allowed']), '#music cooldown not saved, #songs name not saved and #talk name not saved: not allowed')
+  assert.equal(words(...music, ['songs', 'cooldown', 'not allowed'], ['songs', 'name', 'name taken']), '#music cooldown and name not saved and #songs cooldown and name not saved: not allowed, name taken; not allowed, name taken')
+  const again = [ofChannel('music', 'name', 'name taken'), ofChannel('songs', 'name', 'not allowed'), ofChannel('music', 'name', 'not allowed')].map(namedByChannel).reduce((now: Parameters<typeof refusalWords>[0], one) => withMore(now, one))
+  assert.equal(wordsIn(again), '#music name not saved and #songs name not saved: not allowed')
+})
+
+test('the notice names the open channel first beside a field of the group, and keeps its words when the form under it is closed', () => {
+  const open = { opening: 1, key: 'songs' }
+  const cooldown = told.withUnsaved(NOTHING_TOLD, ofChannel('songs', 'cooldown', 'not allowed'), open, { line: false, form: false })
+  const withAbout = told.withUnsaved(cooldown, { whats: ['about'], whys: ['too long'], alone: true }, open, { line: false, form: false })
+  const inNotice = (now: typeof withAbout) => wordsIn(told.openFirst(noticeOf(now, false).unsaved, now.toldOver ?? null))
+  assert.equal(inNotice(withAbout), 'channel cooldown not saved and about not saved: not allowed; too long')
+  assert.equal(inNotice(told.withUnsaved(withAbout, ofChannel('music', 'name', 'name taken'), open, { line: false, form: false })), 'channel cooldown not saved, about not saved and #music name not saved: not allowed; too long; name taken')
+  assert.equal(inNotice(withError(withAbout, BROKE, open, false)), inNotice(withAbout))
+})
+
+test('on a phone the notice names the channel when no form is open, and calls it channel when its own form is', () => {
+  const open = { opening: 1, key: 'songs' }
+  const words = (at: typeof open | null) => {
+    const now = told.withUnsaved(NOTHING_TOLD, ofChannel('songs', 'cooldown', 'not allowed'), at, { line: false, form: false })
+    return wordsIn(told.openFirst(noticeOf(now, true).unsaved, now.toldOver ?? null))
+  }
+  assert.deepEqual([null, open].map(words), ['#songs cooldown not saved: not allowed', 'channel cooldown not saved: not allowed'])
+})
+
+test('a question that ends leaves the names and the reasons of the parts beside it', () => {
+  const asks = ofChannel('music', 'visibility', 'pick everyone or a role')
+  const open = { opening: 1, key: 'songs' }
+  const beside = [asks, ofChannel('songs', 'name', 'too long'), ofChannel('music', 'name', 'name taken')].reduce((now, one) => withUnsaved(now, one, true), NOTHING_TOLD)
+  const left = withoutUnsaved(told.inPlace(beside, open), asks, false)
+  assert.deepEqual(told.lineParts(left).map(wordsIn), ['channel name not saved: too long', '#music name not saved: name taken'])
+})
+
+test('a question that ends leaves a notice of unread words that holds two channels', () => {
+  const asks = ofChannel('music', 'visibility', 'pick everyone or a role')
+  const read = { ...NOTHING_TOLD, line: { error: null, unsaved: ofChannel('talk', 'name', 'name taken') }, where: { error: 'line' as const, unsaved: 'notice' as const }, unread: [asks, ofChannel('songs', 'visibility', 'not allowed')].reduce((now, one) => withUnsaved(now, one, true), NOTHING_TOLD).line.unsaved! }
+  const next = withUnsaved(withoutUnsaved(read, asks, false), ofChannel('news', 'name', 'too long'), false)
+  assert.equal(wordsIn(noticeOf(next, false).unsaved), '#songs visibility not saved and #news name not saved: not allowed; too long')
+})
+
+const KEPT = { ...ofChannel('music', 'visibility', 'no link'), late: { unsaved: { whats: ['channel visibility'], whys: ['no link'], alone: false }, isOut: () => true } }
+
+test('a try and a delete that can both still land stay over another save, in the order they were told', () => {
+  const lost = { what: null, why: 'delete #talk: no answer here', channel: 'talk', mayLand: true }
+  const words = (now: typeof NOTHING_TOLD) => told.lineUnits(now).map(({ error, parts }) => [error?.why, ...parts.map(wordsIn)])
+  const tried = '#music visibility not saved: no link'
+  const tryFirst = withError(withUnsaved(NOTHING_TOLD, KEPT, true), lost, null, true)
+  const deleteFirst = withUnsaved(withError(NOTHING_TOLD, lost, null, true), KEPT, true)
+  assert.deepEqual(words(told.hushed(tryFirst, null)), [[undefined, tried], [lost.why]])
+  assert.deepEqual(words(told.hushed(deleteFirst, null)), [[lost.why], [undefined, tried]])
+})
+
+test('a refusal told in a form that closes under its notice stays in that notice when another channel is refused', () => {
+  const open = { opening: 1, key: 'songs' }
+  const kept = told.hushed(withUnsaved(NOTHING_TOLD, KEPT, true), open)
+  const unseen = { line: false, form: false }
+  const all = [ofChannel('talk', 'name', 'name taken'), ofChannel('songs', 'name', 'too long')].reduce((now, one) => told.withUnsaved(now, one, open, unseen), kept)
+  const next = told.withUnsaved(all, ofChannel('news', 'name', 'not allowed'), null, unseen)
+  assert.equal(wordsIn(noticeOf(next, false).unsaved), '#talk name not saved, #songs name not saved and #news name not saved: name taken; too long; not allowed')
+})
+
+test('words that were read stay out of a notice whose question ended before another channel is refused', () => {
+  const asks = ofChannel('talk', 'visibility', 'pick everyone or a role')
+  const kept = told.hushed(withUnsaved(NOTHING_TOLD, KEPT, true), null)
+  const next = withUnsaved(withoutUnsaved(withUnsaved(kept, asks, false), asks, false), ofChannel('news', 'name', 'name taken'), false)
+  assert.equal(wordsIn(noticeOf(next, false).unsaved), '#news name not saved: name taken')
+})
+
+test('two tries that can still land are both kept over a save of a third channel, and each is told under its own channel', () => {
+  let isOut = true
+  const lostTry = (channel: string) => ({ ...ofChannel(channel, 'visibility', 'no link'), late: { unsaved: { whats: ['channel visibility'], whys: ['no link'], alone: false }, isOut: () => isOut } })
+  const line = [lostTry('music'), ofChannel('talk', 'name', 'name taken'), lostTry('songs')].reduce((now, one) => withUnsaved(now, one, true), NOTHING_TOLD)
+  const titles = (now: typeof line) => told.lateParts(now).map(wordsIn)
+  const both = ['#music visibility not saved: no link', '#songs visibility not saved: no link']
+  assert.deepEqual(titles(line), both)
+  const after = told.hushed(line, { opening: 1, key: 'talk' })
+  assert.deepEqual([told.lineParts(after).map(wordsIn), titles(after)], [both, both])
+  assert.deepEqual(titles(told.hushed(line, { opening: 1, key: 'music' })), both.slice(1))
+  assert.equal(told.withoutLanded(after, false), after)
+  const beside = withUnsaved(after, ofChannel('talk', 'name', 'not allowed'), true)
+  const again = withUnsaved(after, ofChannel('music', 'visibility', 'not allowed'), true)
+  isOut = false
+  assert.deepEqual([titles(line), told.hushed(line, null)], [[], NOTHING_TOLD])
+  const left = (now: typeof line) => told.lineParts(told.withoutLanded(now, false)).map(wordsIn)
+  assert.deepEqual([left(after), left(beside), left(again)], [[], ['channel name not saved: not allowed'], ['#music visibility not saved: not allowed']])
+  const noticed = { ...after, where: { ...after.where, unsaved: 'notice' as const } }
+  assert.deepEqual([told.withoutLanded(noticed, false), told.withoutLanded(after, true)], [noticed, after])
+})
+
+test('a channel renamed by another owner keeps its old name in a notice of two channels that is up, and a part that joins has the new one', () => {
+  const both = [ofChannel('music', 'name', 'name taken'), ofChannel('songs', 'cooldown', 'not allowed')].reduce((now, one) => withUnsaved(now, one, false), NOTHING_TOLD)
+  const titles = { music: '#music', songs: '#songs' }
+  const [up, more] = [both, withUnsaved(both, ofChannel('songs', 'visibility', 'no answer'), false)].map((now) => noticeOf(now, false).unsaved!)
+  const first = told.namesUp(told.NO_NAMES, up!, titles)
+  const names = told.namesUp(first, more!, { ...titles, songs: '#tunes' })
+  const still = '#music name not saved and #songs cooldown not saved: name taken; not allowed'
+  assert.deepEqual([wordsIn(told.withNames(up!, first)), wordsIn(told.withNames(up!, told.namesUp(first, up!, { ...titles, songs: '#tunes' })))], [still, still])
+  assert.equal(wordsIn(told.withNames(more!, names)), '#music name not saved, #songs cooldown not saved and #tunes visibility not saved: name taken; not allowed, no answer')
 })
 
 test('a line about the open channel and another one names only the other one', () => {

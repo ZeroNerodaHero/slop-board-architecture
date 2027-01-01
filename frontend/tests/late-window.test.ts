@@ -5347,6 +5347,105 @@ for (const by of ['the keys', 'the button']) {
       })
     }
 
+  for (const when of ['before', 'after'])
+    test(`a lost repeat that can still arrive is told under its own channel when a rename is answered ${when} another channel is opened and refused, saved by ${by}`, async () => {
+      await openedBefore()
+      slow = /^PUT /
+      type('channel-name', 'news')
+      await save()
+      if (when === 'before') await answerAll()
+      if (find('channel-cancel')) await press('channel-cancel')
+      await press('channel-open-two')
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await submit('channel-name')
+      await answersFor('/two/', [/two/, () => says(403, { error: 'not allowed' })])
+      await press('channel-cancel')
+      if (when === 'after') await answerAll()
+      const [theirs, lostTry] = ['#two cooldown not saved: not allowed', '#news visibility not saved: could not reach the server']
+      assert.deepEqual(inWindow().split('; ').sort(), [lostTry, theirs].sort())
+      await shut()
+      await pass(1000)
+      assert.deepEqual([stage.shown, whats.at(-1)], [[NOTED], '#news visibility'])
+    })
+
+  for (const read of ['in the line', 'in a notice'])
+    test(`the words of a lost repeat read ${read} do not come back in the notice of another channel refused after its form closed, saved by ${by}`, async () => {
+      await openedBefore(undefined, true)
+      scrolled = read === 'in a notice'
+      await savesNothing()
+      notice.close?.()
+      await settle()
+      if (find('channel-cancel')) await press('channel-cancel')
+      await press('channel-open-two')
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await submit('channel-name')
+      await press('channel-cancel')
+      scrolled = true
+      await answersFor('/two/', [/two/, () => says(403, { error: 'not allowed' })])
+      assert.deepEqual([stage.shown, whats.at(-1)], [['group-manage-notice: not saved: not allowed'], '#two cooldown'])
+      assert.equal(inWindow(), '#one visibility not saved: could not reach the server; #two cooldown not saved: not allowed')
+    })
+
+  test(`a lost repeat kept over a save of another channel takes the new name of its channel in the line and when settings close, saved by ${by}`, async () => {
+    await openedBefore(undefined, true)
+    await savesNothing()
+    if (find('channel-cancel')) await press('channel-cancel')
+    await press('channel-open-two')
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await submit('channel-name')
+    await answerAll()
+    await renamedTo('theirs')
+    assert.equal(inWindow(), '#theirs visibility not saved: could not reach the server')
+    await shut()
+    await pass(1000)
+    assert.deepEqual([stage.shown, whats.at(-1)], [[NOTED], '#theirs visibility'])
+  })
+
+  for (const end of ['stored', 'refused'])
+    test(`the words of a lost repeat kept over a save of another channel leave the line when it arrives, the other save ${end}, saved by ${by}`, async () => {
+      await openedBefore(undefined, true)
+      await savesNothing()
+      if (find('channel-cancel')) await press('channel-cancel')
+      await press('channel-open-two')
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await submit('channel-name')
+      assert.equal(inWindow(), '#one visibility not saved: could not reach the server')
+      await elsewhere({ roles: ['blue'] })
+      assert.equal(inWindow(), '')
+      if (end === 'refused') await answersFor('/two/', [/two/, () => says(403, { error: 'not allowed' })])
+      else await answerAll()
+      assert.equal(inWindow(), end === 'refused' ? 'channel cooldown not saved: not allowed' : '')
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
+
+  for (const [what, reason] of [['cooldown', 'not allowed'], ['name', 'name taken']] as const)
+    test(`a refused ${what} beside a lost repeat stays in the line alone when that repeat arrives after a save of another channel, saved by ${by}`, async () => {
+      await openedBefore(undefined, true)
+      if (what === 'cooldown') await press('channel-cooldown-15')
+      else type('channel-name', 'news')
+      lost = [/^PUT /, () => says(what === 'name' ? 409 : 403, { error: reason })]
+      await save()
+      await pass(300)
+      lost = null
+      if (find('channel-cancel')) await press('channel-cancel')
+      await press('channel-open-two')
+      await press('channel-cooldown-15')
+      await submit('channel-name')
+      await pass(300)
+      assert.equal(inWindow(), `#one visibility and ${what} not saved: could not reach the server, ${reason}`)
+      await elsewhere({ roles: ['blue'] })
+      assert.equal(inWindow(), `#one ${what} not saved: ${reason}`)
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
+
   for (const how of ['alone', 'at once'])
     test(`a lost repeat that arrived after a save ${how === 'alone' ? 'of nothing' : 'of a name sent at once'} is not told when settings are closed, saved by ${by}`, async () => {
       await openedBefore(undefined, true)
@@ -21514,6 +21613,51 @@ for (const first of ['one', 'two'])
       }
       assert.equal(inWindow(), ends === 'nothing' ? (first === 'two' ? `${LOST_TWO}; ${asks}` : `${asks}; ${LOST_TWO}`) : `${LOST_ALONE}; ${asks}`)
     })
+for (const first of ['one', 'two'])
+  test(`the question about a channel and another channel not saved, the line out of sight: the notice names both, the open channel first, a semicolon between their reasons, #${first} told first`, async () => {
+    await twoSavesOut()
+    scrolled = true
+    for (const who of first === 'one' ? ['one', 'two'] : ['two', 'one']) await answersFor(who, who === 'two' ? TWO_LOST : null)
+    const says = [['group-manage-notice: not saved: pick everyone or a role; no answer here'], 'channel visibility not saved and #two visibility']
+    assert.deepEqual([stage.shown, whats.at(-1)], says)
+    await press('channel-cancel')
+    assert.deepEqual([stage.shown, whats.at(-1)], says)
+  })
+test('the cooldown of a channel is refused with no form open and the line out of sight: the notice names the channel, as the line does', async () => {
+  await openOne()
+  await savedLate(picksCooldown(30))
+  await press('channel-cancel')
+  scrolled = true
+  await refusedNow()
+  assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], '#one cooldown', '#one cooldown not saved: not allowed'])
+})
+test('the cooldown of a channel is refused while the form of another one is open and the line out of sight: the notice names the channel, as the line does', async () => {
+  await openOne()
+  await savedLate(picksCooldown(30))
+  await press('channel-cancel')
+  await press('channel-open-two')
+  scrolled = true
+  await refusedNow()
+  assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], '#one cooldown', '#one cooldown not saved: not allowed'])
+})
+for (const where of ['settings open and the line out of sight', 'settings closed'] as const)
+  test(`the cooldown of a channel and the name of the next one refused for different reasons, ${where}: both are named, each with its reason`, async () => {
+    await openOne()
+    await savedLate(picksCooldown(30))
+    await press('channel-cancel')
+    await press('channel-open-two')
+    await savedLate(() => type('channel-name', 'news'))
+    if (where === 'settings closed') await shut()
+    else scrolled = true
+    for (const [who, code, error] of [['one', 403, 'not allowed'], ['two', 409, 'name taken']] as const) {
+      lost = [new RegExp(who), () => says(code, { error })]
+      for (const { go } of waits.filter(({ ask }) => ask.includes(who))) go()
+      await pass(50)
+    }
+    await pass(600)
+    lost = null
+    assert.deepEqual([stage.shown, whats.at(-1)], where === 'settings closed' ? [['group-action-error: not saved: not allowed; name taken'], '#one cooldown not saved and #two name'] : [['group-manage-notice: not saved: name taken; not allowed'], 'channel name not saved and #one cooldown'])
+  })
 test('a channel not saved is named in the line while the form of another one is open, and not over its own', async () => {
   await inChannels()
   await press('channel-open-two')
@@ -22359,7 +22503,7 @@ test('settings: a refusal that joins a notice that is up leaves the old name to 
   await press('channel-cancel')
   scrolled = true
   await answersWhere(COOLDOWN_PUT, () => says(403, { error: 'not allowed' }))
-  assert.deepEqual(namedNow(), [true, 'channel cooldown'])
+  assert.deepEqual(namedNow(), [true, '#one cooldown'])
   await renamedTo('theirs')
   slow = null
   await answersWhere(COOLDOWN_PUT, () => says(403, { error: 'not allowed' }))

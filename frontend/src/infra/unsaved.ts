@@ -7,7 +7,7 @@ export interface Unsaved {
   whats: string[];
   whys: string[];
   each?: string[];
-  kept?: string[];
+  owners?: Unsaved[];
   alone: boolean;
   undone?: Undone[];
   of?: Titles;
@@ -15,6 +15,7 @@ export interface Unsaved {
   over?: true;
   page?: true;
   late?: Late;
+  kept?: true;
 }
 
 interface Late {
@@ -95,29 +96,33 @@ const partsOf = ({ whats, named = whats }: Unsaved): string[] => named;
 
 function eachOf(unsaved: Unsaved): string[] | null {
   const parts = partsOf(unsaved);
-  const { whys, of } = unsaved;
-  const shared = whys.length === 1 ? (whys[0] ?? '') : '';
-  const { each = shared || !of ? parts.map(() => shared) : [] } = unsaved;
+  const { whys, each = whys.length === 1 ? parts.map(() => whys[0] ?? '') : [] } = unsaved;
   return each.length === parts.length ? each : null;
 }
 
-const keptOf = ({ of, whys, kept = [] }: Unsaved): string[] => (of ? kept : whys);
-
 const reasonsOf = (each: string[]): string[] => together(each.filter(Boolean), []);
 
-function eachTogether(now: Unsaved, next: Unsaved, of: Titles): { each: string[]; kept: string[]; whys: string[] } | null {
+function eachTogether(now: Unsaved, next: Unsaved): { each: string[]; whys: string[] } | null {
   const [before, after] = [eachOf(now), eachOf(next)];
   if (!before || !after) return null;
   const why = new Map(partsOf(now).map((part, i) => [part, before[i] ?? '']));
-  const kept = together(keptOf(now), keptOf(next));
-  partsOf(next).forEach((part, i) => {
-    const older = why.get(part);
-    if (older !== undefined && !Object.hasOwn(of, channelIn(part))) kept.push(older);
-    why.set(part, after[i] ?? '');
-  });
+  partsOf(next).forEach((part, i) => why.set(part, after[i] ?? ''));
   const each = [...why.values()];
-  const replaced = before.filter((one) => !each.includes(one) && !kept.includes(one));
-  return { each, kept, whys: together(now.whys, next.whys).filter((one) => !replaced.includes(one)) };
+  return { each, whys: together(now.whys, next.whys).filter((one) => each.includes(one) || !before.includes(one)) };
+}
+
+function ownerOf({ of, whats, undone: [press] = [] }: Unsaved): string {
+  const [channel] = Object.keys(of ?? {});
+  return channel ?? (press ? channelIn(press.what ?? '') : whats.every((what) => what.startsWith('role ')) ? 'role' : '');
+}
+
+const ownersIn = (unsaved: Unsaved): Unsaved[] => unsaved.owners ?? [unsaved];
+
+function ownersTogether(now: Unsaved, next: Unsaved): Unsaved[] {
+  return ownersIn(next).reduce((all, one) => {
+    const same = all.find((other) => ownerOf(other) === ownerOf(one));
+    return same ? all.map((other) => (other === same ? withMore(other, one) : other)) : [...all, one];
+  }, ownersIn(now));
 }
 
 export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
@@ -125,8 +130,19 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   const undone = [...(now.undone ?? []), ...(next.undone ?? [])];
   const of = (now.of ?? next.of) && { ...now.of, ...next.of };
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
-  const merged = named && of && eachTogether(now, next, of);
-  return { whats: together(now.whats, next.whats), whys: merged ? merged.whys : together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(merged && { each: merged.each, kept: merged.kept }), ...((next.late ?? now.late) && { late: next.late ?? now.late }) };
+  const isOne = !now.owners && !next.owners && ownerOf(now) === ownerOf(next);
+  const merged = isOne && named && of && eachTogether(now, next);
+  return {
+    whats: together(now.whats, next.whats),
+    whys: together(now.whys, next.whys),
+    alone: false,
+    ...(undone.length > 0 && { undone }),
+    ...(of && { of }),
+    ...(named && { named }),
+    ...merged,
+    ...((next.late ?? now.late) && { late: next.late ?? now.late }),
+    ...(!isOne && { owners: ownersTogether(now, next) })
+  };
 }
 
 export function withoutPart(unsaved: Unsaved, part: string): Unsaved | null {
@@ -221,7 +237,20 @@ export function partsTold(unsaved: Unsaved): { text: string; what: string } | nu
   return { text, what: named ? titled(what, of) : what };
 }
 
-function fieldsOf({ whats, named }: Unsaved): string {
+const listed = (all: string[]): string => [all.slice(0, -1).join(', '), all.at(-1) ?? ''].filter(Boolean).join(' and ');
+
+function titlesOfOwner(owner: Unsaved): string[] {
+  const { undone: presses = [] } = withTitles(inPartOrder(owner));
+  const { named = [], of = {} } = inPartOrder(owner);
+  const names = together(named.map(channelIn), []);
+  if (presses.length === 0 && names.length > 1) return names.map((name) => `${namesOf(named.filter((what) => channelIn(what) === name).map((what) => titled(what, of)))} not saved`);
+  if (presses.length === 0) return [`${refusalWords(owner, false).what} not saved`];
+  const one = ofOneChannel(presses);
+  return one ? [one] : together(presses.map(({ doing, what }) => `${what} not ${doing}`), []);
+}
+
+function fieldsOf({ whats, named, owners = [] }: Unsaved): string {
+  if (owners.filter((one) => one.of).length > 1) return listed(owners.flatMap(titlesOfOwner)).slice(0, -' not saved'.length);
   if (!named) return namesOf(whats);
   const [first = '', second = ''] = named;
   return named.length === 2 && channelIn(first) !== channelIn(second) ? `${first} not saved and ${second}` : namesOf(named);
@@ -234,7 +263,7 @@ function ofOneChannel(presses: Undone[]): string | null {
     []
   );
   const channel = channelIn(whats[0] ?? '');
-  if (!one || whats.length !== 2 || presses.some(({ doing, what = '', named }) => !named || doing !== one.doing || channelIn(what) !== channel)) return null;
+  if (!one || presses.some(({ doing, what = '', named }) => !named || doing !== one.doing || channelIn(what) !== channel)) return null;
   return `${whats.includes(channel) ? channel : namesOf(whats)} not ${one.doing}`;
 }
 
@@ -252,6 +281,17 @@ export function undone(doing: string, what: string | undefined, err: unknown, as
   return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named: true }) }], ...of };
 }
 
+const isNamedSave = ({ undone: presses = [] }: Unsaved): boolean => presses.every(({ named, asks, tries }) => named && !(asks ?? tries));
+
+const reasonsText = (unsaved: Unsaved): string => (partsTold(unsaved) ?? { text: unsavedText(unsaved) }).text.slice('not saved: '.length);
+
+function whysText(unsaved: Unsaved): string {
+  const { owners, whys } = unsaved;
+  if (!owners || !isNamedSave(unsaved)) return whys.join(', ');
+  const shared = together(owners.flatMap((one) => one.whys), []);
+  return shared.length === 1 ? (shared[0] ?? '') : owners.map((one) => reasonsText(inPartOrder(one))).filter(Boolean).join('; ');
+}
+
 export function refusalWords(told: Unsaved, away: boolean): { text: string; what?: string; lead?: string } {
   const inOrder = inPartOrder(told);
   const unsaved = withTitles(inOrder);
@@ -262,11 +302,14 @@ export function refusalWords(told: Unsaved, away: boolean): { text: string; what
       presses.map(({ doing, what, asks, tries }) => tries ?? (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
       []
     );
-  if (presses.length === 0) return partsTold(inOrder) ?? { text: unsavedText(unsaved), what: fieldsOf(unsaved) };
+  const whys = whysText(inOrder);
+  const notSaved = whys ? `not saved: ${whys}` : 'not saved';
+  if (presses.length === 0) return partsTold(inOrder) ?? { text: notSaved, what: fieldsOf(unsaved) };
+  if (told.owners && isNamedSave(told)) return { text: `${words(false).join(' and ')}: ${whys}`, lead: listed(told.owners.flatMap(titlesOfOwner)) };
   const many = `${words(true).length} changes`;
-  if (words(named).length > 2 && presses.some(({ asks, tries }) => asks ?? tries)) return { text: `${many}: ${unsaved.whys.join(', ')}`, ...(named && { lead: many }) };
-  if (words(named).length > 2) return { text: unsavedText(unsaved), what: 'changes' };
-  return { text: `${words(false).join(' and ')}: ${unsaved.whys.join(', ')}`, ...(named && { lead: ofOneChannel(presses) ?? words(true).join(' and ') }) };
+  if (words(named).length > 2 && presses.some(({ asks, tries }) => asks ?? tries)) return { text: `${many}: ${whys}`, ...(named && { lead: many }) };
+  if (words(named).length > 2) return { text: notSaved, what: 'changes' };
+  return { text: `${words(false).join(' and ')}: ${whys}`, ...(named && { lead: ofOneChannel(presses) ?? words(true).join(' and ') }) };
 }
 
 function letGo(one: Owed | undefined): void {
