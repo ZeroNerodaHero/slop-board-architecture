@@ -16271,6 +16271,26 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
     })
 
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  test(`settings: words read in a channel's form do not come back in the notice of another channel after that form was cancelled, saved by ${by}`, async () => {
+    await openOne()
+    await savedLate(picksCooldown(30))
+    await press('channel-cancel')
+    await press('channel-open-two')
+    type('channel-name', 'news')
+    formLineAt = 200
+    slow = null
+    lost = TWO_REFUSED
+    await save()
+    lost = null
+    assert.deepEqual([stage.shown, inWindow()], [[], 'channel name not saved: name taken'])
+    await press('channel-cancel')
+    scrolled = true
+    whats.length = 0
+    await refusedNow()
+    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], 'channel cooldown', '#two name not saved: name taken; #one cooldown not saved: not allowed'])
+  })
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
   for (const how of ['in turn', 'at once'])
     for (const pageAway of [true, false])
       test(`settings: a refused role of the form before cancel is not told once the save that took it off is stored ${how} and closes the form, the line over the page ${pageAway ? 'out of sight' : 'in sight'}, saved by ${by}`, async () => {
