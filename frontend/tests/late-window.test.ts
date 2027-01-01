@@ -4692,6 +4692,26 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual(puts, [])
   })
 
+  for (const how of ['alone', 'in turn', 'at once'])
+    for (const ends of ['can still give a role', 'then lands', 'is then left by the api'])
+      test(`a role ticked and unticked after a lost repeat sends nothing, and the line stays after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`} while that repeat ${ends}, saved by ${by}`, async () => {
+        await addStillOut(false, 7)
+        await press('channel-role-blue')
+        await press('channel-role-blue')
+        puts.length = 0
+        await savesBeside(how)
+        assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+        if (by === 'the keys') assert.deepEqual([allLit(), keys.save!.dirty], [only('everyone'), false])
+        if (ends !== 'can still give a role') {
+          numbered(8)
+          await elsewhere({ roles: [ends === 'then lands' ? 'green' : 'red'] })
+          if (by === 'the keys' && how !== 'in turn') assert.deepEqual(allLit(), only(ends === 'then lands' ? 'green' : 'red'))
+        }
+        await shut()
+        await pass(1000)
+        assert.deepEqual([rolePuts(), stage.shown], [[], ends === 'can still give a role' ? [NOTED] : []])
+      })
+
   test(`a role she took back that a lost repeat still gives to a hidden channel is lit and asked about at her save, saved by ${by}`, async () => {
     await addStillOut()
     await elsewhere({ roles: ['green'], hidden: false })
