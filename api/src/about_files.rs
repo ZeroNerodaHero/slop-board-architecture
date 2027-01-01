@@ -1,7 +1,7 @@
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
@@ -167,7 +167,7 @@ async fn put_file(
     Err(ApiError::new(StatusCode::CONFLICT, "try again"))
 }
 
-async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)>) -> Result<Response, ApiError> {
+async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)>, headers: HeaderMap) -> Result<Response, ApiError> {
     let name = raw.trim().to_lowercase();
     if !valid_name(&name) {
         return Err(ApiError::bad_name());
@@ -178,25 +178,37 @@ async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)
     let Some(file) = file_row(&s.db, &name, id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file"));
     };
-    let ext = ext_of(&file.mime);
-    match s3::open(&s.s3, &about_key(file.row, id, ext), None, file.len).await {
-        Ok(Some(stored)) => {
-            Ok((
-                [
-                    (header::CONTENT_TYPE, file.mime),
-                    (header::CACHE_CONTROL, FILE_CACHE.to_owned()),
-                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
-                ],
-                stored,
-            )
-                .into_response())
-        }
-        Ok(None) => Err(ApiError::new(StatusCode::NOT_FOUND, "no such file")),
+    let mut out = HeaderMap::new();
+    out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&file.mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+    out.insert(header::CACHE_CONTROL, HeaderValue::from_static(FILE_CACHE));
+    out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let mut range = None;
+    if file.mime.starts_with("video/") {
+        out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        let asked = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+        let Ok(part) = crate::chat_videos::range_of(asked, file.len) else {
+            out.insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{}", file.len)).unwrap_or(HeaderValue::from_static("bytes */0")));
+            out.insert(header::CACHE_CONTROL, HeaderValue::from_static(crate::media::PRIVATE_CACHE));
+            return Ok((StatusCode::RANGE_NOT_SATISFIABLE, out).into_response());
+        };
+        range = part;
+    }
+    let stored = match s3::open(&s.s3, &about_key(file.row, id, ext_of(&file.mime)), range, file.len).await {
+        Ok(Some(stored)) => stored,
+        Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file")),
         Err(e) => {
             log::error!("s3 about {name}: {e}");
-            Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the file"))
+            return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the file"));
         }
+    };
+    let Some((start, _)) = range else {
+        return Ok((StatusCode::OK, out, stored).into_response());
+    };
+    let end = start + stored.len().saturating_sub(1);
+    if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{}", file.len)) {
+        out.insert(header::CONTENT_RANGE, v);
     }
+    Ok((StatusCode::PARTIAL_CONTENT, out, stored).into_response())
 }
 
 pub(crate) async fn stored_image(body: Bytes) -> Result<Bytes, ApiError> {
@@ -1022,6 +1034,69 @@ mod tests {
         assert_eq!(kept.matches("</span>").count(), SPAN_MAX);
         assert_eq!(kept.matches('w').count(), SPAN_MAX + 5);
         assert!(kept.ends_with("</span>wwwww"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_video_is_sent_in_the_part_asked_for_and_a_picture_whole() {
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let name = format!("abpart{}", std::process::id());
+        let stored = Bytes::from((0..1_500_000u32).map(|n| (n % 251) as u8).collect::<Vec<_>>());
+        let len = stored.len();
+        let (store, serving) = s3::tests::holds(stored.clone(), true).await;
+        s.s3 = store;
+        crate::auth::tests::row(&s.db, &name, None).await;
+        for (id, kind, mime) in [(1i64, "video", "video/mp4"), (2, "video", "video/webm"), (3, "image", "image/webp")] {
+            sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, $3, $4, $5)").bind(&name).bind(id).bind(kind).bind(mime).bind(len as i32).execute(&s.db).await.unwrap();
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/users/{name}/about-file", listener.local_addr().unwrap());
+        let app = routes().with_state(s.clone());
+        let answering = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let ask = |id: i64, range: Option<&str>| {
+            let mut asked = http.get(format!("{base}/{id}"));
+            if let Some(range) = range {
+                asked = asked.header("range", range);
+            }
+            async move {
+                let got = asked.send().await.unwrap();
+                let told = |name: &str| got.headers().get(name).map(|v| v.to_str().unwrap().to_owned());
+                let (status, mime, cache, sniff, ranges, part) = (got.status().as_u16(), told("content-type"), told("cache-control"), told("x-content-type-options"), told("accept-ranges"), told("content-range"));
+                (status, mime, cache, sniff, ranges, part, got.bytes().await.unwrap())
+            }
+        };
+        let some = |text: &str| Some(text.to_owned());
+        let mut wrong = Vec::new();
+        for (id, mime) in [(1, "video/mp4"), (2, "video/webm")] {
+            for range in [None, Some("bytes=0-1,5-6"), Some("items=0-1")] {
+                let got = ask(id, range).await;
+                if got != (200, some(mime), some(FILE_CACHE), some("nosniff"), some("bytes"), None, stored.clone()) {
+                    wrong.push(format!("{mime} {range:?}: {} {:?} {:?}, {} bytes", got.0, got.4, got.5, got.6.len()));
+                }
+            }
+            for (range, from, to) in [("bytes=0-", 0, len - 1), ("bytes=0-1", 0, 1), ("bytes=700000-1400000", 700_000, 1_400_000), ("bytes=900000-", 900_000, len - 1), ("bytes=-10", len - 10, len - 1), ("bytes=1499999-9999999", len - 1, len - 1)] {
+                let got = ask(id, Some(range)).await;
+                if got != (206, some(mime), some(FILE_CACHE), some("nosniff"), some("bytes"), Some(format!("bytes {from}-{to}/{len}")), stored.slice(from..=to)) {
+                    wrong.push(format!("{mime} {range}: {} {:?} {:?}, {} bytes", got.0, got.4, got.5, got.6.len()));
+                }
+            }
+            let got = ask(id, Some("bytes=1500000-")).await;
+            if (got.0, got.2, got.5, got.6.len()) != (416, some(crate::media::PRIVATE_CACHE), Some(format!("bytes */{len}")), 0) {
+                wrong.push(format!("{mime} past the end: {} {:?}", got.0, got.4));
+            }
+        }
+        for range in [None, Some("bytes=0-1"), Some("bytes=1500000-")] {
+            let got = ask(3, range).await;
+            if got != (200, some("image/webp"), some(FILE_CACHE), some("nosniff"), None, None, stored.clone()) {
+                wrong.push(format!("picture {range:?}: {} {:?} {:?}, {} bytes", got.0, got.4, got.5, got.6.len()));
+            }
+        }
+        answering.abort();
+        serving.abort();
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&s.db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&s.db).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test]

@@ -124,7 +124,7 @@ the tab is a grid of blocks, kept in two jsonb columns on `users`: `about_draft`
 
 ## the about files
 
-- **routes**: `PUT /api/users/:name/about-file?type=` for one picture or video (`type=image` or `type=video`), and `GET /api/users/:name/about-file/:id` for its bytes. writes go through the gate (`may_act_as`).
+- **routes**: `PUT /api/users/:name/about-file?type=` for one picture or video (`type=image` or `type=video`), and `GET /api/users/:name/about-file/:id` for its bytes; a video can be asked for in parts (`Range`), so a player can seek in it. writes go through the gate (`may_act_as`).
 - **files** go up on their own and the block page names them by id. the kind is sniffed from the bytes, not trusted from the name: png, jpeg, gif, webp pictures; mp4 and webm videos. caps: a picture 2 MB, a video 12 MB. every upload goes through image moderation (`image-moderation.md`).
 
 ## not this
