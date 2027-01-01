@@ -1886,10 +1886,10 @@ function rested(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDra
 }
 
 function withTouched(draft: ChannelDraft, id: string): ChannelDraft {
-  const { lent, given = [], touched = [] } = draft;
+  const { roles, lent, given = [], touched = [], emptied } = draft;
   if (!lent) return draft;
   const others = (ids: string[]) => ids.filter((one) => one !== id);
-  return { ...draft, lent: others(lent), given: others(given), touched: [...others(touched), id], emptied: false };
+  return { ...draft, lent: others(lent), given: others(given), touched: [...others(touched), id], emptied: emptied && given.includes(id) && roles.includes(id) ? true : emptied };
 }
 
 function withGiven(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
@@ -1909,7 +1909,7 @@ function withGiven(draft: ChannelDraft, room: GroupRoom, item: Channel): Channel
   return {
     ...draft,
     roles: lit,
-    emptied: lit.length === 0 && 'by the page',
+    emptied: lit.length === 0 ? 'by the page' : draft.emptied,
     ...(rests && { rests: onPage(rests) }),
     was: { ...was, roles: onPage(was.roles.filter((id) => !isLeft(id))) },
     lent: lent.filter((id) => !heard.includes(id)),

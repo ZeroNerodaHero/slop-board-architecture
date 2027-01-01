@@ -3774,6 +3774,82 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? [true, false, false, false] : false, lostBefore])
   })
 
+  const leftDark = async (by: 'her' | 'the page') => {
+    const starts = by === 'her' ? ['blue', 'red'] : ['blue']
+    withThree({ roles: starts })
+    await openOne()
+    await press('channel-role-blue')
+    if (by === 'her') await elsewhere({ roles: ['blue'] })
+    slow = /^PUT /
+    await save()
+    if (by === 'the page') await elsewhere({ roles: ['blue', 'green'] })
+    await press('channel-role-blue')
+    await save()
+    if (by === 'her') {
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      await press('channel-role-blue')
+    }
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    slow = null
+    if (by === 'the page') {
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['blue'] })
+    }
+  }
+  const darkForm = () => [has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), keys.save!.dirty]
+  const DARK = [[false, false, false, false], true]
+  const savesDark = async () => {
+    parts.length = 0
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual(darkForm(), DARK)
+  }
+
+  for (const role of ['green', 'blue'])
+    for (const left of ['her', 'the page'] as const)
+      test(`${role} ticked and unticked in a form left dark by ${left} after a lost repeat lights no everyone, and her save does not open the channel, saved by ${by}`, async () => {
+        await leftDark(left)
+        assert.deepEqual(darkForm(), DARK)
+        await press(`channel-role-${role}`)
+        await press(`channel-role-${role}`)
+        assert.deepEqual([darkForm(), inWindow()], [DARK, 'channel visibility not saved: could not reach the server'])
+        await savesDark()
+        if (left === 'her') {
+          assert.deepEqual([puts, parts[0]?.add, [...parts[0]!.remove].sort()], [['one/roles ["blue"]'], [], role === 'green' ? ['blue', 'green'] : ['blue']])
+          await savesDark()
+        }
+        assert.deepEqual([puts, parts, inWindow()], [[], [], 'channel visibility not saved: pick everyone or a role'])
+      })
+
+  for (const left of ['her', 'the page'] as const)
+    test(`a role another owner gave, unticked with the one she ticked in a form left dark by ${left} after a lost repeat, lights no everyone and is taken off alone, saved by ${by}`, async () => {
+      await leftDark(left)
+      await press('channel-role-green')
+      await elsewhere({ roles: ['blue', 'red'] })
+      await press('channel-role-green')
+      await press('channel-role-red')
+      assert.deepEqual(darkForm(), DARK)
+      await savesDark()
+      assert.deepEqual([puts.length, puts[0]?.includes('[]'), parts[0]?.add, [...parts[0]!.remove].sort()], [1, false, [], ['blue', 'green', 'red']])
+    })
+
+  test(`everyone she presses after a role ticked and unticked in a form left dark after a lost repeat opens the channel, saved by ${by}`, async () => {
+    await leftDark('her')
+    await press('channel-role-green')
+    await press('channel-role-green')
+    await press('channel-seers-everyone')
+    parts.length = 0
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, inWindow()], [['one/roles []'], ''])
+  })
+
   for (const beside of [false, true])
     test(`everyone does not light by itself when the waiting role is unticked after the repeat was lost and another owner takes the last other one off, and her save asks${beside ? ' and stores the name beside it' : ''}, saved by ${by}`, async () => {
       const shown = () => has('channel-name') && lit('seers-everyone', 'role-red', 'role-green')
