@@ -18655,6 +18655,39 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
       })
 }
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const starts of [{}, { hidden: true }, { roles: ['green'] }] as ByOther[])
+      test(`settings: a save of the form opened again that waits while a role of both is deleted stores the other role, a channel ${starts.hidden ? 'hidden' : starts.roles ? 'kept to another role' : "everyone's"}, ${how}, saved by ${by}`, async () => {
+        withGreen()
+        byOther(starts)
+        await openOne()
+        await press('channel-role-red')
+        if (how === 'at once') await picksCooldown(30)()
+        slow = /^PUT /
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-blue')
+        await save()
+        deletes('red')
+        puts.length = 0
+        await letOne(/\/roles$/, ROLE_GONE)
+        if (how === 'at once') await letsGo(BREAKS)
+        await answerAll()
+        await pass(1000)
+        const listed = (role: string) => `one/roles ${JSON.stringify(starts.roles ? ['green', role] : [role])}`
+        const sent = [...new Set(puts)].filter((put) => put.includes('/roles ') && put !== listed('red'))
+        assert.deepEqual([sent, lit('role-blue', 'role-green')], [[listed('blue')], [true, starts.roles !== undefined]])
+        assert.equal(inWindow(), NO_SUCH_ROLE)
+        puts.length = 0
+        await picksCooldown(60)()
+        await saveKey()
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([puts, inWindow()], [['one/cooldown 60'], ''])
+      })
+
 test('settings: a refused role keeps its reason when the connection breaks behind it and a name saved beside the question by the form before cancel broke too', async () => {
   await askedOverEveryone()
   slow = /^PUT /
