@@ -1517,7 +1517,7 @@ interface ChannelDraft {
   lostPick?: boolean;
   behindOwn?: boolean;
   onItsWay?: { name?: true; seers?: Pick<ChannelDraft, 'roles' | 'opened'>; cooldown?: true; isPast?: true };
-  gone?: { word: string; why: unknown };
+  gone?: { word: string; rest: string; why: unknown };
   fresh?: boolean;
   typed?: boolean;
   nameTouched?: 'at rest' | 'over a save';
@@ -2688,7 +2688,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     held.sight = seersSight(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
     if (open.lostPick) setDraft((now) => now && { ...now, lostPick: undefined });
     held.lostPick = undefined;
-    const tellsGone = allHeld(lineOf(held)).length > 0 && seersOwed(held, room, draftItem) === null;
+    const tellsGone = allHeld(lineOf(held)).length > 0 && (seersOwed(held, room, draftItem) === null || (held.roles.length > 0 && seersPicked(held) === held.gone?.rest));
     if (open.gone && !tellsGone) setDraft((now) => now && { ...now, gone: undefined });
     if (!tellsGone) held.gone = undefined;
     if (open.picked?.seers === true && seersPicked(open) === 'everyone') {
@@ -2879,7 +2879,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (!same()) return;
     inOpen((now) => {
       const left = withoutGone(now, after);
-      return left === now ? now : { ...left, gone: { word: seersPicked(open), why } };
+      return left === now ? now : { ...left, gone: { word: seersPicked(open), rest: seersPicked(left), why } };
     });
   }
 
