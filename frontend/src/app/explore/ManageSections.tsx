@@ -3156,7 +3156,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const unticks = orders && seersOwed(open, live, item, turn.pressed.n) === 'pick' ? ownUntick(open, live, item) : [];
     let beside = orders && isMore && seersOwed(open, live, item, turn.pressed.n) === 'pick' && unticks.length === 0;
     let aside = beside || (orders && open.aside === true && seersOwed(open, live, item, turn.pressed.n) === null);
-    const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !whys.has(field) && !(aside && field === 'seers')).forEach((field) => press.failed(err, field));
+    const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !whys.has(field) && !((aside || isOwnLost) && field === 'seers')).forEach((field) => press.failed(err, field));
     last.current = { draft: open, saved: false, beside };
     setSaving({ stay, draft: open });
     const parts = channelParts(open, live, item, turn.pressed.n);

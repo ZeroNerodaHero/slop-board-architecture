@@ -4550,6 +4550,32 @@ for (const by of ['the keys', 'the button']) {
     ['would keep the channel to a role that was deleted', () => openedBefore(undefined, true), () => gone('blue')],
     ['would give a role that was deleted', () => addStillOut(false), () => gone('green')]
   ]
+  for (const how of ['in turn', 'at once'])
+    for (const [what, presses, refuses, reason] of [
+      ['name', () => type('channel-name', 'news'), [/^PUT .*\/channels\/[\w-]+$/, () => says(409, { error: 'name taken' })], 'name taken'],
+      ['cooldown', () => press('channel-cooldown-15'), [/\/cooldown$/, () => says(403, { error: 'not allowed' })], 'not allowed']
+    ] as [string, () => unknown, [RegExp, () => Response], string][])
+      test(`a ${what} refused ${how} is told beside the lost repeat that can still arrive, each with its own reason, saved by ${by}`, async () => {
+        await openedBefore(undefined, true)
+        slow = /^PUT /
+        await presses()
+        await save()
+        if (how === 'at once') {
+          await (what === 'name' ? press('channel-cooldown-15') : type('channel-name', 'news'))
+          await save()
+          await heldTwice(async () => {})
+        }
+        lost = refuses
+        await answerAll()
+        lost = null
+        assert.equal(inWindow(), `channel visibility and ${what} not saved: could not reach the server, ${reason}`)
+        assert.deepEqual(allLit(), [true, false, false, false])
+        puts.length = 0
+        await save()
+        await pass(1000)
+        assert.deepEqual([rolePuts(), puts.length], [[], 1])
+      })
+
   for (const how of ['alone', 'in turn', 'at once']) {
     const saved = how === 'alone' ? 'of nothing' : `of a name sent ${how}`
     for (const [what, start, ends] of LINE_GOES)
