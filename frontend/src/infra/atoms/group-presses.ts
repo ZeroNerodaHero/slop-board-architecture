@@ -264,6 +264,8 @@ export const presses = {
     let missing: string[] = fields;
     const orOvertaken = turn && unlessOvertaken(at, fields, turn.pressed.n, true, () => missing);
     const own = (room: GroupRoom) => editedOf(room, now, edit);
+    const room = roomHere(server);
+    const called = `${room && own(room)?.kind === 'voice' ? '' : '#'}${now.name}`;
     const lastWords = () => {
       const last = fields.filter((field) => !turn || !storedSince(at, field, turn.pressed.n));
       return last.length > 0 ? last : fields;
@@ -282,7 +284,7 @@ export const presses = {
         press<SavedChannel>({
           at: [server, 'edit channel', now.uid ?? now.name, ...fields, ...(turn ? [turn.pressed.n] : []), ...(turn?.leaving ? ['once more'] : [])],
           wants: edit,
-          tries: `save channel ${now.name}`,
+          tries: `save ${called}`,
           send,
           look: hadWords ? () => shown(server, looked(() => api.group(server, 1)).then(savedOrNot)) : inRoom(server, saved, savedOrNot)
         })

@@ -1585,7 +1585,7 @@ function ChannelDialog({
       setBase((now) => fields.reduce((next, field) => withField(next, saved, field), now));
       settle(fields, typed);
     } else
-      for (const err of end.errors)
+      for (const err of end.errors.map((err) => (err instanceof Unknown ? new Unknown(`save ${named(err)}`, new Error(err.why)) : err)))
         if (here.current) setStatus(messageOf(err));
         else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', whatNotSaved(named(err), Object.keys(edit), err), err, undefined, true));
     setSending(false);
