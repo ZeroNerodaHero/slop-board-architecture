@@ -2133,7 +2133,7 @@ function withHeardAdds(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
   const kept = keptIds(room, item);
   const { stillAdds = [], roles, was, given = [] } = draft;
   const heard = stillAdds.filter((id) => kept.includes(id));
-  if (heard.length === 0) return draft;
+  if (heard.length === 0 || (draft.cleared && roles.length > 0)) return draft;
   const next = { ...draft, stillAdds: stillAdds.filter((id) => !kept.includes(id)) };
   const comes = heard.filter((id) => !roles.includes(id));
   const isKept = draft.forAll === true || seersPicked(draft) === 'hidden';

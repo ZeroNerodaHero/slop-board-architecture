@@ -5526,6 +5526,23 @@ for (const by of ['the keys', 'the button']) {
         if (by === 'the keys') assert.deepEqual(allLit(), shown)
       })
 
+  for (const starts of [() => addStillOut(false, 7), allCarried])
+    test(`a role a lost save of hers may still add stays dark beside the role she picked after everyone, and her save takes it off, when ${starts === allCarried ? 'every request of hers carried its number' : 'the first request carried no number'}, saved by ${by}`, async () => {
+      await starts()
+      storing = true
+      await press('channel-seers-everyone')
+      await press('channel-role-blue')
+      numbered(9)
+      await elsewhere({ roles: ['green'] })
+      assert.deepEqual(allLit(), [false, false, true, false])
+      parts.length = 0
+      puts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts().length, parts, rolesKept(), inWindow()], [1, [{ add: ['blue'], remove: ['green'] }], ['blue'], ''])
+      if (by === 'the keys') assert.deepEqual(allLit(), [false, false, true, false])
+    })
+
   test(`a role a lost save of hers may still add does not light over the everyone she pressed, saved by ${by}`, async () => {
     await addStillOut(false, 7)
     storing = true
