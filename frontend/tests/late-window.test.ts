@@ -23164,6 +23164,40 @@ for (const by of ['the keys', 'the button'])
 
 for (const by of ['the keys', 'the button'])
   for (const how of ['in turn', 'at once after a break'])
+    for (const answer of ['a server error', 'no answer'])
+      for (const [beside, sent, line, dirty] of [
+        ['nothing', [], 'visibility', false],
+        ['a name', ['one "news"'], 'visibility', false],
+        ['a cooldown', [], 'visibility and cooldown', true],
+        ['a name and a cooldown', ['one "news"'], 'visibility and cooldown', true]
+      ] as [string, string[], string, boolean][])
+        test(`an everyone that got ${answer} is told as not allowed once the power is gone, and the form stays open on what is stored: saved with ${beside}, ${how}, by ${by}`, async () => {
+          const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+          withThree({ roles: ['red'] })
+          await openOne()
+          await press('channel-seers-everyone')
+          await saveLost('roles', answer === 'no answer' ? noLink : () => says(503, { error: 'broke' }))
+          lost = null
+          puts.length = 0
+          if (beside.includes('cooldown')) await press('channel-cooldown-15')
+          await mayOrder(false)
+          if (beside.includes('name')) type('channel-name', 'news')
+          if (how !== 'in turn') breaksOnce()
+          await save()
+          await pass(1000)
+          lost = null
+          if (sent.length > 0) await renamedTo('news')
+          assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow(), keys.save!.dirty], [sent, true, `channel ${line} not saved: not allowed`, dirty])
+          await mayOrder(true)
+          assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
+          type('channel-name', 'third')
+          await save()
+          await pass(1000)
+          assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+        })
+
+for (const by of ['the keys', 'the button'])
+  for (const how of ['in turn', 'at once after a break'])
     test(`a second name behind a deleted waiting role ${by === 'the button' ? 'closes the form' : 'leaves the form open and clean'} when it is sent ${how}, saved by ${by}`, async () => {
       const save = by === 'the keys' ? saveKey : () => submit('channel-name')
       await roleWaits()
