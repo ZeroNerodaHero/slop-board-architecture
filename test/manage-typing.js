@@ -1256,7 +1256,7 @@ const BEHIND = [true, false].flatMap((phone) => ['yes', 'no'].map((says) => [`re
   await sees(it, line, [QUESTION_WORDS], 'after ok');
   same(await it.page.evaluate(() => document.activeElement.closest('dialog')?.id), QUESTION.slice(1), 'the window with the focus after ok');
   await it.press(`${QUESTION}-${says}`);
-  await sees(it, says === 'no' ? line : phone ? '' : 'the server said no', says === 'no' ? [] : phone ? ['not deleted: the server said no'] : [], `after ${says}`);
+  await sees(it, says === 'no' ? line : phone ? '' : 'delete #music: the server said no', says === 'no' ? [] : phone ? ['#music not deleted: the server said no'] : [], `after ${says}`);
 }]));
 const MEMBERS = ['fo3', 'pal1', 'pal2', 'pal3', 'pal4', 'pal5', 'pal6', 'pal7', 'pal8'].map((name) => ({ name, owner: false, avatar: null, joined: 1700000000000, roles: name === 'pal2' ? [{ id: 'r1', name: 'helpers', color: '#f85149' }] : [], timeout: name === 'pal1' ? 4000000000 : null }));
 const PRESSES = {
@@ -1269,14 +1269,15 @@ const PRESSES = {
   'the order of the members': ['not saved', 'members', ['#member-order-newest']],
   'a transfer': ['not transferred', 'members', ['#transfer-owner-fo3', '#transfer-owner-fo3-confirm-yes']],
   'a new channel': ['not added', 'channels', ['#manage-channel-add']],
-  'a deleted channel': ['not deleted', 'channels', ['#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes']],
+  'a deleted channel': ['#music not deleted', 'channels', ['#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes'], undefined, 'delete #music: the server said no'],
   'a new role': ['not added', 'roles', ['#role-add']],
   'a deleted role': ['not deleted', 'roles', ['#role-row-r1', '#role-delete', '#role-delete-confirm-yes']],
   'a switch': ['not saved', 'about', ['#group-adult']]
 };
-const pressed = ([what, tab, presses, end]) => async (it, phone) => {
+const pressed = ([what, tab, presses, end, line]) => async (it, phone) => {
   if (end) it.at.ends = [end];
   const why = end ? DENIED : 'the server said no';
+  const stands = phone ? '' : (line ?? why);
   await it.press(`#manage-tab-${tab}`);
   for (const [i, selector] of presses.entries()) {
     await it.page.locator(selector).first().waitFor();
@@ -1292,10 +1293,10 @@ const pressed = ([what, tab, presses, end]) => async (it, phone) => {
     await it.out(1);
     await it.answer();
   }
-  await sees(it, phone ? '' : why, [`${what}: ${why}`], 'the line and the notices');
+  await sees(it, stands, [`${what}: ${why}`], 'the line and the notices');
   same(await toldSince(it), [`${what} ${why}`], 'what a screen reader is told');
   await it.press(phone ? '#group-manage-error-ok' : '#group-manage-notice-ok');
-  await sees(it, phone ? '' : why, [], 'after ok');
+  await sees(it, stands, [], 'after ok');
   same(await toldSince(it), [], 'what is told after ok');
 };
 const menu = (label, pick) => async (it) => {
@@ -1326,7 +1327,7 @@ const ASKS = {
     stored: ({ room }) => room.channels[0].name === 'music',
     shows: '#manage-channels li:first-child[data-channel=music], [data-channel=music]:first-child'
   },
-  'delete a channel': { tab: 'channels', go: steps('#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes'), says: 'not deleted', stored: ({ room }) => room.channels.length === 1, hides: '[data-channel=music]' },
+  'delete a channel': { tab: 'channels', go: steps('#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes'), says: 'delete #music', phoneSays: '#music not deleted', stored: ({ room }) => room.channels.length === 1, hides: '[data-channel=music]' },
   'add a role': { tab: 'roles', go: on('#role-add'), busy: true, says: 'not added', stored: ({ room }) => room.roles.length === 3, shows: '#role-form' },
   'delete a role': { tab: 'roles', go: steps('#role-row-r1', '#role-delete', '#role-delete-confirm-yes'), busy: true, says: 'not deleted', stored: ({ room }) => room.roles.length === 1, hides: '#role-form' },
   'give a role': { tab: 'members', go: menu('give pal1 a role', 'r2'), says: 'not saved', stored: ({ room }) => room.holders.r2?.includes('pal1') === true, shows: '[data-member=pal1] [data-held=keepers]' },
@@ -1431,7 +1432,8 @@ const ENDLESS = Object.entries(ASKS).flatMap(([what, one]) => {
         await wait(NEXT_TAP_MS);
         await (one.again ?? one.go)(it);
       }
-      await within(() => tells(it), one.told ?? `${one.says} no answer`, 'what is told');
+      const isPhone = it.page.viewportSize().width < 768;
+      await within(() => tells(it), one.told ?? `${(isPhone && one.phoneSays) || one.says} no answer`, 'what is told');
       if (one.told) same(await it.page.evaluate(() => [document.querySelectorAll('dialog[open][id$=error-dialog]').length, document.getElementById('emote-error').getAttribute('aria-live')]), [1, null], 'the notices, and the line for readers beside them');
       same([it.at.asked.length, one.stored(it.at)], [1, false], 'what was sent and what is stored');
       await quietNow(it);
