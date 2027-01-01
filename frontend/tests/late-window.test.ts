@@ -8196,6 +8196,34 @@ test('channel window: the name the page shows is not sent once the older rename 
   await shutOne(SHUT.edit)
 })
 
+for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['the keys', saveKey]] as const)
+  test(`channel window: a save by ${how} that has nothing left to send stays open and shows the name somebody else gave`, async () => {
+    await nameLate()
+    await pressAgain('name', 'second')
+    await shutOne(SHUT.edit)
+    const [first, second] = waits.splice(0)
+    slow = null
+    first!.go()
+    await pass(500)
+    await heardRenamed('one', 'news')
+    await press('channel-edit-news')
+    type('channel-edit-name', 'news')
+    room = ofOne({ name: 'garden', save_seq: 12 })
+    heard({ what: 'channel_renamed', channel: 'news', name: 'garden', uid: 'one', seq: 12 })
+    await pass(300)
+    lost = [/^PUT /, () => says(200, channelOf('second', { uid: 'one', save_seq: 11 }))]
+    second!.go()
+    await pass(500)
+    lost = null
+    windowSent()
+    assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['news', false])
+    await save()
+    await pass(500)
+    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], true, []])
+    assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['garden', true])
+    await shutOne(SHUT.edit)
+  })
+
 test('channel window: a rename without an answer that the page showed since is no reason to send the next name somebody else gave', async () => {
   await nameLate()
   slow = null
