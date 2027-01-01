@@ -20974,7 +20974,8 @@ const twoWait = async () => {
   parts.length = 0
 }
 
-for (const by of ['the keys', 'the button'])
+for (const by of ['the keys', 'the button']) {
+  const isClosed = by === 'the button'
   for (const gone of ['with the power', 'while the power is gone'])
     for (const first of ['nothing else', 'a name saved before', 'a cooldown saved before', 'one more role ticked'])
       test(`two roles wait and one is deleted ${gone}: with the power the other goes out alone and the deleted one is told as no such role, ${first}, by ${by}`, async () => {
@@ -20997,9 +20998,27 @@ for (const by of ['the keys', 'the button'])
         await save()
         await pass(1000)
         const name = first === 'a name saved before' ? 'news' : 'one'
-        assert.deepEqual([rolePuts().map((ask) => [ask.split('/')[0], ask.includes('"blue"')]), parts.map(({ add, remove }) => [[...add].sort(), remove]), inWindow()], [[[name, false]], [[[...more, 'red'], []]], here('channel visibility not saved: no such role')])
-        assert.deepEqual([has('channel-name'), lit('role-red'), keys.save!.dirty], [true, [true], false])
+        assert.deepEqual([rolePuts().map((ask) => [ask.split('/')[0], ask.includes('"blue"')]), parts.map(({ add, remove }) => [[...add].sort(), remove]), inWindow()], [[[name, false]], [[[...more, 'red'], []]], isClosed ? `#${name} visibility not saved: no such role` : 'channel visibility not saved: no such role'])
+        assert.equal(has('channel-name'), !isClosed)
+        if (!isClosed) assert.deepEqual([lit('role-red'), keys.save!.dirty], [[true], false])
       })
+
+  for (const how of ['sent once more after a break', 'left without an answer'])
+    test(`two roles wait and one is deleted: a save of the other that is ${how} ${how.startsWith('sent') && isClosed ? 'closes the form' : 'leaves the form open'}, saved by ${by}`, async () => {
+      await twoWait()
+      await roleDeleted('blue')
+      if (how.startsWith('sent')) breaksOnce()
+      else lost = [/^PUT /, () => says(503, { error: 'broke' })]
+      if (by === 'the keys') await saveKey()
+      else await submit('channel-name')
+      await pass(1000)
+      lost = null
+      const closes = how.startsWith('sent') && isClosed
+      const line = how.startsWith('sent') ? 'visibility not saved: no such role' : 'visibility not saved: broke'
+      assert.deepEqual([rolePuts().some((ask) => ask.includes('"blue"')), has('channel-name'), inWindow()], [false, !closes, `${closes ? '#one' : 'channel'} ${line}`])
+      if (!closes) assert.deepEqual([lit('role-red'), keys.save!.dirty], [[true], !how.startsWith('sent')])
+    })
+}
 
 
 for (const by of ['the keys', 'the button'])

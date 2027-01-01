@@ -2917,7 +2917,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const savesName = open.nameTouched !== undefined && nameOwed(open, room, draftItem) && (!isBeside || stillWaits(nameAt(room, open), 'name', cleanName(open.name)));
     const left = withoutDeleted(open, room);
     const isLess = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
-    const gone = { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE) };
+    const gone = { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE), closes: true };
     const shown: ChannelDraft = { ...(isLess ? left : open), ...UNTAPPED, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
     if (isPick || isGone || isLess || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
