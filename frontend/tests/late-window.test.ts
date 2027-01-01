@@ -8687,6 +8687,55 @@ test('settings: a name nobody touched is not sent with a cooldown after a rename
   assert.deepEqual(puts, ['one/cooldown 30'])
 })
 
+const touchedAfterLost = async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveLost('one', () => says(503, { error: 'database error' }))
+  await pass(12_000)
+  await press('channel-cancel')
+  await press('channel-open-one')
+  type('channel-name', 'onee')
+  type('channel-name', 'one')
+  await press('channel-cooldown-30')
+}
+
+for (const [whose, heardName] of [["another owner's", 'garden'], ['her own lost', 'news']] as const)
+  for (const byKey of [false, true])
+    test(`settings: a name touched and put back after a rename without an answer follows ${whose} rename, and only the cooldown is sent${byKey ? ', by key' : ''}`, async () => {
+      await touchedAfterLost()
+      await heardRenamed('one', heardName)
+      assert.equal(propsAt('channel-name').value, heardName)
+      puts.length = 0
+      await (byKey ? saveKey() : submit('channel-name'))
+      await pass(1000)
+      assert.deepEqual([puts, inWindow(), has('channel-name')], [[`${heardName}/cooldown 30`], '', byKey])
+    })
+
+test('settings: a name typed on purpose after a rename without an answer stays over another rename and is sent', async () => {
+  await touchedAfterLost()
+  type('channel-name', 'second')
+  await heardRenamed('one', 'garden')
+  assert.equal(propsAt('channel-name').value, 'second')
+  puts.length = 0
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name')], [['garden/cooldown 30', 'garden "second"'], false])
+})
+
+test('settings: the old name put back in the form whose rename got no answer stays when another rename is heard, and is sent', async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveLost('one', noLink)
+  await pass(12_000)
+  type('channel-name', 'one')
+  await heardRenamed('one', 'garden')
+  assert.equal(propsAt('channel-name').value, 'one')
+  puts.length = 0
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name')], [['garden "one"'], false])
+})
+
 const ONE_UNREAD = /^(PUT .*\/channels\/one|GET .*\/groups\/slop)$/
 const windowAgain = async (name: string, byKey: boolean) => {
   type('channel-edit-name', name)
