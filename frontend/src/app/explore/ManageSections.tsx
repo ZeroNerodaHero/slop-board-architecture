@@ -1931,9 +1931,10 @@ function isSettled(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): boo
 }
 
 function hiddenAfterAll(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): ChannelDraft {
-  const isStored = press.picked?.seers === true && seersPicked(press) === 'everyone' && !seersChanged(now) && seersPicked(now) === 'everyone';
+  const isTurned = now.hidSince === true && seersPicked(now) === 'hidden' && now.was.roles.length === 0;
+  const isStored = press.picked?.seers === true && seersPicked(press) === 'everyone' && (isTurned || (!seersChanged(now) && seersPicked(now) === 'everyone'));
   if (!isStored || !channelOf(room.channels, now)?.hidden) return now;
-  return { ...now, roles: [], opened: false, closed: true, hidSince: true, picked: { ...now.picked, seers: true } };
+  return { ...now, roles: [], opened: false, closed: true, hidSince: true, saved: true, was: { ...now.was, roles: [], hidden: true }, picked: { ...now.picked, seers: true } };
 }
 
 function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles: string[]; change?: SeersChange } {
