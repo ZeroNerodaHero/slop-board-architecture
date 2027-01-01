@@ -60,6 +60,7 @@ interface Book {
   known: Map<string, string>;
   refused: Map<string, { value: string; err: unknown }>;
   presses: number;
+  turns: number;
   tell: Tell;
   same: () => boolean;
   ends: ((end: SavesEnd, endOf: (field: string) => SavesEnd) => void)[];
@@ -382,7 +383,7 @@ export async function saveInTurn<P>(
   go: (press: Press, waited: boolean, turn: Turn<P>) => Promise<void>,
   { holds, seen, pressed }: { holds?: () => P; seen?: () => Seen | Record<string, Seen>; pressed?: Pressed } = {}
 ): Promise<void> {
-  const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), refused: new Map<string, { value: string; err: unknown }>(), presses: 0, tell, same: sameAccount(), ends: [] };
+  const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), refused: new Map<string, { value: string; err: unknown }>(), presses: 0, turns: 0, tell, same: sameAccount(), ends: [] };
   books.set(key, book);
   if (!book.same()) {
     book.owed.clear();
@@ -390,16 +391,18 @@ export async function saveInTurn<P>(
     book.refused.clear();
     book.same = sameAccount();
   }
-  book.presses += 1;
-  book.tell = tell;
-  const press = book.presses;
+  const sends = book.turns === 0 || parts.some((part) => isOwed(part) || part.answers !== undefined);
+  book.turns += 1;
+  if (sends) book.presses += 1;
+  if (sends) book.tell = tell;
+  const press = book.turns;
   for (const part of parts) {
     const now = book.owed.get(part.field);
     if (now?.by !== by && (!isOwed(part) || (part.answers !== undefined && now && (now.why === null ? now.value !== part.value : !ends(part, now))))) continue;
     letGo(now);
     book.owed.set(part.field, { ...part, press, by, why: null, already: false });
   }
-  tell(null);
+  if (sends) tell(null);
   let first = false;
   try {
     await inTurn<P>(
