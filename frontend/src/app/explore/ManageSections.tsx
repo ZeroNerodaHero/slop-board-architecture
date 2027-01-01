@@ -3004,6 +3004,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     let gone: Promise<void> | undefined;
     const tells = (field: ChannelField, err: unknown) => {
       whys.set(field, err);
+      if (field === 'seers' && leavesOlder && seersOwed(open, live, item, turn.pressed.n) === 'send') press.owes(parts.map((part) => (part.field === 'seers' ? { ...part, owed: true, answers: undefined, stored: () => false } : part)), true);
       press.failed(err, field);
     };
     let answered: ChannelField = 'seers';
