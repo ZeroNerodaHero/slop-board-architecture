@@ -1712,7 +1712,7 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     given: undefined,
     touched: undefined,
     emptied: undefined,
-    cleared: undefined,
+    cleared: same ? undefined : now.cleared,
     tapped: undefined,
     sentOver: undefined,
     was: { ...now.was, roles: hidden ? [] : sent, hidden, theirs: false },
@@ -1883,8 +1883,8 @@ function withoutGone(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   if (roles.length > 0) return { ...draft, was: { ...was, roles: was.roles.filter(isHere) }, roles, tried };
   const before = was.hidden || was.theirs ? [] : was.roles.filter(isHere);
   if (before.length === 0 && channelOf(room.channels, draft)?.hidden)
-    return { ...draft, ...UNPRESSED, roles: [], tried: { ...tried, seers: tried.seers.filter((word) => word !== 'hidden') }, forAll: false, unhides: false, opened: false, closed: true, hidSince: true, was: { ...was, roles: [], hidden: true, theirs: false }, picked: { ...draft.picked, seers: true } };
-  return { ...draft, ...UNPRESSED, lostPick: true, roles: before, tried, forAll: false, unhides: false, opened: draft.closed === true && !was.hidden && before.length === 0, was: { ...was, roles: before }, picked: { ...draft.picked, seers: undefined } };
+    return { ...draft, ...UNPRESSED, cleared: undefined, roles: [], tried: { ...tried, seers: tried.seers.filter((word) => word !== 'hidden') }, forAll: false, unhides: false, opened: false, closed: true, hidSince: true, was: { ...was, roles: [], hidden: true, theirs: false }, picked: { ...draft.picked, seers: true } };
+  return { ...draft, ...UNPRESSED, cleared: undefined, lostPick: true, roles: before, tried, forAll: false, unhides: false, opened: draft.closed === true && !was.hidden && before.length === 0, was: { ...was, roles: before }, picked: { ...draft.picked, seers: undefined } };
 }
 
 function withEveryone(draft: ChannelDraft): ChannelDraft {
@@ -1894,7 +1894,7 @@ function withEveryone(draft: ChannelDraft): ChannelDraft {
     forAll: false,
     was: { ...was, roles: [], hidden: false, theirs: false },
     tried: { ...tried, seers: tried.seers.filter((word) => word !== 'everyone') },
-    ...(seersPicked(draft) === 'everyone' && { unhides: false, picked: { ...draft.picked, seers: undefined } })
+    ...(seersPicked(draft) === 'everyone' && { unhides: false, cleared: undefined, picked: { ...draft.picked, seers: undefined } })
   };
 }
 
@@ -2043,7 +2043,7 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
   if (left.includes('seers')) {
     const closed = now.closed || stored.hidden;
     const shows = follows('seers', seersPicked(now) === seersPicked(sent));
-    Object.assign(next, { closed }, shows && { ...UNPRESSED, roles: stored.roles, forAll: false, opened: closed && !stored.hidden && stored.roles.length === 0 });
+    Object.assign(next, { closed }, shows && { ...UNPRESSED, cleared: undefined, roles: stored.roles, forAll: false, opened: closed && !stored.hidden && stored.roles.length === 0 });
     if (shows || first || !seersChanged(now) || seersPicked(now) === 'hidden') Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden, theirs: closed && !shows });
     next.tried.seers = [];
     next.sentOver = undefined;
