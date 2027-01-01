@@ -41,7 +41,6 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
 
   useEffect(() => {
     let live = true;
-    setAsking(true);
     groupApi
       .invites(server)
       .then((got) => {
@@ -81,7 +80,15 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
       {failed && (
         <div id="manage-invites-failed" className="flex items-center gap-3">
           <span className="text-textSecondary">couldn't load</span>
-          <Button id="manage-invites-retry" size="sm" disabled={asking} onClick={() => setAsks((n) => n + 1)}>
+          <Button
+            id="manage-invites-retry"
+            size="sm"
+            disabled={asking}
+            onClick={() => {
+              setAsking(true);
+              setAsks((n) => n + 1);
+            }}
+          >
             try again
           </Button>
         </div>
