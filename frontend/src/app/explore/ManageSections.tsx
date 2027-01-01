@@ -2202,11 +2202,12 @@ function hasLanded(press: ChannelDraft, field: 'seers' | 'cooldown', room: Group
 
 const pageOf = (room: GroupRoom, item: Channel) => ({ seers: seersWord(keptIds(room, item), item.hidden), cooldown: item.cooldown ?? 0 });
 
-function isOnPage(press: ChannelDraft, field: 'seers' | 'cooldown', sent: ChannelOwed, room: GroupRoom, item: Channel): boolean {
+function isOnPage(press: ChannelDraft, field: 'seers' | 'cooldown', sent: ChannelOwed, room: GroupRoom, item: Channel, lost: (string | number)[] = []): boolean {
   const { was, against } = press;
   const now = pageOf(room, item);
   const before = { seers: seersWord(was.roles, was.hidden), cooldown: was.cooldown };
-  if (now[field] === before[field] && now[field] === (against ?? before)[field]) return false;
+  const isUnmoved = now[field] === (against ?? before)[field];
+  if (isUnmoved && (now[field] === before[field] || [...press.tried[field], ...lost].some((value) => value !== now[field]))) return false;
   if (field === 'cooldown') return now.cooldown === sent.cooldown;
   const kept = keptIds(room, item);
   const { roles, change } = sent.seers ?? { roles: press.roles };
@@ -3036,7 +3037,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isThere = (field: ChannelField, err: unknown) => {
       const now = channelOf(roomNow(room).channels, open);
       if (unsure || !refusedForSure(err) || leftUnwritten(err) || roleGone(err) || !now) return false;
-      return (field === 'seers' || field === 'cooldown') && isOnPage(from(field), field, { seers, cooldown }, roomNow(room), now);
+      return (field === 'seers' || field === 'cooldown') && isOnPage(from(field), field, { seers, cooldown }, roomNow(room), now, owing[field].filter((i) => i !== at[field]).flatMap((i) => (all[i] ? [field === 'seers' ? seersPicked(all[i]) : all[i].cooldown] : [])));
     };
     const orLeft = (field: ChannelField) => (err: unknown) => {
       if (isThere(field, err)) return done(field)();
