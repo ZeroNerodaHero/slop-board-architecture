@@ -5543,6 +5543,27 @@ for (const by of ['the keys', 'the button']) {
       if (by === 'the keys') assert.deepEqual(allLit(), [false, false, true, false])
     })
 
+  for (const how of ['alone', 'in turn', 'at once'])
+    for (const starts of [() => addStillOut(false, 7), allCarried])
+      test(`the line of a lost save ${starts === allCarried ? 'goes' : 'stays'} when the role it may still add was heard on the channel and is taken off again, ${starts === allCarried ? 'when every request of hers carried its number' : 'and is told when settings are closed'}, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, saved by ${by}`, async () => {
+        await starts()
+        numbered(8)
+        await elsewhere({ roles: ['green'] })
+        numbered(9)
+        await elsewhere({ roles: [] })
+        puts.length = 0
+        await savesBeside(how)
+        const stays = starts !== allCarried
+        assert.deepEqual([rolePuts(), inWindow()], [[], stays ? here(lostBefore) : ''])
+        if (stays && by === 'the keys') {
+          await savesBeside('alone')
+          assert.equal(inWindow(), here(lostBefore))
+        }
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, stays ? [NOTED] : [])
+      })
+
   test(`a role a lost save of hers may still add does not light over the everyone she pressed, saved by ${by}`, async () => {
     await addStillOut(false, 7)
     storing = true
