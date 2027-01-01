@@ -1886,6 +1886,7 @@ function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom
   const owing: Record<keyof ChannelOwed, number[]> = { seers: [], cooldown: [], name: [] };
   const mayLand = (one: ChannelDraft, field: ChannelField) => !one.refused?.includes(field);
   const older = new Map<number, Pick<ChannelOwed, 'seers'> & { at?: number }>();
+  const carriedOver = new Map<number, { owed: ChannelOwed; at: Partial<Record<ChannelField, number>> }>();
   let askedBy: number | null = null;
   let doubts: string[] = [];
   let doubtsWas: string[] = [];
@@ -1898,6 +1899,16 @@ function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom
     };
     const open = { ...press, tried };
     const name = cleanName(press.name);
+    const first = carriedOver.get(press.opening) ?? { owed: { ...owed }, at: { ...at } };
+    carriedOver.set(press.opening, first);
+    if (!mayLand(press, 'seers')) {
+      owed.seers = first.owed.seers;
+      at.seers = first.at.seers;
+    }
+    if (!mayLand(press, 'cooldown')) {
+      owed.cooldown = first.owed.cooldown;
+      at.cooldown = first.at.cooldown;
+    }
     if (isValidName(name) && ([...before, press].some((one) => mayLand(one, 'name') && one.typed && cleanName(one.name) !== item.name) || (mayLand(press, 'name') && press.typed && nameOwed(press, room, item, numbers[i])))) {
       owed.name = name;
       at.name = i;
@@ -2168,7 +2179,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       ? { ...open, aside: true, picked: { ...open.picked, seers: undefined } }
       : isAnswer(shown)
         ? { ...shown, forAll: true }
-        : shown;
+        : { ...shown };
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
@@ -2263,7 +2274,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   async function sendAtOnce(asked: ChannelDraft, open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: Turn<ChannelDraft>): Promise<void> {
     const all = [...before.map((one) => ({ ...settledOf(one), stood: stoodForAll.has(one.roles), refused: [...refusedOf(one).keys()] })), { ...open, refused: [...refusedOf(asked).keys()] }];
     const { owed, at, owing, asks: unpicked, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item);
-    if (orders && owed.seers === undefined && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
+    const refused = refusedOf(asked);
+    if (orders && owed.seers === undefined && !refused.has('seers') && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
     const from = (field: ChannelField): ChannelDraft => all[at[field] ?? before.length] ?? open;
     const carried = (field: ChannelField): boolean => !sameOpening(from(field), open);
     const withEarlier = (now: ChannelDraft, taken = carried) => withCarried(now, owed, taken, from('seers').opened);
@@ -2271,7 +2283,6 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const unsure = unpicked || (unlit && carried('seers') && !!open.picked?.seers);
     const asks = orders && unsure;
     const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(pressed[at[field] ?? pressed.length] ?? turn.pressed, field) });
-    const refused = refusedOf(asked);
     const isRefused = (field: keyof ChannelOwed) => refused.has(field) && owed[field] === undefined;
     const name = owed.name;
     const cooldown = orders && !isVoice(item) ? owed.cooldown : undefined;
@@ -2547,15 +2558,16 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         press.done(field);
       } catch (err) {
         const quiet = err instanceof Overtaken && !cut.aborted;
-        noteRefusal(asked, field, err);
         if (!leftUnwritten(err) && !quiet && (field === 'seers' || field === 'cooldown') && refusedForSure(err) && !aboutTheChannel(err)) {
           const now = channelOf(roomNow(room).channels, open);
           if (!now || !hasLanded(open, field, roomNow(room), now)) {
+            noteRefusal(asked, field, err);
             turnedDown.push(field);
             return tells(field, err);
           }
           return press.done(field);
         }
+        noteRefusal(asked, field, err);
         if (!leftUnwritten(err) && !quiet) throw err;
         left.push(field);
         if (quiet) press.overtaken(field);
