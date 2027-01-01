@@ -2160,7 +2160,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         });
         if (!same()) return;
         if (!left.includes('seers') && !isUnsent('seers'))
-          inOpen((now) => withSeers(now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden)));
+          inOpen((now) => (seers === null && !open.picked?.seers && now.picked?.seers ? now : withSeers(now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden))));
         const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
         if (!isUnsent('cooldown')) await orLeft('cooldown', async () => {
           if (!orders || isVoice(item) || !cooldownOwed(open, itemNow)) return;
