@@ -2706,6 +2706,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   const inRoom = (now: ChannelDraft): ChannelDraft => followed(settledOf(now), roomNow(room));
 
+  function givesWay(form: ChannelDraft): boolean {
+    const now = roomNow(room);
+    const item = channelOf(now.channels, form);
+    return item !== undefined && isKeptByOthers(form, now) && !mayStillArrive(form, now, item);
+  }
+
   function asksNow(open: ChannelDraft): boolean {
     const isOpen = openNow.current !== null && sameOpening(openNow.current, open);
     const now = isOpen ? openNow.current : wantedOf.current.get(open.opening);
@@ -2713,10 +2719,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const form = inRoom(now);
     const item = channelOf(roomNow(room).channels, form);
     if (item && isLeftBare(form, roomNow(room), item)) return true;
-    return stillAsks(form) || (!open.aside && (form.picked?.seers === 'shown' || (seersPicked(form) === 'hidden' && !isKeptByOthers(form, roomNow(room)))));
+    return stillAsks(form) || (!open.aside && (form.picked?.seers === 'shown' || (seersPicked(form) === 'hidden' && !givesWay(form))));
   }
 
-  const showTheirs = (open: ChannelDraft) => inOpening(open)((now) => (inRoom(now).landed ? withKept(inRoom(now), roomNow(room)) : withTheirs(now, roomNow(room))));
+  const showTheirs = (open: ChannelDraft) => inOpening(open)((now) => (inRoom(now).landed || (isKeptByOthers(now, roomNow(room)) && !givesWay(now)) ? withKept(inRoom(now), roomNow(room)) : withTheirs(now, roomNow(room))));
 
   function askedAgain(open: ChannelDraft) {
     const shown = openNow.current;
@@ -2821,7 +2827,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const carried = (field: ChannelField): boolean => !sameOpening(from(field), open);
     const withEarlier = (now: ChannelDraft, taken = carried) => withCarried(now, owed, taken, from('seers').opened);
     const unlit = seersPicked(withEarlier(open)) === 'hidden';
-    const unsure = askedBy !== null || (unlit && carried('seers') && !!open.picked?.seers);
+    const unsure = askedBy !== null || (unlit && carried('seers') && !!open.picked?.seers) || (!carried('seers') && open.picked?.seers === true && isKeptByOthers(open, live) && mayStillArrive(open, live, item));
     const asks = orders && unsure;
     const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(pressed[at[field] ?? pressed.length] ?? turn.pressed, field) });
     const isRefused = (field: keyof ChannelOwed) => refused.has(field) && owed[field] === undefined;
