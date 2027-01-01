@@ -22,7 +22,12 @@ function playsInline(text: string): boolean {
 
 const CARD = 'group/embed relative mt-1 block w-[360px] max-w-full overflow-hidden rounded-card border border-secondaryStroke bg-backgroundSecondary text-left';
 
-const CHIP = 'flex min-w-0 items-center gap-1 rounded-control border border-primaryStroke bg-background px-1.5 py-0.5 text-[11px] leading-tight text-textSecondary';
+const CHIP = 'flex w-[clamp(30px,calc(100%-86px),64px)] max-w-max flex-[1_1_0%] items-center gap-1 rounded-control border border-primaryStroke bg-background px-1.5 py-0.5 text-[11px] leading-tight text-textSecondary';
+
+const ADDRESS = 'flex h-[1.25em] min-w-0 flex-wrap content-start justify-end overflow-hidden whitespace-nowrap text-[11px] leading-tight text-textTertiary';
+
+const ADDRESS_DOTS =
+  "pointer-events-none relative -top-[1.25em] flex h-[1.25em] w-0 min-w-0 shrink-0 grow before:bg-backgroundSecondary before:content-['…'] after:w-1.5 after:bg-gradient-to-r after:from-backgroundSecondary after:to-transparent after:content-['']";
 
 const HIDE_SPOT =
   'absolute right-1.5 top-1.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/embed:opacity-100 [@media(hover:none)]:opacity-100';
@@ -72,8 +77,9 @@ export function LinkCard({ embed, from, className, onHide }: { embed: Embed; fro
             <RiGlobalLine aria-hidden size={12} className="shrink-0" />
             <span className="truncate">{site || domain}</span>
           </span>
-          <span data-embed-domain="" className="min-w-0 truncate text-[11px] leading-tight text-textTertiary">
-            {domain}
+          <span data-embed-domain="" className={ADDRESS}>
+            <span className="shrink-0">{domain}</span>
+            <span aria-hidden className={ADDRESS_DOTS} />
           </span>
         </span>
       </ExternalLink>
