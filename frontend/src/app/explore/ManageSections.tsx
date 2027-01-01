@@ -1765,6 +1765,7 @@ const NO_POWER = 'not allowed';
 const NO_ROLE = 'no such role';
 
 const SEERS_PART = 'channel visibility';
+const COOLDOWN_PART = 'channel cooldown';
 
 const QUESTION: Unsaved = { whats: [SEERS_PART], whys: [PICK_WHO], alone: false };
 
@@ -1952,7 +1953,7 @@ function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel, n?: nu
     { field: 'seers', what: SEERS_PART, value: seersPicked(open), owed: seersOwed(open, room, item, n) !== null, ...(yieldsToOlder(open, room, item) && { answers: PICK_WHO }), stored: seersStored },
     {
       field: 'cooldown',
-      what: 'channel cooldown',
+      what: COOLDOWN_PART,
       value: String(open.cooldown),
       owed: !isVoice(item) && cooldownOwed(open, item),
       stored: () => (live()?.cooldown ?? 0) === open.cooldown
@@ -2667,6 +2668,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const [stoodForAll] = useState(() => new WeakSet<string[]>());
   const unanswered = useRef(new Map<string, unknown>());
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
+  const toldRange = useRef(new Map<string, Unsaved>());
   const storedParts = useRef(new Map<string, StoredParts>());
   const lostLists = useRef(new Map<number, LostList[]>());
   const pressedIn = useRef(new Set<ChannelDraft>());
@@ -2869,6 +2871,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (opening !== undefined && lineKey !== null) keepForm({ opening, key: lineKey });
     return () => keepForm(null);
   }, [opening, lineKey, keepForm]);
+  useLayoutEffect(() => tellOutOfRange(openNow.current), [opening]);
 
   const takenBack = !!open && !!lastPress && sameOpening(lastPress, open) && (!alikeChannel(lastPress, open) || isAnswerOwed(lastPress, open, room, read.has(open.opening)));
   const channelDirty = !!open && !!draftItem && (takenBack || nameOwed(open, room, draftItem) || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
@@ -3027,7 +3030,14 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       else leftDoubts.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
-      if (!told) return tell({ whats: [], whys: [], alone: false, of, over: true });
+      if (!told) {
+        toldRange.current.delete(key);
+        return tell({ whats: [], whys: [], alone: false, of, over: true });
+      }
+      const early = toldRange.current.get(key);
+      toldRange.current.delete(key);
+      if (early?.whys[0] === told.whys[0] && told.whats.length === 1 && told.whats[0] === COOLDOWN_PART) return;
+      if (early) tell({ ...early, over: true });
       tell(isApart ? namedByChannel(told) : told);
     };
     void saveInTurn(key, tellOfIt, parts, held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
@@ -3309,7 +3319,20 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (!refusedForSure(err) || leftUnwritten(err)) return;
     refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
     if (field === 'seers' && !roleGone(err)) darkens(press);
+    if (field === 'cooldown' && openNow.current && !sameOpening(openNow.current, press) && lineOf(openNow.current) === lineOf(press)) tellOutOfRange(openNow.current);
     if (field === 'seers' && press.savedAll) inOpening(press)((now) => (now.savedAll === press.savedAll && !now.tried.seers.includes('everyone') ? { ...now, savedAll: undefined } : now));
+  }
+
+  function tellOutOfRange(now: ChannelDraft | null) {
+    const live = roomNow(room);
+    const item = now && channelOf(live.channels, now);
+    if (!now?.onItsWay?.cooldown || now.picked?.cooldown || !item) return;
+    const err = allHeld<ChannelDraft>(lineOf(now)).flatMap(({ held }) => (held.cooldown === now.cooldown && !sameOpening(held, now) ? (refusedOf(held).get('cooldown') ?? []) : [])).at(-1);
+    if (!isOutOfRange(err) || !here.current || toldRange.current.has(lineOf(now))) return;
+    const why = messageOf(err);
+    const told: Unsaved = { whats: [COOLDOWN_PART], whys: [why], each: [why], alone: false, of: titled(now, item, channelTitle(item.name, item)) };
+    toldRange.current.set(lineOf(now), told);
+    tell(told);
   }
 
   function noteAnswered(press: ChannelDraft, field: 'cooldown' | 'name', n: number) {
