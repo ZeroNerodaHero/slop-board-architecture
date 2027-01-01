@@ -19170,6 +19170,26 @@ for (const [what, answer, says7] of [
       await answers()
       assert.equal(inFormLine(), `${says7}, channel cooldown not saved: not allowed`)
     })
+
+  for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    for (const next of ['no form', 'the form of another channel'])
+      test(`settings: a delete that ${what} after a refusal in a form that was closed is spoken where it is drawn: ${next} open, saved by ${by}`, async () => {
+        await openOne()
+        await deletesIt()
+        const waiting = waits.splice(0)
+        await picksCooldown(30)()
+        slow = null
+        lost = COOLDOWN_REFUSED
+        await save()
+        await pass(500)
+        lost = null
+        await press('channel-cancel')
+        if (next !== 'no form') await press('channel-open-two')
+        waits.push(...waiting)
+        await answers()
+        assert.ok(inWindow().startsWith(`${says7}, `), inWindow())
+        assert.deepEqual([propsAt('group-manage-error')['aria-live'], stage.shown], ['polite', []])
+      })
 }
 
 test('settings: a list of the form opened again goes out as that form shows it when everyone of the form before cancel breaks', async () => {

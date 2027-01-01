@@ -2370,7 +2370,7 @@ function ManageDialog({
         const open = form.current;
         const isOfForm = open !== null && Object.hasOwn(afterClose?.(err).of ?? {}, open.key);
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
-        setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, inSight)));
+        setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
       } else onUnsaved(afterClose ? afterClose(err) : undone(doing, what, err));
     }
   };
