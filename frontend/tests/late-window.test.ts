@@ -1540,6 +1540,30 @@ for (const by of ['the keys', 'the button']) {
     }],
     ['a name was sent that is still out', 'news', () => nameSaved('out'), async () => undefined]
   ]
+  test(`everyone pressed after a role ticked while a name saved by ${by} is out keeps the form open once the name is stored, and is sent over the role another owner gave meanwhile`, async () => {
+    openToThree()
+    await openOne()
+    type('channel-name', 'news')
+    slow = /^PUT /
+    await save()
+    await press('channel-role-red')
+    await press('channel-seers-everyone')
+    named('one', 'blue')
+    heard({ what: 'seers' })
+    await pass(300)
+    named('news', 'blue')
+    slow = null
+    await answerAll()
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name')], [['one "news"'], true])
+    assert.deepEqual([fourLit(), inWindow(), keys.save!.dirty], [[true, false, false, false], '', true])
+    puts.length = 0
+    storing = true
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, room.roles.filter((one) => one.channels.length > 0), inWindow(), has('channel-name')], [['news/roles []'], [], '', by === 'the keys'])
+  })
+
   for (const [before, name, starts, ends] of EARLIER)
     for (const [what, steps, shown, sent, kept] of [
       ['a role ticked is added beside the role another owner gives', ['blue', 'theirs'], [false, false, true, true], { add: ['blue'], remove: [] }, ['blue', 'green']],
