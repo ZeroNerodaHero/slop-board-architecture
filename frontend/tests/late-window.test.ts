@@ -3850,6 +3850,49 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([puts, inWindow()], [['one/roles []'], ''])
   })
 
+  const addStillOut = async () => {
+    withThree({ roles: ['red', 'blue'] })
+    await openOne()
+    await press('channel-role-red')
+    await press('channel-role-green')
+    await elsewhere({ roles: [], hidden: true })
+    slow = /^PUT /
+    await save()
+    await press('channel-role-red')
+    await press('channel-role-green')
+    await save()
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+    assert.equal(waits.length, 1)
+    await press('channel-role-red')
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    slow = null
+    const none = [false, false, false, false]
+    assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [none, lostBefore, true])
+  }
+  const PICK_ONE = 'channel visibility not saved: pick everyone or a role'
+
+  test(`a role she took back that a lost repeat still gives to a hidden channel is lit and asked about at her save, saved by ${by}`, async () => {
+    await addStillOut()
+    await elsewhere({ roles: ['green'], hidden: false })
+    assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [[false, false, false, false], lostBefore, true])
+    await savesNothing()
+    assert.deepEqual([allLit(), inWindow()], [[false, false, false, true], PICK_ONE])
+  })
+
+  test(`a role she took back that a lost repeat gives to a hidden channel after her save asked is asked about again and lit, saved by ${by}`, async () => {
+    await addStillOut()
+    await savesNothing()
+    assert.deepEqual([allLit(), inWindow()], [[false, false, false, false], PICK_ONE])
+    await elsewhere({ roles: ['green'], hidden: false })
+    assert.deepEqual([has('channel-name'), keys.save!.dirty], [true, true])
+    await savesNothing()
+    assert.deepEqual([allLit(), inWindow()], [[false, false, false, true], PICK_ONE])
+  })
+
   for (const beside of [false, true])
     test(`everyone does not light by itself when the waiting role is unticked after the repeat was lost and another owner takes the last other one off, and her save asks${beside ? ' and stores the name beside it' : ''}, saved by ${by}`, async () => {
       const shown = () => has('channel-name') && lit('seers-everyone', 'role-red', 'role-green')

@@ -2725,7 +2725,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                 picked: { ...next.picked, seers: isHidden ? true : undefined },
                 was: { ...next.was, roles: [], hidden: isHidden, theirs: false },
                 sentOver: overOf(next),
-                tried: lent.length > 0 ? withPage(held) : { ...next.tried, seers: own },
+                tried: lent.length > 0 || (isHidden && seers.change?.add.length) ? withPage(held) : { ...next.tried, seers: own },
                 ...(lent.length > 0 ? { lent, given: [], touched } : { lent: undefined, given: undefined, touched: undefined })
               };
             const roles = lit;
