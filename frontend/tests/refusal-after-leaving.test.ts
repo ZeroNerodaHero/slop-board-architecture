@@ -373,6 +373,16 @@ test('the reasons of the parts of one channel stand in the order of the parts, w
   }
 })
 
+test('a reason that names its part is not named twice, and the other reason of that channel leads with its part', () => {
+  const part = (what: string, why: string, uid = 'u2', title = '#music') => namedByChannel({ whats: [`channel ${what}`], whys: [why], alone: true, of: { [uid]: title } })
+  const range = part('cooldown', 'cooldown: 0 to 120 seconds')
+  const words = (...all: Unsaved[]) => refusalWords(all.reduce<Unsaved | null>(withMore, null)!, false).text
+  assert.equal(words(range, part('visibility', 'not allowed')), 'not saved: visibility: not allowed, cooldown: 0 to 120 seconds')
+  assert.equal(words(part('name', 'name taken'), range), 'not saved: cooldown: 0 to 120 seconds, name: name taken')
+  assert.equal(words(range, part('name', 'name taken', 'u3', '#songs')), 'not saved: cooldown: 0 to 120 seconds; name taken')
+  assert.equal(words(range), 'not saved: cooldown: 0 to 120 seconds')
+})
+
 test('three parts of one channel refused for different reasons are all named, each with its own reason, also when they come in two notices', () => {
   const save = (each: Record<string, string>, uid = 'u2', title = '#music') => {
     const whats = Object.keys(each).map((what) => `channel ${what}`)

@@ -1,9 +1,11 @@
 const SECOND_ASK_MS = 20_000;
 export const SILENCE_MS = 30_000;
 
+export const NO_ANSWER = 'no answer';
+
 export class NoAnswer extends Error {
   constructor() {
-    super('no answer');
+    super(NO_ANSWER);
   }
 }
 

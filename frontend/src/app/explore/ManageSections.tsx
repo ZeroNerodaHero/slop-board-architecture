@@ -65,6 +65,7 @@ import {
   VOICE_FULL
 } from '@/infra/api';
 import { AltChip } from '@/shared-components/FlagChip';
+import { NO_ANSWER } from '@/infra/ask-beside';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { channelTitle, presses } from '@/infra/atoms/group-presses';
@@ -1774,6 +1775,12 @@ const NO_ROLE = 'no such role';
 const SEERS_PART = 'channel visibility';
 const COOLDOWN_PART = 'channel cooldown';
 
+function unreachedBeside(unsaved: Unsaved): Unsaved {
+  const inWords = (why: string) => (why === NO_ANSWER ? UNREACHED : why);
+  const { whys, each } = unsaved;
+  return { ...unsaved, whys: [...new Set(whys.map(inWords))], ...(each && { each: each.map(inWords) }) };
+}
+
 const QUESTION: Unsaved = { whats: [SEERS_PART], whys: [PICK_WHO], alone: false };
 
 const timeNow = () => Date.now();
@@ -3145,7 +3152,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const parts = partsOf(held, room, draftItem);
     const tellOfIt: Tell = (all, by) => {
       const isGone = all !== null && isBarred(held);
-      const next = isGone && toldGone.has(by?.seers ?? held.opening) ? withoutPart(all, SEERS_PART) : all;
+      const isSeersTold = isGone && toldGone.has(by?.seers ?? held.opening);
+      const next = isSeersTold ? withoutPart(unreachedBeside(all), SEERS_PART) : all;
       if (all && !next) return;
       const now = openNow.current;
       const asking = next?.whys.includes(PICK_WHO) ? by?.seers : undefined;

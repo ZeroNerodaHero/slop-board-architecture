@@ -287,7 +287,19 @@ function ofOneChannel(presses: Undone[]): string | null {
   return `${whats.includes(channel) ? channel : namesOf(whats)} not ${one.doing}`;
 }
 
-export const unsavedText = ({ whys }: Unsaved): string => (whys.length > 0 ? `not saved: ${whys.join(', ')}` : 'not saved');
+function reasonsByPart(unsaved: Unsaved): string | null {
+  const { undone: presses = [] } = unsaved;
+  const parts = presses.length > 0 ? presses.map(({ what = '' }) => what) : partsOf(unsaved);
+  const each = presses.length > 0 ? presses.map(({ why = '' }) => why) : (eachOf(unsaved) ?? []);
+  const names = parts.map((part) => part.slice(channelIn(part).length + 1));
+  const isNamed = each.map((why, i) => why.startsWith(`${names[i]}: `));
+  if (parts.length !== 2 || names.includes('') || each.includes('') || !isNamed.includes(true) || !areOfOne(parts)) return null;
+  return each.map((why, i) => (isNamed[i] ? why : `${names[i]}: ${why}`)).join(', ');
+}
+
+const whysOf = (unsaved: Unsaved): string => reasonsByPart(unsaved) ?? unsaved.whys.join(', ');
+
+export const unsavedText = (unsaved: Unsaved): string => (unsaved.whys.length > 0 ? `not saved: ${whysOf(unsaved)}` : 'not saved');
 
 export const NAMES_THE_PRESS = /^not (\w+): /;
 
@@ -307,7 +319,7 @@ const reasonsText = (unsaved: Unsaved): string => (partsTold(unsaved) ?? { text:
 
 function whysText(unsaved: Unsaved): string {
   const { owners, whys } = unsaved;
-  if (!owners || !isNamedSave(unsaved)) return whys.join(', ');
+  if (!owners || !isNamedSave(unsaved)) return isNamedSave(unsaved) ? whysOf(unsaved) : whys.join(', ');
   const shared = together(owners.flatMap((one) => one.whys), []);
   return shared.length === 1 ? (shared[0] ?? '') : owners.map((one) => reasonsText(inPartOrder(one))).filter(Boolean).join('; ');
 }

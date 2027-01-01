@@ -17153,7 +17153,7 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       await answeredInOrder()
       lost = null
       await pass(1500)
-      assert.deepEqual([stage.shown, inWindow()], end.endsWith('stored') ? [[], `channel cooldown not saved: ${OUT_OF_RANGE}`] : [[`group-manage-notice: not saved: ${OUT_OF_RANGE}, name taken`], `channel cooldown and name not saved: ${OUT_OF_RANGE}, name taken`])
+      assert.deepEqual([stage.shown, inWindow()], end.endsWith('stored') ? [[], `channel cooldown not saved: ${OUT_OF_RANGE}`] : [[`group-manage-notice: not saved: ${OUT_OF_RANGE}, name: name taken`], `channel cooldown and name not saved: ${OUT_OF_RANGE}, name: name taken`])
     })
 
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
@@ -25067,6 +25067,7 @@ for (const maker of [true, false])
 const COOLDOWN_ENDS: [string, string | null, string, RegExp][] = [
   ['is refused', 'not allowed', 'that names the cooldown too', /^#(one|news) visibility and cooldown$/],
   ['is refused for another reason', OUT_OF_RANGE, 'that names the cooldown with its own reason', /^#(one|news) visibility and cooldown$/],
+  ['gets no answer', 'no answer', 'that says for the cooldown that the server was not reached', /^#(one|news) visibility(, cooldown and name| and cooldown)$/],
   ['is stored', null, 'of its own', /^#(one|news) visibility$/]
 ]
 for (const [answer, why, names, parts] of COOLDOWN_ENDS)
@@ -25089,13 +25090,17 @@ for (const [answer, why, names, parts] of COOLDOWN_ENDS)
           heard({ what: 'seers' })
           await pass(600)
           assert.deepEqual(stage.shown, [])
-          if (why) lost = [/cooldown$/, () => says(why === OUT_OF_RANGE ? 400 : 403, { error: why })]
+          const ends = () => {
+            if (why === 'no answer') throw new DOMException('The operation timed out.', 'TimeoutError')
+            return says(why === OUT_OF_RANGE ? 400 : 403, { error: why })
+          }
+          if (why) lost = [/cooldown$/, ends]
           for (let n = 0; n < 4 && waits.length > 0; n += 1) {
             await answerAll()
             await pass(600)
           }
           lost = null
-          assert.deepEqual(stage.shown, [`group-action-error: not saved: not allowed${why && why !== 'not allowed' ? `, ${why}` : ''}`])
+          assert.deepEqual(stage.shown, [`group-action-error: not saved: ${why === OUT_OF_RANGE ? `visibility: not allowed, ${why}` : why === 'no answer' ? `not allowed${', could not reach the server'.repeat(what === 'a cooldown' ? 1 : 2)}` : 'not allowed'}`])
           assert.match(String(whats.at(-1)), parts)
           closeNotice()
           await pass(600)
