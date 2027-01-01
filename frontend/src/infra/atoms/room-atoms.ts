@@ -33,7 +33,7 @@ import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, hearPin, marksNow, pinPlace, pressMark, pressPin, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
-import { ownSave } from '@/infra/own-saves';
+import { ownSave, shownAsStored } from '@/infra/own-saves';
 import { kept, looked, Overtaken, press } from '@/infra/press';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
@@ -405,6 +405,8 @@ export async function setChannelOrder(server: string, order: string[], sent: (se
 
 const edits = new Set<GroupChange[]>();
 
+store.sub(roomAtom, shownAsStored);
+
 export async function savedInRoom<T>(
   server: string,
   saving: Promise<T>,
@@ -437,7 +439,7 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
     const here = store.get(roomAtom);
     return here?.name === server && !!here.channels?.some((one) => (uid ? one.uid === uid : one.name === (fields.name ?? from)) && one[field as keyof typeof fields] === words);
   };
-  if (turn) ownSave([server, uid ?? from], Object.keys(fields), turn, sending.then(({ left = [] }) => left), isShown);
+  if (turn) ownSave([server, uid ?? from], fields, turn, sending.then(({ left = [] }) => left), isShown);
   const done = await sending.finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) {
