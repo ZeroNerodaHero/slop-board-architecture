@@ -15,6 +15,7 @@ interface Out {
   isShown?: () => boolean;
   isHere?: () => boolean;
   lost?: boolean;
+  isLeft?: boolean;
   repeats?: boolean;
 }
 
@@ -63,6 +64,7 @@ function noted(key: string, one: Out): void {
       of.last.delete(one.n);
       if (end === 'not known' && !one.cut?.aborted) of.unknown.add(one.n);
     }
+    if (one.isLeft) for (const n of of.mayLand.keys()) if (n < one.n) of.mayLand.delete(n);
     for (const doubts of [of.unknown, of.unanswered, of.mayLand]) for (const n of doubts.keys()) if (n <= of.stored) doubts.delete(n);
   });
 }
@@ -76,9 +78,13 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
   const keyOf = keysOf(at);
   for (const [field, value] of Object.entries(edit)) {
     const ends = left.then(
-      (fields): End => (fields.includes(field) ? 'not stored' : 'stored'),
+      (fields): End => {
+        one.isLeft = fields.includes(field);
+        return one.isLeft ? 'not stored' : 'stored';
+      },
       (err: unknown): End => {
         one.lost = !refusedForSure(err) && !(err instanceof Overtaken);
+        one.isLeft = leftUnwritten(err) && (leftOf(err)?.includes(field) ?? true);
         return surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known';
       }
     );

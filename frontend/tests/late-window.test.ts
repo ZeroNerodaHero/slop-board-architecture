@@ -11708,6 +11708,42 @@ const keyedName = async (name: string, refused = false) => {
   lost = null
   if (!refused) await heardRenamed('one', name)
 }
+for (const byKey of [false, true])
+  test(`settings: after a rename without an answer and a later one left unwritten the name, touched and put back, follows another owner's rename, and only the cooldown is sent${byKey ? ', by key' : ''}`, async () => {
+    const hears = async (from: string, name: string, seq: number) => {
+      room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name, save_seq: seq } : one)) } as never
+      heard({ what: 'channel_renamed', channel: from, name, uid: 'one', seq })
+      await pass(300)
+    }
+    room = counted()
+    await openOne()
+    type('channel-name', 'news')
+    lost = [PUT_ONE, () => says(502, { error: 'no answer here' })]
+    await saveKey()
+    await pass(12_000)
+    type('channel-name', 'second')
+    slow = PUT_ONE
+    await saveKey()
+    await hears('one', 'garden', 12)
+    slow = null
+    lost = leftBehind()
+    waits.splice(0).forEach((one) => one.go())
+    await pass(1000)
+    lost = null
+    if (!has('channel-name')) await press('channel-open-garden')
+    assert.equal(propsAt('channel-name').value, 'garden')
+    type('channel-name', 'gardens')
+    type('channel-name', 'garden')
+    await press('channel-cooldown-30')
+    await hears('garden', 'pond', 14)
+    assert.equal(propsAt('channel-name').value, 'pond')
+    windowSent()
+    puts.length = 0
+    await (byKey ? saveKey() : submit('channel-name'))
+    await pass(1000)
+    assert.deepEqual([puts, windowSent(), inWindow()], [['pond/cooldown 30'], [], ''])
+  })
+
 const AFTER_ITS_SAVE: [string, string, () => Promise<void>][] = [
   ['stored by the keys', 'news', () => keyedName('news')],
   ['refused', 'one', () => keyedName('news', true)],
