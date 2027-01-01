@@ -171,13 +171,14 @@ const withoutOver = (now: Told, over: Unsaved): Told => {
 };
 
 export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told {
-  const now = inPlace(told, open);
-  const isOwn = (one: Unsaved) => !one.of || Object.keys(of).some((channel) => Object.hasOwn(one.of ?? {}, channel));
+  const { form: _form, errorInForm: _error, unread, over, ...now } = inPlace(told, open);
+  const isOwn = (one: Unsaved) => isAbout(one, { ...one, of });
   const parts = partsOf(now).filter((one) => !isOwn(one));
-  if (parts.length === 0) return NOTHING_TOLD;
-  const { form: _form, errorInForm: _error, unread, over: _over, ...rest } = now;
-  const news = unread && parts.filter((one) => isAbout(unread, one)).reduce<Unsaved | null>(joined, null);
-  return { ...withParts({ ...rest, line: { ...rest.line, error: null } }, parts), ...(news && { unread: news }) };
+  const { error } = now.line;
+  if (parts.length === 0 && error === null) return NOTHING_TOLD;
+  const news = unread && parts.filter((one) => isAbout(unread, one) || (!unread.of && !one.of)).reduce<Unsaved | null>(joined, null);
+  const where = { ...now.where, ...(parts.length === 0 && { unsaved: 'line' as const }) };
+  return { ...withParts(now, parts), where, ...(news && { unread: news }), ...(over && !isOwn(over) && { over }) };
 }
 
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
