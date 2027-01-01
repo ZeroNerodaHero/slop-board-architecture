@@ -201,7 +201,7 @@ test('words read in the form do not come back in the notice of a refusal that co
 test('an error beside it leaves only the unread words in the notice', () => {
   const both = told.withUnsaved(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: false, form: true }), ofNews, MUSIC, { line: false, form: true })
   const moved = withError(told.inPlace(both, null), BROKE, false)
-  assert.deepEqual(noticeOf(moved, false), { error: BROKE, unsaved: both.line.unsaved })
+  assert.deepEqual(noticeOf(moved, false), { error: BROKE, unsaved: { ...both.line.unsaved!, named: ['news cooldown'] } })
 })
 
 test('a line about the open channel and another one names only the other one', () => {
@@ -234,4 +234,15 @@ test('a save with nothing to send takes the error out of its form and leaves the
   const both = told.withErrorInForm(told.withUnsaved(NOTHING_TOLD, ofNews, null, { line: true, form: true }), BROKE, MUSIC, true)
   const now = told.withoutOwn(both, { music: '#music' }, MUSIC)
   assert.deepEqual([now.errorInForm, now.line.error, now.line.unsaved?.whats], [undefined, null, ['channel cooldown']])
+})
+
+test('words read in a form stay out of the notice of a later refusal, also when the unread question between them has ended', () => {
+  const asks = { whats: ['channel visibility'], whys: ['pick everyone or a role'], alone: false, of: { garden: '#garden' } }
+  const away = { line: false, form: true }
+  const read = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: true })
+  const asked = told.withUnsaved(read, asks, null, away)
+  const names = (now: Parameters<typeof noticeOf>[0]) => noticeOf(now, false).unsaved?.named
+  assert.deepEqual(names(asked), ['garden visibility'])
+  const later = told.withUnsaved(withoutUnsaved(asked, asks, false), ofNews, null, away)
+  assert.deepEqual([names(later), later.line.unsaved?.named], [['news cooldown'], ['music name', 'news cooldown']])
 })
