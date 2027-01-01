@@ -136,6 +136,7 @@ import {
   lineUnits,
   lineInSight,
   nameGroup,
+  leftPart,
   noticeClosed,
   namesUp,
   NO_NAMES,
@@ -2294,7 +2295,7 @@ function ManageDialog({
   const [errorTab, setErrorTab] = useState(tab);
   if (errorTab !== tab) {
     setErrorTab(tab);
-    hush();
+    setTold(leftPart);
   }
 
   const onCloseRef = useRef(onClose);
@@ -2324,10 +2325,6 @@ function ManageDialog({
   const openList = () => setPlace('list');
   useSheetBack(close);
   useSheetBack(openList, place === 'tab');
-
-  function hush() {
-    setTold(NOTHING_TOLD);
-  }
 
   const tell: Tell = (next) => {
     if (next === null) return setTold((now) => pressedAgain(now, form.current));
@@ -2399,7 +2396,7 @@ function ManageDialog({
 
   function pick(next: ManageTab) {
     setPicked(next);
-    hush();
+    setTold((now) => (next === tab ? pressedAgain(now, form.current) : leftPart(now)));
     if (place === 'list') setPlace('tab');
   }
 

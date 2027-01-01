@@ -19920,6 +19920,57 @@ for (const [what, answer, says7] of [
           assert.equal(inWindow(), both.join('; '))
         })
 
+  for (const at of ['its form open', 'no form open', 'a refusal of another channel beside it'])
+    test(`settings: a delete that ${what} ${mayLand ? 'is told once over settings' : 'is not told again'} when another part opens, ${at}`, async () => {
+      await openOne()
+      await deletesIt(at === 'its form open')
+      const waiting = waits.splice(0)
+      slow = null
+      if (at.startsWith('a refusal')) {
+        await refusesTwo(saveKey)
+        await press('channel-cancel')
+      }
+      waits.push(...waiting)
+      await answers()
+      assert.deepEqual([inWindow(), stage.shown], [at.startsWith('a refusal') ? (mayLand ? `${TWO_REFUSED}; ${says7}` : `${says7}, ${TWO_REFUSED}`) : says7, []])
+      await press('manage-tab-roles')
+      await pass(300)
+      assert.deepEqual([inWindow(), stage.shown], ['', mayLand ? [`group-manage-notice: ${says7}`] : []])
+      if (mayLand) closeNotice()
+      await pass(300)
+      assert.deepEqual([inWindow(), stage.shown], ['', []])
+      await press('manage-tab-channels')
+      await pass(300)
+      assert.deepEqual([inWindow(), stage.shown], ['', []])
+    })
+
+  if (mayLand) {
+    test('settings: a delete without an answer whose notice was closed is not told again when another part opens', async () => {
+      await openOne()
+      await deletesIt(false)
+      scrolled = true
+      await answers()
+      assert.deepEqual(stage.shown, [`group-manage-notice: ${says7}`])
+      closeNotice()
+      scrolled = false
+      await press('manage-tab-roles')
+      await pass(300)
+      assert.deepEqual([inWindow(), stage.shown], ['', []])
+    })
+
+    test('settings: the notice of a delete over another part goes when the channel goes', async () => {
+      await openOne()
+      await deletesIt(false)
+      await answers()
+      await press('manage-tab-roles')
+      assert.deepEqual(stage.shown, [`group-manage-notice: ${says7}`])
+      room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+      heard({ what: 'seers' })
+      await pass(500)
+      assert.deepEqual([inWindow(), stage.shown], ['', []])
+    })
+  }
+
   for (const open of ['its form open', 'no form open', 'the form of another channel open'])
     test(`settings: the line of a delete that ${what} ends when the channel goes, ${open}`, async () => {
       await openOne()
