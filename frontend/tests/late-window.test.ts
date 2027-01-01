@@ -17687,6 +17687,64 @@ for (const [part, older, newer, beside, refusal, line, litAfter, lands, litStore
       })
 }
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+  const again = async () => {
+    await press('channel-cancel')
+    await press('channel-open-one')
+  }
+  for (const [part, first, second, beside, refusal, sent, line, lights] of [
+    ['role', picksRole, () => press('channel-role-blue'), picksCooldown(30), SEERS_REFUSED, 'one/roles ["red"]', `channel visibility not saved: ${SEERS_NO}`, ['role-red', 'role-blue']],
+    ['cooldown', picksCooldown(15), picksCooldown(30), async () => type('channel-name', 'solo'), COOLDOWN_REFUSED, 'one/cooldown 15', 'channel cooldown not saved: not allowed', ['cooldown-15', 'cooldown-30']]
+  ] as [string, () => Promise<void>, () => Promise<void>, () => Promise<void>, [RegExp, () => Response], string, string, string[]][])
+    for (const newer of [false, true])
+      test(`settings: a ${part} refused between an older one that is stored and a later save of ${newer ? `a newer ${part} is not told` : 'only a name is told'}, saved by ${by}`, async () => {
+        await openOne()
+        await first()
+        slow = /^PUT /
+        await save()
+        await letsGo(BREAKS)
+        await again()
+        await second()
+        await beside()
+        await save()
+        await again()
+        type('channel-name', 'news')
+        if (newer && part === 'role') await press('channel-seers-everyone')
+        if (newer && part === 'cooldown') await picksCooldown(60)()
+        await save()
+        await letsGo(BREAKS)
+        await letsGo(refusal)
+        puts.length = 0
+        await letsGo(BREAKS)
+        await answerAll()
+        if (newer) return assert.deepEqual([puts.includes(sent), inWindow()], [false, ''])
+        assert.deepEqual([puts.includes(sent), has('channel-name'), lit(...lights), inWindow()], [true, true, [true, false], line])
+      })
+
+  for (const starts of [{}, { hidden: true }] as ByOther[])
+    for (const beside of [false, true])
+      test(`settings: a deleted role picked ${beside ? 'beside' : 'instead of'} one of an older save is told as no such role when that older save breaks again, a channel ${starts.hidden ? 'hidden' : "everyone's"}, saved by ${by}`, async () => {
+        byOther(starts)
+        await openOne()
+        await picksRole()
+        slow = /^PUT /
+        await save()
+        await letsGo(BREAKS)
+        await again()
+        if (!beside) await press('channel-role-red')
+        await press('channel-role-blue')
+        await picksCooldown(30)()
+        await save()
+        await letsGo(BREAKS)
+        deletes('blue')
+        await letsGo(ROLE_GONE)
+        await letsGo(BREAKS)
+        await letsGo([/\/roles$/, noLink])
+        await answerAll()
+        assert.deepEqual([has('channel-name'), lit('role-red'), inWindow()], [true, [beside], 'channel visibility not saved: no such role'])
+      })
+}
+
 test('settings: a refused role keeps its reason when the connection breaks behind it and a name saved beside the question by the form before cancel broke too', async () => {
   await askedOverEveryone()
   slow = /^PUT /

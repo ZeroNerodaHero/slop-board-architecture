@@ -2958,9 +2958,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if ((was?.[field]?.n ?? -1) < n) storedParts.current.set(lineOf(press), { ...was, [field]: { n, press } });
   }
 
-  function tellReplaced(press: Press, open: ChannelDraft, item: Channel, refused: [ChannelField, unknown][]) {
-    for (const [field, err] of refused) {
-      const own = channelParts(open, roomNow(room), item).filter((part) => part.field === field && !part.stored());
+  function tellReplaced(press: Press, item: Channel, refused: [ChannelField, ChannelDraft][]) {
+    for (const [field, sent] of refused) {
+      const err = refusedOf(sent).get(field);
+      const own = channelParts(sent, roomNow(room), item).filter((part) => part.field === field && !part.stored());
       if (own.length === 0) continue;
       press.owes(own.map((part) => ({ ...part, owed: true })), true);
       press.failed(err, field);
@@ -3122,7 +3123,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     for (const field of turnedDown) press.failed(refused.get(field), field);
     tellUnsent(press, open, keptBack.filter((field) => !isRefused(field)), waiting);
     const replaced = (['seers', 'cooldown'] as const).filter((field) => refused.has(field) && owed[field] !== undefined);
-    tellReplaced(press, open, item, replaced.map((field) => [field, refused.get(field)]));
+    const replacedOf = (['seers', 'cooldown'] as const).flatMap((field): [ChannelField, ChannelDraft][] => {
+      const one = [...before, asked].findLast((sent, i) => i > (at[field] ?? i) && refusedOf(sent).has(field));
+      return one ? [[field, one]] : [];
+    });
+    tellReplaced(press, item, replacedOf);
     const tellsGone = !!open.gone && ends[1].status === 'fulfilled' && (!turnedDown.includes('seers') || roleGone(refused.get('seers')));
     if (tellsGone) tellGone(press, open, item, live);
     if (!same()) return;
@@ -3259,9 +3264,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     });
     if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 && !tellsGone };
-    if (!stay && turnedDown.length === 0 && replaced.length === 0 && !tellsGone) closeForm(open, (now) => (now && (isAnswerStored(open, now, roomNow(room)) || (sameOpening(now, open) && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || isAnswerOwed(open, inRoom(now), roomNow(room), read.has(open.opening)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)))) ? null : now));
+    if (!stay && turnedDown.length === 0 && replacedOf.length === 0 && !tellsGone) closeForm(open, (now) => (now && (isAnswerStored(open, now, roomNow(room)) || (sameOpening(now, open) && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || isAnswerOwed(open, inRoom(now), roomNow(room), read.has(open.opening)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)))) ? null : now));
     if (orders) showTheirs(open);
-    if (replaced.length === 0 && !tellsGone) closeStored();
+    if (replacedOf.length === 0 && !tellsGone) closeStored();
     if (left.length > 0) showStored(open, left);
   }
 
