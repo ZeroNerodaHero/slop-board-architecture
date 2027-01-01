@@ -1783,7 +1783,11 @@ function withoutGone(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   if (draft.roles.every(isHere)) return draft;
   const { was } = draft;
   const roles = draft.roles.filter(isHere);
-  const tried = { ...draft.tried, seers: draft.tried.seers.filter((word) => idsIn(word).every(isHere)) };
+  const left = draft.tried.seers.flatMap((word) => {
+    const ids = idsIn(word).filter(isHere);
+    return word === 'everyone' || ids.length > 0 ? [seersWord(ids)] : [];
+  });
+  const tried = { ...draft.tried, seers: [...new Set(left)] };
   if (roles.length > 0) return { ...draft, roles, tried };
   const before = was.hidden || was.theirs ? [] : was.roles.filter(isHere);
   if (before.length === 0 && channelOf(room.channels, draft)?.hidden)
