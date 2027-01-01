@@ -5673,15 +5673,29 @@ for (const by of ['the keys', 'the button']) {
     })
 
   for (const save_seq of [undefined, 7])
-    for (const ends of ['stored', 'answered with changed somewhere else'])
+    for (const ends of ['stored', 'answered with changed somewhere else after it waited behind a cooldown'])
       test(`the line of a lost repeat goes, and is not told when settings are closed, once a list she saves after opening the channel again is ${ends}${save_seq ? '' : ', without a number'}, saved by ${by}`, async () => {
         await addStillOut(false, save_seq)
         await savesNothing()
         if (has('channel-name')) await press('channel-cancel')
         await press('channel-open-one')
-        await press('channel-role-blue')
-        if (ends !== 'stored') lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
-        await save()
+        if (ends === 'stored') {
+          await press('channel-role-blue')
+          await save()
+        } else {
+          slow = /^PUT /
+          await press('channel-cooldown-15')
+          await saveKey()
+          await press('channel-role-blue')
+          await saveKey()
+          turns.length = 0
+          waits.splice(0, 1)[0]!.go()
+          await pass(300)
+          lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+          slow = null
+          await answerAll()
+          assert.equal((turns as { seen?: number }[]).at(-1)?.seen, save_seq)
+        }
         await pass(1000)
         lost = null
         if (!has('channel-name')) await press('channel-open-one')
