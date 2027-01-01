@@ -19682,16 +19682,23 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         await press('channel-role-blue')
       }, { roles: ['blue'] }, SEERS_REFUSED, `channel visibility not saved: ${SEERS_NO}`]
     ] as [string, () => unknown, () => Promise<void>, ByOther, [RegExp, () => Response], string][])
-      test(`settings: a refused ${what} another owner had already set is told while the save of the form before cancel may still land, sent ${how}, saved by ${by}`, async () => {
-        await loses(pick)
-        if (how === 'in turn') await noAnswer()
-        await press('channel-cancel')
-        await press('channel-open-one')
-        await next()
-        await elsewhere(theirs)
-        await isRefused(how, refusal)
-        assert.deepEqual([has('channel-name'), inWindow()], [true, line])
-      })
+      for (const before of ['form before cancel', 'settings that were closed'])
+        test(`settings: a refused ${what} another owner had already set is told while the save of the ${before} may still land, sent ${how}, saved by ${by}`, async () => {
+          await loses(pick)
+          if (how === 'in turn') await noAnswer()
+          if (before === 'form before cancel') await press('channel-cancel')
+          else {
+            await shut()
+            await press('group-manage-open')
+            await pass(300)
+            await press('manage-tab-channels')
+          }
+          await press('channel-open-one')
+          await next()
+          await elsewhere(theirs)
+          await isRefused(how, refusal)
+          assert.deepEqual([has('channel-name'), inWindow()], [true, line])
+        })
 
   const BOTH_REFUSED: [RegExp, () => Response] = [/^PUT .*\/(roles|cooldown)$/, () => says(403, { error: 'not allowed' })]
   const PART_LINE = { cooldown: 'channel cooldown not saved: not allowed', role: 'channel visibility not saved: not allowed' }
