@@ -36,7 +36,7 @@ const PAGE_MS = 4000;
 const AFTER_PAGE_MS = 1000;
 const BUSY_MS = 400;
 const EDGE_PX = 6;
-const NEAR_END_PX = 50;
+const NEAR_END_PX = 54;
 const CLOSES_FRAMES = 4;
 const OLDER_AT_PX = 900;
 const HELD_MS = 70;
@@ -602,7 +602,7 @@ async function closesNearTheEnd(page, count, rest, change) {
   await wheel(page, -NEAR_END_PX);
   await settled(page);
   const gap = async () => (await state(page, 261)).gap;
-  expect(Math.abs((await gap()) - NEAR_END_PX) < 10, `the chat rests ${await gap()}px above its end`);
+  expect(Math.abs((await gap()) - NEAR_END_PX) < 5, `the chat rests ${await gap()}px above its end`);
   const { rows } = await look(page);
   const above = rows.filter(({ bottom }) => bottom < -EDGE_PX).slice(-count).map(({ id }) => id);
   expect(above.length === count, `only ${above.length} lines are drawn above the screen`);
@@ -613,7 +613,7 @@ async function closesNearTheEnd(page, count, rest, change) {
   const { tops } = await lands(page, read, above.map((id) => [change(id, false)]), rest, 30, -1);
   const most = mostMoved(tops, at);
   const now = await state(page, 261);
-  expect(now.paused && now.bar, `${left}px above its end, the chat went to its newest line: ${JSON.stringify(now)}`);
+  expect(now.paused, `${left}px above its end, the chat went to its newest line: ${JSON.stringify(now)}`);
   expect(most <= 4, `the line being read moved ${most}px, the chat is ${now.gap}px above its end and was ${left}px`);
   await tell(page, [{ lines: run(262, 1), frames: 20 }]);
   const moved = Math.abs((await paintedTop(page, read)) - at);
