@@ -2200,7 +2200,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const now = channelOf(roomNow(room).channels, next);
       return { ...next, picked: { ...next.picked, seers: 'shown' }, tried: { ...next.tried, seers: now && !now.hidden ? unheard(all, keptIds(roomNow(room), now)) : all } };
     };
-    const [, seersEnd, cooldownEnd] = ends;
+    const [, seersEnd, cooldownEnd, nameEnd] = ends;
+    const nameStored = name !== undefined && isBehind() && nameEnd.status === 'fulfilled' && !left.includes('name');
+    const withName = (now: ChannelDraft): ChannelDraft => (nameStored && cleanName(now.name) === name ? { ...now, name, from: name, typed: false } : now);
     const isLater = (now: ChannelDraft) => pickedLater(now, open) && !(now.opened && now.roles.length === 0);
     const withLater = (now: ChannelDraft) => renewed(keepingPick({ ...now, saved: true }, open, roomNow(room)), roomNow(room));
     if (ends.some((end) => end.status === 'rejected')) {
@@ -2228,6 +2230,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         }
         return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
       });
+      inOpen(withName);
       if (asks) showKept(open);
       if (left.length > 0) showStored(open, left);
       return;
@@ -2240,9 +2243,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       if (seers && isLater(next)) return withLater(next);
       return seers ? withSent(next, seers.roles) : notSent(next);
     };
-    inOpen(asStored);
+    inOpen((now) => withName(asStored(now)));
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 };
-    if (!stay) setDraft((now) => (now && sameOpening(now, open) && !isResting(now) && !(orders && stillAsks(now)) && !(seers && seersChanged(now)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)) ? null : now));
+    if (!stay) setDraft((now) => (now && sameOpening(now, open) && !isResting(now) && !(orders && stillAsks(now)) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)) ? null : now));
     if (left.length > 0) showStored(open, left);
   }
 

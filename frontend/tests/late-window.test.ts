@@ -2614,6 +2614,50 @@ for (const [what, starts, goes, isRight] of LEFT_BEHIND)
       assert.equal(isRight(sentOf()), true, puts.join(', '))
     })
 
+for (const again of ['pressed', 'pressed and saved'])
+  test(`everyone ${again} once more while the first everyone of a hidden channel is out closes the form once the connection broke and it is stored`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-seers-everyone')
+    await press('channel-seers-everyone')
+    if (again !== 'pressed') await submit('channel-name')
+    breaksOnce()
+    await answerAll()
+    assert.deepEqual([rolePuts(), has('channel-name')], [['one/roles []', 'one/roles []'], false])
+  })
+
+for (const refuses of [false, true])
+  test(`a name stored beside an older list is not saved again over another owner's name${refuses ? ' when the cooldown was refused' : ''}`, async () => {
+    const named = (name: string) => {
+      room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: [] })) as never }
+    }
+    room = { ...room, roles: [...room.roles, role('green')] }
+    byOther({ roles: ['blue'] })
+    await openOne()
+    await press('channel-seers-everyone')
+    await elsewhere({ roles: ['blue', 'green'] })
+    slow = /^PUT /
+    await submit('channel-name')
+    await press('channel-role-blue')
+    type('channel-name', 'news')
+    if (refuses) await press('channel-cooldown-15')
+    await submit('channel-name')
+    lost = [/^PUT /, () => {
+      lost = refuses ? [/cooldown$/, () => says(403, { error: 'no cooldown' })] : null
+      return noLink()
+    }]
+    await answerAll()
+    lost = null
+    assert.deepEqual([puts.includes('one "news"'), has('channel-name'), lit('role-blue')], [true, true, [true]])
+    named('theirs')
+    await elsewhere({})
+    assert.equal(propsAt('channel-name').value, 'theirs')
+    puts.length = 0
+    await submit('channel-name')
+    assert.deepEqual(puts.filter((put) => put.includes('"news"')), [])
+  })
+
 for (const ends of ['stored', 'refused'])
   test(`a role left behind by an older save is ${ends === 'stored' ? 'sent' : 'told when it is refused'} by a save pressed while that older one is sent again`, async () => {
     room = { ...room, roles: [...room.roles, role('green')] }
