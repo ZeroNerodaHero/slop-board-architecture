@@ -102,19 +102,40 @@ test('the places of the words are found in one pass over the texts', () => {
 });
 
 test('a line that is too wide gets narrower spaces, and narrower letters only where the spaces cannot give enough', () => {
-  assert.equal(squeezed('puff fine', 0.04, 14), '');
-  assert.equal(squeezed('puff fine', 1.48, 14), 'word-spacing:-1.5px');
-  assert.equal(squeezed('puff of it', 1.48, 14), 'word-spacing:-0.75px');
-  assert.equal(squeezed('puff of', 2.8, 14), 'letter-spacing:-0.4px');
-  assert.equal(squeezed('terpuff', 0.9, 14), '');
-  assert.equal(squeezed('terpuff', 1.4, 14), 'letter-spacing:-0.2px');
+  assert.equal(squeezed('puff fine', 0.04, 14, 3.5), '');
+  assert.equal(squeezed('puff fine', 0.8, 14, 3.5), 'word-spacing:-0.8px');
+  assert.equal(squeezed('puff fine', 0.95, 14, 3.5), 'word-spacing:-0.8px;letter-spacing:-0.05px');
+  assert.equal(squeezed('puff fine', 1.48, 14, 3.5), 'word-spacing:-0.75px;letter-spacing:-0.1px');
+  assert.equal(squeezed('puff of it', 1.48, 14, 3.5), 'word-spacing:-0.75px');
+  assert.equal(squeezed('puff of', 2.8, 14, 3.5), 'word-spacing:-0.5px;letter-spacing:-0.35px');
+  assert.equal(squeezed('terpuff', 0.9, 14, 0), '');
+  assert.equal(squeezed('terpuff', 1.4, 14, 0), 'letter-spacing:-0.2px');
+});
+
+test('a space keeps three quarters of its own width, with what the letters give counted in', () => {
+  assert.equal(squeezed('puff fine', 1.48, 14, 2.8), 'word-spacing:-0.6px;letter-spacing:-0.1px');
+  for (const space of [2.8, 3.5, 8.4])
+    for (let over = 0.1; over < 12; over += 0.1) {
+      const rule = squeezed('puff of it', over, 14, space);
+      const less = [...rule.matchAll(/-spacing:-([\d.]+)px/g)].reduce((sum, [, px]) => sum + Number(px), 0);
+      assert.ok(less <= space / 4 + 0.001, `${rule} from a space of ${space}`);
+      assert.ok(Number(/letter-spacing:-([\d.]+)/.exec(rule)?.[1] ?? 0) <= 14 * 0.05 + 0.001, rule);
+    }
+  assert.equal(squeezed('puff of', 6, 14, 3.5), '');
+});
+
+test('a wide space that could give more leaves it to the letters while they can', () => {
+  assert.equal(squeezed('puff fine', 1.8, 14, 8.65), 'word-spacing:-1.8px');
+  assert.equal(squeezed('puff fine', 2, 14, 8.65), 'letter-spacing:-0.25px');
+  assert.equal(squeezed('puff fine', 2.5, 14, 8.65), 'word-spacing:-2.1px;letter-spacing:-0.05px');
+  assert.equal(squeezed('f it', 4, 14, 8.65), 'word-spacing:-1.5px;letter-spacing:-0.65px');
 });
 
 test('letters are never pushed over each other', () => {
-  assert.equal(squeezed('Welm', 14, 14), '');
-  assert.equal(squeezed('W elm', 32, 14), '');
-  assert.equal(squeezed('elm', 2.4, 14), '');
-  assert.equal(squeezed('elm', 1.2, 14), 'letter-spacing:-0.4px');
+  assert.equal(squeezed('Welm', 14, 14, 0), '');
+  assert.equal(squeezed('W elm', 32, 14, 3.5), '');
+  assert.equal(squeezed('elm', 2.4, 14, 0), '');
+  assert.equal(squeezed('elm', 1.2, 14, 0), 'letter-spacing:-0.4px');
 });
 
 test('a size or a gap written onto a line, its words or its quote asks for that line again, and the same value does not', () => {

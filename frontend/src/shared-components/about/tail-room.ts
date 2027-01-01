@@ -4,6 +4,7 @@ export const NARROWS_AFTER_CUT = !!globalThis.CSS?.supports?.('-webkit-nbsp-mode
 const LEAST = 0.05;
 const LEAST_OF_LETTERS = 1;
 const SPACE_GIVES = 0.13;
+const SPACE_KEEPS = 0.75;
 const LETTER_GIVES = 0.05;
 const STEPS = 20;
 
@@ -17,13 +18,20 @@ export function placesIn(texts: readonly Text[]): (at: number) => [Text, number]
   };
 }
 
-export function squeezed(words: string, over: number, size: number): string {
+export function squeezed(words: string, over: number, size: number, space: number): string {
   if (over <= LEAST) return '';
-  const less = (px: number) => `-${Math.ceil(px * STEPS) / STEPS}px`;
+  const up = (px: number) => Math.ceil(px * STEPS) / STEPS;
   const spaces = words.split(' ').length - 1;
-  if (spaces > 0 && over / spaces <= size * SPACE_GIVES) return `word-spacing:${less(over / spaces)}`;
-  const each = over / words.length;
-  return over > LEAST_OF_LETTERS && each <= size * LETTER_GIVES ? `letter-spacing:${less(each)}` : '';
+  const most = Math.floor(space * (1 - SPACE_KEEPS) * STEPS) / STEPS;
+  const lessSpace = `word-spacing:-${up(over / spaces)}px`;
+  const inSpaces = spaces > 0 && over / spaces <= most;
+  if (inSpaces && over / spaces <= size * SPACE_GIVES) return lessSpace;
+  const evenly = over / words.length;
+  if (inSpaces) return over > LEAST_OF_LETTERS && evenly <= size * LETTER_GIVES ? `letter-spacing:-${up(evenly)}px` : lessSpace;
+  const each = (over - spaces * most) / (words.length - spaces);
+  if ((spaces === 0 && over <= LEAST_OF_LETTERS) || each > size * LETTER_GIVES) return '';
+  const left = Math.round((most - up(each)) * STEPS) / STEPS;
+  return `${spaces > 0 && left > 0 ? `word-spacing:-${left}px;` : ''}letter-spacing:-${up(each)}px`;
 }
 
 function endsOfBroken(texts: readonly Text[], words: string, fits: number): number[] {
@@ -68,7 +76,8 @@ function rowAround(texts: readonly Text[], words: string, end: number): [number,
   return [from, from + words.slice(from, to).trimEnd().length];
 }
 
-function rowIn(texts: readonly Text[], from: number, to: number, probe: HTMLElement): HTMLElement {
+function rowIn(texts: readonly Text[], from: number, to: number, probe: HTMLElement): { row: HTMLElement; spaces: HTMLElement[] } {
+  const spaces: HTMLElement[] = [];
   const row = document.createElement('span');
   row.style.display = 'inline-block';
   let start = 0;
@@ -81,9 +90,14 @@ function rowIn(texts: readonly Text[], from: number, to: number, probe: HTMLElem
     Object.assign(piece.style, { fontStyle, fontWeight, fontSize, fontFamily, letterSpacing, fontVariantLigatures });
     piece.textContent = part;
     row.append(piece);
+    if (!part.includes(' ')) continue;
+    const space = piece.cloneNode() as HTMLElement;
+    space.style.display = 'inline-block';
+    space.textContent = ' ';
+    spaces.push(space);
   }
-  probe.append(row);
-  return row;
+  probe.append(row, ...spaces);
+  return { row, spaces };
 }
 
 export function squeezesFor(lines: readonly { line: HTMLElement; texts: readonly Text[]; fits: number }[]): Map<Element, string> {
@@ -95,19 +109,19 @@ export function squeezesFor(lines: readonly { line: HTMLElement; texts: readonly
     const words = texts.map(({ data }) => data).join('');
     return endsOfBroken(texts, words, fits).flatMap((end) => {
       const row = rowAround(texts, words, end);
-      return row ? [{ line, words: words.slice(...row), wide: rowIn(texts, ...row, probe) }] : [];
+      return row ? [{ line, words: words.slice(...row), ...rowIn(texts, ...row, probe) }] : [];
     });
   });
   if (rows.length === 0) return found;
   document.body.append(probe);
-  const most = new Map<HTMLElement, { words: string; over: number }>();
-  for (const { line, words, wide } of rows) {
-    const over = wide.getBoundingClientRect().width - roomIn(line);
-    if (over > (most.get(line)?.over ?? 0)) most.set(line, { words, over });
+  const most = new Map<HTMLElement, { words: string; over: number; space: number }>();
+  for (const { line, words, row, spaces } of rows) {
+    const over = row.getBoundingClientRect().width - roomIn(line);
+    if (over > (most.get(line)?.over ?? 0)) most.set(line, { words, over, space: spaces.length > 0 ? Math.min(...spaces.map((one) => one.getBoundingClientRect().width)) : 0 });
   }
   probe.remove();
-  for (const [line, { words, over }] of most) {
-    const rule = squeezed(words, over, parseFloat(getComputedStyle(line).fontSize));
+  for (const [line, { words, over, space }] of most) {
+    const rule = squeezed(words, over, parseFloat(getComputedStyle(line).fontSize), space);
     if (rule) found.set(line, rule);
   }
   return found;

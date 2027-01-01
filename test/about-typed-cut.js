@@ -247,6 +247,32 @@ const CASES = {
     }
     same(wrong, [], 'lines over the edge');
   },
+  'computer only: a space behind a broken word keeps three quarters of its width': async (at) => {
+    const { tab } = at;
+    const long = `${JOINED}puffotterpuff`;
+    place(at, ['geist', 'serif', 'display', 'mono'].map((font, i) => ({ md: TAILS.map((tail) => `${long} ${tail}`).join('\n\n'), w: 1, h: 40, col: 1 + i * 4, font })));
+    for (const size of [100, 125]) {
+      await sized(at, size);
+      await at.edit();
+      const kept = await tab.locator('[data-block] .about-md p').evaluateAll((rows) => {
+        const probe = document.createElement('span');
+        probe.textContent = ' ';
+        document.body.append(probe);
+        const found = rows.map((row) => {
+          const look = getComputedStyle(row);
+          probe.style.cssText = 'position:absolute;white-space:pre';
+          for (const name of ['fontSize', 'fontWeight', 'fontFamily']) probe.style[name] = look[name];
+          const own = probe.getBoundingClientRect().width;
+          for (const name of ['letterSpacing', 'wordSpacing']) probe.style[name] = look[name];
+          return { words: row.textContent.split(' ').slice(1).join(' '), part: probe.getBoundingClientRect().width / own };
+        });
+        probe.remove();
+        return found;
+      });
+      same(kept.length, 4 * TAILS.length, 'the lines looked at');
+      same(kept.filter(({ part }) => part < 0.74).map(({ words, part }) => `${words}: ${Math.round(part * 100)} percent`), [], `narrow spaces at text ${size}`);
+    }
+  },
   'computer only: a letter size written after the letters arrive keeps the word behind a broken word inside the edge': async (at) => {
     const { tab } = at;
     place(at, [{ md: '- {2xl|mosswcliff of i}', w: 1, font: 'geist' }]);
