@@ -112,7 +112,7 @@ import {
 import { type ChannelRename, channelAfter, seenOf } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
-import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
+import { PHONE_SHELL, MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
 import { RENAMED } from '@/infra/page-turns';
 import { usesRow } from '@/infra/media-row';
@@ -135,6 +135,7 @@ import {
   NOTHING_TOLD,
   pageErrorOf,
   pageRefusalOf,
+  settingsNoticeAtom,
   type Refusal,
   tellAfterLeaving,
   tellEnd,
@@ -2261,10 +2262,21 @@ function ManageDialog({
     setTold((now) => withUnsaved(now, { ...next, alone }, inSight));
   };
   const heardOf = (kind: keyof Refusal) => () => setTold((now) => noticeClosed(now, kind, phone));
+  const goneOf = (kind: keyof Refusal) => () => {
+    const heldBack = window.matchMedia(MOBILE_QUERY).matches && store.get(frontAtom) !== null;
+    if (!heldBack) heardOf(kind)();
+  };
 
   const { error, unsaved } = told.line;
   const inLine = wordsOf(unsaved, !error);
-  const notice = noticeOf(told, phone);
+  const owed = noticeOf(told, phone);
+  const waits = useAtomValue(frontAtom) !== null && phone;
+  const notice = waits ? NOTHING_TOLD.line : owed;
+  const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
+  useLayoutEffect(() => {
+    store.set(settingsNoticeAtom, noticeUp);
+    return () => store.set(settingsNoticeAtom, false);
+  }, [noticeUp]);
   const inNotice = wordsOf(notice.unsaved, false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
@@ -2439,8 +2451,8 @@ function ManageDialog({
           </div>
         )}
       </div>
-      <TextNotice id={noticeId} text={errorText(notice.error)} onClose={heardOf('error')} />
-      {!notice.error && <TextNotice id={noticeId} text={inNotice.text} what={inNotice.what} onClose={heardOf('unsaved')} />}
+      <TextNotice id={noticeId} text={errorText(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
+      {!notice.error && <TextNotice id={noticeId} text={inNotice.text} what={inNotice.what} onGone={goneOf('unsaved')} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm
           id="room-delete"
