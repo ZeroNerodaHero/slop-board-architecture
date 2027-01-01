@@ -1946,11 +1946,16 @@ function withEveryone(draft: ChannelDraft): ChannelDraft {
 const isOpenToAll = (room: GroupRoom, item: Channel): boolean => !item.hidden && keptIds(room, item).length === 0;
 
 function withRoleAfterAll(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
-  if (!draft.cleared || draft.picked?.seers !== true || draft.roles.length === 0 || seersChanged(draft)) return draft;
+  const { roles, was } = draft;
+  if (!draft.cleared || draft.picked?.seers !== true || roles.length === 0) return draft;
+  const isChanged = seersChanged(draft);
   const kept = keptIds(room, item);
-  if (isOpenToAll(room, item)) return { ...draft, was: { ...draft.was, roles: [], hidden: false } };
-  if (draft.savedAll || draft.tried.seers.length > 0 || seersWord(kept, item.hidden) === seersPicked(draft)) return draft;
-  return { ...draft, was: { ...draft.was, roles: kept, hidden: item.hidden }, touched: draft.roles };
+  if (isOpenToAll(room, item)) return isChanged ? draft : { ...draft, was: { ...was, roles: [], hidden: false } };
+  if (draft.savedAll) return draft;
+  const later = kept.filter((id) => !roles.includes(id) && !was.roles.includes(id));
+  if (isChanged) return later.length > 0 ? { ...draft, was: { ...was, roles: [...was.roles, ...later] }, touched: roles } : draft;
+  if (draft.tried.seers.length > 0 || seersWord(kept, item.hidden) === seersPicked(draft)) return draft;
+  return { ...draft, was: { ...was, roles: kept, hidden: item.hidden }, touched: roles };
 }
 
 function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
