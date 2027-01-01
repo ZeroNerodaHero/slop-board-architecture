@@ -1718,7 +1718,7 @@ function withTakenOff(now: ChannelDraft, off: string[], room: GroupRoom): Channe
   const item = channelOf(room.channels, now);
   const was = { ...now.was, roles: now.was.roles.filter((id) => !off.includes(id)) };
   if (!item?.hidden) return { ...now, was };
-  return { ...now, was: { ...was, roles: [], hidden: true, theirs: false }, tried: { ...now.tried, seers: [] }, hidSince: seersPicked(now) === 'hidden' || now.hidSince };
+  return { ...now, was: { ...was, roles: [], hidden: true, theirs: false }, tried: { ...now.tried, seers: [] }, touched: undefined, hidSince: seersPicked(now) === 'hidden' || now.hidSince };
 }
 
 const isAnswered = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean =>
