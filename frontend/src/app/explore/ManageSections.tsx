@@ -2386,9 +2386,14 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     press.owes(aside || asideBefore || (asks && item.hidden) ? parts.map(asQuestion) : parts);
     for (const field of landed) press.done(field);
     if (answered) press.done('seers');
-    const done = (field: ChannelField) => () => press.done(field);
+    const done = (field: ChannelField) => () => (field === 'seers' && isBehind() ? press.overtaken(field) : press.done(field));
     const left: ChannelField[] = [];
+    const isThere = (field: ChannelField, err: unknown) => {
+      const now = channelOf(roomNow(room).channels, open);
+      return (field === 'seers' || field === 'cooldown') && !unsure && refusedForSure(err) && !leftUnwritten(err) && !!now && hasLanded(from(field), field, roomNow(room), now);
+    };
     const orLeft = (field: ChannelField) => (err: unknown) => {
+      if (isThere(field, err)) return done(field)();
       if (leftUnwritten(err) || err instanceof Overtaken) left.push(field);
       if (!(err instanceof Overtaken)) throw err;
       press.overtaken(field);
@@ -2403,7 +2408,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
-        )).then((end) => (dropOlderDoubts(from('seers')), end)).then(() => asks || (isBehind() ? press.overtaken('seers') : press.done('seers')), orLeft('seers')),
+        )).then((end) => (dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
       cooldown !== undefined &&
         savedInRoom(
           server,
@@ -2457,7 +2462,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (ends.some((end) => end.status === 'rejected')) {
       const isStored = (field: ChannelField) => isSent(field) && (field === 'seers' ? seersEnd : cooldownEnd).status === 'fulfilled' && !left.includes(field);
       inOpen((draft) => {
-        const now = withEarlier(draft, (field) => field !== 'name' && carried(field) && isStored(field));
+        const now = withEarlier({ ...draft, saved: draft.saved || isStored('cooldown') || isStored('seers') }, (field) => field !== 'name' && carried(field) && isStored(field));
         const next =
           cooldown === undefined
             ? isLanded('cooldown')
