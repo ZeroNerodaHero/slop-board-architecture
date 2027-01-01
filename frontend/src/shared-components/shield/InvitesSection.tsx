@@ -121,7 +121,7 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
                 void run(async () => {
                   await presses.revokeInvite(server, invite.code);
                   setInvites((now) => now?.filter((i) => i.code !== invite.code) ?? null);
-                }, 'revoked', 'invite');
+                }, 'revoked', 'invite', undefined, `revoke ${invite.code}`);
               }}
             >
               revoke
