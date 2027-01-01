@@ -2124,9 +2124,17 @@ const PUSHES = {
   enter: ['keydown', (it) => it.page.keyboard.press('Enter')],
   space: ['keydown', (it) => it.page.keyboard.press('Space')]
 };
-const pushTwice = async (it, [heard, push], ms) => {
+const CLOSERS = { ok: 'ok', 'the x': 'close' };
+const closer = (it, on) => it.page.locator(`dialog[open][id$=error-dialog] [id$=-${CLOSERS[on]}]`);
+const atCloser = async (it, on) => {
+  if (on === 'ok') return;
+  await it.page.keyboard.press('Shift+Tab');
+  same(await closer(it, on).evaluate((one) => one === document.activeElement), true, 'the x has the focus');
+};
+const pushTwice = async (it, on, [heard, push], ms) => {
   await wait(NEXT_TAP_MS);
-  const { x, y, width, height } = await it.page.locator('dialog[open][id$=error-dialog] [id$=-ok]').boundingBox();
+  const { x, y, width, height } = await closer(it, on).boundingBox();
+  if (heard === 'keydown') await atCloser(it, on);
   await it.page.evaluate((type) => {
     window.pushedAt = [];
     window.addEventListener(type, (e) => window.pushedAt.push(e.timeStamp), true);
@@ -2138,36 +2146,38 @@ const pushTwice = async (it, [heard, push], ms) => {
   await wait(NEXT_TAP_MS);
   return it.page.evaluate(() => window.pushedAt[1] - window.pushedAt[0]);
 };
-for (const [what, size] of [['emote', { ...LOW_PHONE, touch: false }], ['timeout', { owner: true, touch: false }]]) {
-  for (const [by, push] of Object.entries(PUSHES))
-    add(`${what} notices in turn: a computer, ${by} on ok and another 10, 125 and 410 ms later leave the second notice open, 710 ms later closes it`, size, async (it) => {
-      for (const ms of [10, 125, 410, 710])
-        for (let tries = 1; ; tries += 1) {
-          const [, second] = await twoNotices[what](it);
-          const gap = await pushTwice(it, push, ms);
-          const left = await notices(it);
-          if (left.length) await it.press('dialog[open][id$=error-dialog] [id$=-ok]');
-          await it.until(() => notices(it), [], 'no notice is left');
-          if (ms < NO_DOUBLE_MS && gap >= NO_DOUBLE_MS && tries < 6) continue;
-          same(left, ms < NO_DOUBLE_MS ? [second] : [], `the notices after two presses ${Math.round(gap)} ms apart`);
-          break;
-        }
+for (const on of Object.keys(CLOSERS))
+  for (const [what, size] of [['emote', { ...LOW_PHONE, touch: false }], ['timeout', { owner: true, touch: false }]]) {
+    for (const [by, push] of Object.entries(PUSHES))
+      add(`${what} notices in turn: a computer, ${by} on ${on} and another 10, 125 and 410 ms later leave the second notice open, 710 ms later closes it`, size, async (it) => {
+        for (const ms of [10, 125, 410, 710])
+          for (let tries = 1; ; tries += 1) {
+            const [, second] = await twoNotices[what](it);
+            const gap = await pushTwice(it, on, push, ms);
+            const left = await notices(it);
+            if (left.length) await closer(it, on).click();
+            await it.until(() => notices(it), [], 'no notice is left');
+            if (ms < NO_DOUBLE_MS && gap >= NO_DOUBLE_MS && tries < 6) continue;
+            same(left, ms < NO_DOUBLE_MS ? [second] : [], `the notices after two presses ${Math.round(gap)} ms apart`);
+            break;
+          }
+      });
+    add(`${what} notices in turn: a computer, enter held on ${on} closes one notice`, size, async (it) => {
+      const [, second] = await twoNotices[what](it);
+      await wait(NEXT_TAP_MS);
+      await atCloser(it, on);
+      for (let i = 0; i < 20; i += 1) {
+        await it.page.keyboard.down('Enter');
+        await wait(40);
+      }
+      await it.page.keyboard.up('Enter');
+      await wait(300);
+      same(await notices(it), [second], 'the notices after enter was held');
+      await wait(NEXT_TAP_MS);
+      await it.page.keyboard.press('Enter');
+      await it.until(() => notices(it), [], 'the notices after another enter');
     });
-  add(`${what} notices in turn: a computer, enter held on ok closes one notice`, size, async (it) => {
-    const [, second] = await twoNotices[what](it);
-    await wait(NEXT_TAP_MS);
-    for (let i = 0; i < 20; i += 1) {
-      await it.page.keyboard.down('Enter');
-      await wait(40);
-    }
-    await it.page.keyboard.up('Enter');
-    await wait(300);
-    same(await notices(it), [second], 'the notices after enter was held');
-    await wait(NEXT_TAP_MS);
-    await it.page.keyboard.press('Enter');
-    await it.until(() => notices(it), [], 'the notices after another enter');
-  });
-}
+  }
 add('emote notices in turn: a phone, the open words fail again while a delete of that emote waits, the delete is told after ok', LOW_PHONE, async (it) => {
   await gridStands(it);
   const [one, gone, two] = [await sendsRename(it, 'wave_0', 'sun'), await sendsDelete(it, 'wave_0'), await sendsRename(it, 'wave_0', 'moon')];

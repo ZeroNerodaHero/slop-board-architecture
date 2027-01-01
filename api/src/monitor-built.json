@@ -4364,7 +4364,7 @@
         "Drag it down by its top, or flick it, to close it. A short drag lets it spring back.",
         "A sheet that is busy saving stays open.",
         "In a low window a notice or a question opens at its heading and its big icon gets smaller. A save refused in group settings and one of the group's page are told one after the other.",
-        "A quick second tap presses nothing behind a sheet that just closed or opened. A tap after a scroll or swipe counts. On a computer too, two quick presses on ok close one notice, not the next."
+        "A quick second tap presses nothing behind a sheet that just closed or opened. A tap after a scroll or swipe counts. On a computer too, two quick presses on ok or the × close one notice, not the next."
       ],
       "also": [
         "bottom sheet",

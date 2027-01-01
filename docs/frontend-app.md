@@ -195,8 +195,11 @@ finger that slips further and still gives a click was a tap.
 
 Where notices come in turn, the next one opens with its ok under the pointer and with the focus. So a second press on
 ok within half a second, by mouse, finger, enter or space, does not reach the notice that opened under it, and a key
-held down closes one notice, however long it is held. This hangs on the ok of `ConfirmDialog` (`data-ok`), so it goes for
-every notice of the app. A click in another place, another key in between, and any press after half a second are heard.
+held down closes one notice, however long it is held. The × of a notice is guarded the same, and × and ok count as one:
+after enter on the × the next notice has the focus on its ok, and a second enter does not reach it. This hangs on the ok
+(`data-ok`) and the × (`data-notice-x`) of a `ConfirmDialog` with one button, so it goes for every notice of the app. The
+× of a window, and of a question with yes and no, is heard at once. A click in another place, another key in between,
+and any press after half a second are heard.
 
 A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
 entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag
