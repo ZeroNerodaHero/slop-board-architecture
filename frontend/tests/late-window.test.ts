@@ -3259,6 +3259,29 @@ for (const by of ['the keys', 'the button']) {
   for (const hides of [false, true]) {
     const how = `${hides ? 'hidden' : 'opened to everyone'} by another owner, saved by ${by}`
 
+    for (const at of ['in turn', 'at once'] as const)
+      for (const then of ['blue is added', 'only a name is saved', 'green is taken off'] as const)
+        test(`a role another owner gives while a save after a lost repeat is out is lit in the form opened again and stays until it is taken off there, ${then}, ${at}: ${how}`, async () => {
+          await repeatLost(['red', 'blue', 'green'], hides)
+          slow = /^PUT /
+          await save()
+          const went = waits.length
+          await elsewhere({ roles: ['red', 'green'], hidden: false })
+          await press('channel-cancel')
+          await press('channel-open-one')
+          const seen = shown()
+          if (then === 'blue is added') await press('channel-role-blue')
+          else if (then === 'green is taken off') await press('channel-role-green')
+          else type('channel-name', 'news')
+          await save()
+          const first = parts.length
+          if (at === 'at once') breaksOnce()
+          await answeredInOrder()
+          await pass(1500)
+          const last = parts.slice(first + (at === 'at once' ? 0 : 1)).at(-1)
+          assert.deepEqual([went, seen, last?.remove.includes('green') ?? false, last?.add.includes('green') ?? false, last?.add.includes('blue') ?? false], [1, [true, false, true], then === 'green is taken off', false, then === 'blue is added'])
+        })
+
     test(`roles the page hears after a lost repeat are lit before the save and stay: ${how}`, async () => {
       await repeatLost(['red', 'blue', 'green'], hides)
       assert.deepEqual(shown(), [true, false, false])
