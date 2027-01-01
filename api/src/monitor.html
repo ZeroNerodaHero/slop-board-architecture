@@ -2663,6 +2663,7 @@
     if (e.shiftKey) { bigOnly(key, bigAlone(B, key)); return; }
     if (e.detail && last && last.key === key && (e.detail === 2 || now - last.when < BIG_TWICE)) { bigOnly(key, last.alone); return; }
     if (e.detail) B.picked = { key, when: now, alone: bigAlone(B, key) };
+    if (bigAlone(B, key)) { bigOnly(key, true); return; }
     B.only = null;
     if (B.off.has(key)) B.off.delete(key); else B.off.add(key);
     bigShowLines();
