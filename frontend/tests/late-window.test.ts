@@ -9470,6 +9470,127 @@ for (const by of ['the save keys', 'the button'])
     assert.deepEqual([rolePuts(), parts.at(-1), has('channel-name'), inWindow()], [['one/roles []', 'one/roles ["red"]'], { add: ['red'], remove: [] }, false, ''])
   })
 
+for (const [how, roles, told] of [
+  ['is there beside the blue another owner gave', ['red', 'blue'], false],
+  ['was swapped for blue by another owner', ['blue'], true]
+] as const)
+  for (const atOnce of [false, true])
+    test(`settings: a red that got no answer is ${told ? 'still told' : 'no longer told'} once it ${how}, and who sees it is answered with what is stored${atOnce ? ', sent at once with a cooldown' : ''}`, async () => {
+      await openOne()
+      lost = [ROLES_PUT, () => (lost = null, says(502, { error: 'no answer here' }))]
+      await pickAndSave('channel-role-red')
+      await pass(500)
+      await press('channel-cancel')
+      await press('channel-open-one')
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await saveKey()
+      for (let i = 0; i < 2; i += 1) await press('channel-role-red')
+      await elsewhere({ roles: [], hidden: true })
+      await saveKey()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-cooldown-60')
+      await saveKey()
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      await elsewhere({ roles: [...roles], hidden: false })
+      await press('channel-cancel')
+      await press('channel-open-one')
+      for (let i = 0; i < 2; i += 1) await press('channel-role-blue')
+      await nameAndSave('news')
+      if (atOnce) breaksOnce()
+      byOther({ cooldown: 60 })
+      await answerAll()
+      await pass(1000)
+      assert.deepEqual([inWindow(), has('channel-name')], [told ? 'channel visibility not saved: no answer here' : '', false])
+    })
+
+test('settings: a red that got no answer is still told after a blue saved before it, and sent again at once with a later cooldown, is stored', async () => {
+  const next = async (ms = 300) => {
+    waits.splice(0, 1)[0]!.go()
+    await pass(ms)
+  }
+  const again = async () => {
+    await press('channel-cancel')
+    await press('channel-open-one')
+  }
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-blue')
+  breaksOnce()
+  await next()
+  await again()
+  await pickAndSave('channel-role-red')
+  breaksOnce()
+  await next()
+  await again()
+  await press('channel-cooldown-15')
+  await saveKey()
+  lost = [ROLES_PUT, () => (lost = null, says(502, { error: 'no answer here' }))]
+  await next()
+  breaksOnce()
+  await next()
+  await again()
+  for (let i = 0; i < 2; i += 1) await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  await saveKey()
+  await again()
+  await press('channel-cooldown-60')
+  await saveKey()
+  await next(0)
+  await next()
+  await elsewhere({ roles: ['blue'], hidden: false })
+  await again()
+  for (let i = 0; i < 2; i += 1) await press('channel-role-blue')
+  await nameAndSave('news')
+  byOther({ cooldown: 60 })
+  await answerAll()
+  await pass(1000)
+  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: no answer here', false])
+})
+
+test('settings: a red that got no answer is no longer told once a blue saved after it, and sent at once after a broken connection, is stored', async () => {
+  const again = async () => {
+    await press('channel-cancel')
+    await press('channel-open-one')
+  }
+  const next = async () => {
+    waits.splice(0, 1)[0]!.go()
+    await pass(300)
+  }
+  await openOne()
+  lost = [ROLES_PUT, () => (lost = null, says(502, { error: 'no answer here' }))]
+  await pickAndSave('channel-role-red')
+  await pass(500)
+  await again()
+  breaksOnce()
+  await press('channel-role-blue')
+  await saveKey()
+  await pass(500)
+  assert.deepEqual([rolePuts(), parts], [['one/roles ["red"]', 'one/roles ["blue"]', 'one/roles ["blue"]'], [{ add: ['blue'], remove: [] }]])
+  await elsewhere({ roles: [] })
+  await again()
+  slow = /^PUT /
+  await press('channel-cooldown-15')
+  await saveKey()
+  for (let i = 0; i < 2; i += 1) await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  await saveKey()
+  await again()
+  await press('channel-cooldown-60')
+  await saveKey()
+  await next()
+  await elsewhere({ roles: ['blue'], hidden: false })
+  await again()
+  for (let i = 0; i < 2; i += 1) await press('channel-role-blue')
+  await nameAndSave('news')
+  byOther({ cooldown: 60 })
+  await answerAll()
+  await pass(1000)
+  assert.deepEqual([inWindow(), has('channel-name')], ['', false])
+})
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
