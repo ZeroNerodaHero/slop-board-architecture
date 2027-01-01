@@ -13704,6 +13704,22 @@ for (const [how, save, open] of [['the button', () => submit('channel-name'), fa
   })
 }
 
+for (const how of ['in turn', 'at once'])
+  for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    test(`settings: a role deleted after another owner had kept the channel to it is told, although the page still shows it there: ${how}, saved by ${by}`, async () => {
+      await openOne()
+      await picksRole()
+      slow = /^PUT /
+      await save()
+      await elsewhere({ roles: ['red'] })
+      deletes('red')
+      byOther({ hidden: true })
+      if (how === 'at once') await letsGo(BREAKS)
+      await letsGo(ROLE_GONE)
+      await answerAll()
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow(), lit('seers-everyone')], [['one/roles ["red"]'], true, 'channel visibility not saved: no such role', [false]])
+    })
+
 for (const how of ['at once', 'in turn'])
   for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
     test(`settings: a role taken off and refused is told, although the page holds the other role she picked with it: ${how}, saved by ${by}`, async () => {
