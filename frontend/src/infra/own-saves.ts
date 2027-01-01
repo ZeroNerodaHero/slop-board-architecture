@@ -15,6 +15,7 @@ interface Out {
   isShown?: () => boolean;
   shows?: () => boolean;
   ended?: boolean;
+  lost?: boolean;
 }
 
 interface Saves {
@@ -52,7 +53,7 @@ function noted(key: string, one: Out): void {
     one.ended = true;
     if (end === 'stored' || (end === 'not known' && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
     else if (end === 'not known' && one.isShown) of.unanswered.set(one.n, one.isShown);
-    if ((end !== 'not known' || isLanded(one)) && of.mayLand.get(one.n) === one) of.mayLand.delete(one.n);
+    if (((end !== 'not known' && !one.lost) || isLanded(one)) && of.mayLand.get(one.n) === one) of.mayLand.delete(one.n);
     if (of.last.get(one.n) === one) {
       of.last.delete(one.n);
       if (end === 'not known' && !one.cut?.aborted) of.unknown.add(one.n);
@@ -66,9 +67,13 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
   for (const [field, value] of Object.entries(edit)) {
     const ends = left.then(
       (fields): End => (fields.includes(field) ? 'not stored' : 'stored'),
-      (err: unknown): End => (surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known')
+      (err: unknown): End => {
+        one.lost = !refusedForSure(err) && !(err instanceof Overtaken);
+        return surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known';
+      }
     );
-    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field), shows: () => isShown(field) });
+    const one: Out = { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field), shows: () => isShown(field) };
+    noted(keyOf(field), one);
   }
 }
 
