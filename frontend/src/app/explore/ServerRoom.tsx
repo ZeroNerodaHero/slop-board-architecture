@@ -74,6 +74,7 @@ import {
   leftUnwritten,
   messageOf,
   nameBeside,
+  refusedForSure,
   type GroupRoom,
   type PinnedLine,
   type SavedChannel,
@@ -83,7 +84,7 @@ import {
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
-import { presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
+import { channelTitle, presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -140,6 +141,8 @@ import {
   type OpenForm,
   pageErrorOf,
   pageRefusalOf,
+  retitled,
+  toldNow,
   settingsNoticeAtom,
   type Refusal,
   tellAfterLeaving,
@@ -149,7 +152,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, lateOf, namedByChannel, namesOf, partsTold, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { inPartOrder, lateOf, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { inTurn } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -714,6 +717,8 @@ export function ServerPage({ server }: { server: string }) {
   const ownError = pageErrorOf(front, server);
   const actionError = ownError?.error ?? '';
   const refusal = pageRefusalOf(front, server);
+  const titlesUp = useTitlesAt([refusal?.id], channelTitles(room));
+  const refused = refusal && { ...refusal, unsaved: retitled(refusal.unsaved, titlesUp) };
   const setActionError = (text: string) => {
     if (here.current) tellPageError(server, text);
   };
@@ -1289,7 +1294,7 @@ export function ServerPage({ server }: { server: string }) {
         />
       )}
       <TextNotice id="group-action-error" text={actionError} key={ownError?.id} onClose={() => ownError && closeTold(ownError.id)} />
-      {refusal && <RefusalNotice key={refusal.id} refusal={refusal} />}
+      {refused && <RefusalNotice key={refused.id} refusal={refused} />}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
@@ -1489,10 +1494,11 @@ function ChannelDialog({
   const [refused, setRefused] = useState<{ typed: Typing; asked: number } | null>(null);
   const [typed, setTyped] = useState<Typing>({ name: 0, about: 0 });
   const [isTold, setTold] = useState(false);
+  const [hasSentName, setSentName] = useState(false);
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
-  const nameOwed = () => editing !== undefined && (clean !== base.name || (typed.name > 0 && mayStillLand([server, editing.uid ?? base.name], 'name', clean)));
+  const nameOwed = () => editing !== undefined && (clean !== base.name || (typed.name > 0 && ((hasSentName && own !== undefined && own.name !== clean) || mayStillLand([server, editing.uid ?? base.name], 'name', clean))));
   const renamed = nameOwed();
   const reworded = editing !== undefined && about.trim() !== base.about;
   const ok = clean !== '' && (!editing || renamed || reworded || isTold);
@@ -1523,19 +1529,25 @@ function ChannelDialog({
 
   if (refused && own && roomReads() > refused.asked) {
     const stored = shownOf(own);
-    const fills = (['name', 'about'] as const).filter((field) => typed[field] === refused.typed[field]);
+    const fills = (['name', 'about'] as const).filter((field) => typed[field] === 0 || typed[field] === refused.typed[field]);
     settle(fills, typed);
     setBase(fills.reduce((next, field) => withField(next, stored, field), { ...stored, seen: base.seen, seenIn: base.seenIn }));
     for (const field of fills) show(field, stored[field]);
     setRefused(null);
   } else if (own) {
     const stored = shownOf(own);
-    const behind = (['name', 'about'] as const).filter((field) => typed[field] === 0 && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]));
+    const isPutBack = typed.name > 0 && clean === base.name && !hasSentName;
+    const behind = (['name', 'about'] as const).filter((field) => (typed[field] === 0 || (field === 'name' && isPutBack)) && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]));
     const same = (['name', 'about'] as const).filter((field) => typed[field] > 0 && stored[field] === base.seenIn[field] && stored.seen[field]! > (base.seen[field] ?? Infinity));
     if (behind.length + same.length > 0) setBase(same.reduce((next, field) => ({ ...next, ...withSeen(next, stored, field) }), behind.reduce((next, field) => withField(next, stored, field), base)));
-    const isOver = typed.name > 0 && !sending && !refused && ![base.name, stored.name].includes(clean) && (base.name !== stored.name || base.seen.name !== stored.seen.name) && !(stored.seen.name! < base.seen.name!);
-    if (isOver) setBase((now) => withField(now, stored, 'name'));
+    const mine = { name: clean, about: about.trim() };
+    const over = (['name', 'about'] as const).filter((field) => typed[field] > 0 && !sending && !refused && ![base[field], stored[field]].includes(mine[field]) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]) && !(stored.seen[field]! < base.seen[field]!));
+    if (over.length > 0) setBase((now) => over.reduce((next, field) => withField(next, stored, field), now));
     for (const field of behind) if (base[field] !== stored[field]) show(field, stored[field]);
+    if (isPutBack && behind.includes('name') && base.name !== stored.name) {
+      settle(['name'], typed);
+      if (refused) setRefused({ ...refused, typed: { ...refused.typed, name: -1 } });
+    }
   }
 
   function showStored() {
@@ -1558,6 +1570,7 @@ function ChannelDialog({
       if (isTold) close();
       if (isTold || !own || own.name === clean) return true;
       settle(['name'], typed);
+      setRefused(null);
       setTold(true);
       setStatus(`channel name not saved: ${LEFT_WORDS}`);
       return false;
@@ -1565,6 +1578,7 @@ function ChannelDialog({
     setSending(true);
     setStatus('');
     setRefused(null);
+    if (isRenamed) setSentName(true);
     const now = { uid: editing.uid, name: own?.name ?? base.name };
     const edit = { ...(isRenamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const hadWords = showsAny(server, now, edit);
@@ -1597,6 +1611,7 @@ function ChannelDialog({
     await Promise.race([sent, stored]);
     called.stop();
     const named = (err: unknown) => `${voice ? '' : '#'}${called.here() ?? nameBeside(err) ?? called.last()}`;
+    if (isRenamed && (end.saved || end.errors.some(leftUnwritten) || end.errors.every(refusedForSure))) setSentName(false);
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
     if (end.saved) {
       const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });
@@ -2186,6 +2201,15 @@ function ManageBodySkeleton() {
   );
 }
 
+const channelTitles = (room: GroupRoom | null | undefined): Titles => Object.fromEntries((room?.channels ?? []).flatMap((item) => (item.uid ? [[item.uid, channelTitle(item.name, item)]] : [])));
+
+function useTitlesAt(up: readonly unknown[], titles: Titles): Titles {
+  const [kept, setKept] = useState({ up, titles });
+  if (kept.up.every((one, i) => one === up[i])) return kept.titles;
+  setKept({ up, titles });
+  return titles;
+}
+
 function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: string } {
   if (told === null) return { text: '' };
   const unsaved = inPartOrder(told);
@@ -2298,7 +2322,9 @@ function ManageDialog({
     if (!heldBack) heardOf(kind)();
   };
 
-  const shown = inPlace(told, openForm);
+  const titles = channelTitles(room);
+  const named = toldNow(told, titles);
+  const shown = inPlace(named, openForm);
   const { error } = shown.line;
   const inLine = lineParts(shown).map((part, _, all) => {
     const { text, what } = wordsOf(part, !error && all.length === 1);
@@ -2317,8 +2343,10 @@ function ManageDialog({
       {formText}
     </p>
   );
-  const owed = noticeOf(told, phone);
   const waits = useAtomValue(frontAtom) !== null && phone;
+  const isUp = !waits && noticeOf(told, phone).unsaved !== null;
+  const titlesUp = useTitlesAt([isUp, told.line.unsaved, told.form?.unsaved], titles);
+  const owed = noticeOf(toldNow(told, titlesUp), phone);
   const notice = waits ? NOTHING_TOLD.line : owed;
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
   useLayoutEffect(() => {

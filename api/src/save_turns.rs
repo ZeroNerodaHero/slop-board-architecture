@@ -13,6 +13,7 @@ pub(crate) const LEFT_CODE: &str = "save_left";
 const KEPT_SECS: i64 = 3600;
 const NAME: &str = "name";
 const FIELDS_KEPT: usize = 256;
+pub(crate) const NAME_SEQ_SQL: &str = "COALESCE(NULLIF((c.save_turns#>>'{fields,name,at}')::bigint, 0), (c.save_turns->>'name_gone')::bigint, (c.save_turns->>'gone')::bigint, 0)";
 const PRESSES_PER_ACCOUNT: usize = 64;
 const ACCOUNT_CHARS: usize = 16;
 const PAGE_CHARS: usize = 16;

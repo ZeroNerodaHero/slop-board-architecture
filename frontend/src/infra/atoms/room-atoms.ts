@@ -452,6 +452,7 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
     const landed = roomLanded;
     hearRename(room, from, done.name, done.uid);
     if (fields.name !== undefined) arrivesByRead([server, uid ?? from], 'name', () => roomLanded !== landed);
+    if (change.seq === undefined) hearRenameWithoutNumber(server, room, done.name);
   }
   const now = withSeq(store.get(roomAtom) ?? room, change);
   store.set(roomAtom, now);
@@ -478,32 +479,61 @@ interface NameHeard {
   seq?: number;
   times: number;
   isCounted: boolean;
+  olderAt: number;
   followers: number;
   stop: () => void;
 }
 
 const namesHeard = new Map<string, NameHeard>();
+let isLanding = false;
 let namesCounted = 0;
 const nextCount = (): number => (namesCounted += 1);
 const channelKey = (server: string, channel: string): string => `${server}/${channel}`;
 
-export const timesNameHeard = (server: string, channel: string): number => namesHeard.get(channelKey(server, channel))?.times ?? 0;
+function whileLanding<T>(work: () => T): T {
+  isLanding = true;
+  try {
+    return work();
+  } finally {
+    isLanding = false;
+  }
+}
+
+export const timesNameHeard = (server: string, channel: string): number => {
+  const heard = namesHeard.get(channelKey(server, channel));
+  return heard ? Math.max(heard.times, heard.olderAt) : 0;
+};
+
+const isOlderName = (heard: NameHeard, seq?: number): boolean => seq !== undefined && seq < (heard.seq ?? 0);
 
 function noteName(heard: NameHeard, name: string, seq?: number): void {
   const isHigher = seq !== undefined && seq > (heard.seq ?? -1);
   Object.assign(heard, { name, seq: isHigher ? seq : heard.seq, isCounted: seq !== undefined, times: name === heard.name && !isHigher ? heard.times : nextCount() });
 }
 
-function nameHeard(server: string, channel: string): void {
+function nameHeard(server: string, channel: string, seq?: number): void {
   const heard = namesHeard.get(channelKey(server, channel));
-  if (heard) heard.times = nextCount();
+  if (!heard) return;
+  if (isOlderName(heard, seq)) heard.olderAt = nextCount();
+  else heard.times = nextCount();
+}
+
+function hearRenameWithoutNumber(server: string, was: GroupRoom, name: string): void {
+  const now = store.get(roomAtom);
+  const one = now?.name === server ? now.channels?.find((c) => c.name === name) : undefined;
+  const before = one && was.channels?.find((c) => c.uid === one.uid);
+  if (!one?.uid || !before || before.name === name) return;
+  const heard = namesHeard.get(channelKey(server, one.uid));
+  if (!heard) return;
+  noteName(heard, name, seenOf(one, 'name'));
+  nameHeard(server, one.uid);
 }
 
 export function hearChannelName(server: string, channel: string, name: string, seq?: number, timesBeforeRead?: number): void {
   const heard = namesHeard.get(channelKey(server, channel));
   if (!heard) return;
   const isLater = (seq ?? 0) >= (heard.seq ?? 0);
-  const isNewest = timesBeforeRead === undefined ? isLater : heard.times === timesBeforeRead || (seq !== undefined && heard.isCounted && isLater);
+  const isNewest = timesBeforeRead === undefined ? isLater : timesBeforeRead >= (seq === undefined ? timesNameHeard(server, channel) : heard.times) || (seq !== undefined && heard.isCounted && isLater);
   if (!isNewest) return;
   noteName(heard, name, seq);
   nameHeard(server, channel);
@@ -512,12 +542,19 @@ export function hearChannelName(server: string, channel: string, name: string, s
 export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {
   const key = channelKey(server, uid ?? from);
   const here = () => channelNameHere(server, uid);
-  const heard = namesHeard.get(key) ?? { name: from, times: nextCount(), isCounted: false, followers: 0, stop: () => undefined };
+  const heard = namesHeard.get(key) ?? { name: from, times: nextCount(), isCounted: false, olderAt: 0, followers: 0, stop: () => undefined };
   if (heard.followers === 0) {
     namesHeard.set(key, heard);
+    let shown: { seq?: number } | null = null;
     const hear = () => {
+      if (isLanding) return;
       const name = here();
-      if (name) noteName(heard, name, seenOf(store.get(roomAtom)?.channels?.find((one) => one.uid === uid), 'name'));
+      const seq = seenOf(store.get(roomAtom)?.channels?.find((one) => one.uid === uid), 'name');
+      const isNews = shown?.seq !== seq;
+      shown = name ? { seq } : null;
+      if (!name) return;
+      if (!isOlderName(heard, seq)) noteName(heard, name, seq);
+      else if (isNews) heard.olderAt = nextCount();
     };
     hear();
     heard.stop = store.sub(roomAtom, hear);
@@ -770,7 +807,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     unheard = got.told && shutAt !== null ? { told: got.told, shutAt } : null;
     if (!newerMissed()) roomAgain.stop();
     const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null, early);
-    const taken = before?.name === server ? followMissed(before, replayed.channels ?? []) : null;
+    const taken = before?.name === server ? whileLanding(() => followMissed(before!, replayed.channels ?? [])) : null;
     if (taken) before = store.get(roomAtom);
     if (before?.name === server) for (const c of before.channels ?? []) if (takenByAnother(replayed.channels, c.name, c.uid)) dropMark(server, c.name);
     const room = withOwnMarks(replayed, askedAt);
@@ -785,7 +822,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     findServerChat(server)?.mayRead(reads(room));
     findServerChat(server)?.maySay(room.mine);
     store.set(roomAtom, room);
-    for (const { uid, name } of room.channels ?? []) nameHeard(server, uid ?? name);
+    for (const one of room.channels ?? []) nameHeard(server, one.uid ?? one.name, seenOf(one, 'name'));
     store.set(roomErrorAtom, '');
     if (before?.name === server && nameReused(before, room)) store.set(roomGoneAtom, false);
     if (before?.name === server && !samePins(before.pins, room.pins)) store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
@@ -1004,6 +1041,7 @@ function applyNow(change: GroupChange): void {
     if (older) return;
     hearChannelName(room.name, change.uid ?? change.channel, change.name, change.seq);
     hearRename(room, change.channel, change.name, change.uid);
+    if (change.seq === undefined) hearRenameWithoutNumber(room.name, room, change.name);
     return store.set(roomAtom, withSeq(store.get(roomAtom) ?? room, change));
   }
   const me = store.get(meAtom) ?? null;

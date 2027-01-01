@@ -273,7 +273,7 @@ export const presses = {
       return last.length > 0 ? last : fields;
     };
     const repeats = fields.filter((field) => turn && isRepeat(at, field, edit[field]!, pressedOn(turn.pressed, field).n));
-    const isDoubted = (field: keyof Words) => turn !== undefined && (edit[field] === was[field] || repeats.includes(field)) && mayStillLand(at, field, edit[field]!, turn.pressed.n);
+    const isDoubted = (field: keyof Words) => turn !== undefined && (edit[field] === was[field] || (field === 'name' && edit.name === now.name) || repeats.includes(field)) && mayStillLand(at, field, edit[field]!, turn.pressed.n);
     const saved = (room: GroupRoom) => (lacks(own(room), edit, lastWords()).length === 0 && !lastWords().some((field) => repeats.includes(field) && isDoubted(field)) && own(room)) || null;
     const savedOrNot = (room: GroupRoom) => {
       const last = lastWords();
