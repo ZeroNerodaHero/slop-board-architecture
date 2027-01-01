@@ -222,7 +222,7 @@ fn name_taken() -> ApiError {
 }
 
 fn no_such_role() -> ApiError {
-    ApiError::new(StatusCode::NOT_FOUND, "no such role")
+    ApiError::new(StatusCode::NOT_FOUND, "no such role").code("role_gone")
 }
 
 async fn need_owner(s: &AppState, who: uuid::Uuid, group: &str) -> Result<(), ApiError> {
@@ -2826,6 +2826,18 @@ mod tests {
         let mut out = Vec::new();
         JpegEncoder::new_with_quality(&mut out, 80).encode_image(&img).unwrap();
         out
+    }
+
+    #[tokio::test]
+    async fn a_missing_role_is_told_apart_from_a_missing_group() {
+        let mut told = Vec::new();
+        for err in [no_such_role(), missing()] {
+            let res = err.into_response();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            told.push(serde_json::from_slice::<serde_json::Value>(&body).unwrap());
+        }
+        assert_eq!(told, [serde_json::json!({ "error": "no such role", "code": "role_gone" }), serde_json::json!({ "error": "no such group" })]);
     }
 
     #[test]
