@@ -16766,3 +16766,37 @@ test('everyone pressed as the answer before another owner renamed the channel is
   await submit('channel-name')
   assert.deepEqual([puts, has('channel-name'), inWindow()], [['theirs/roles []'], false, ''])
 })
+
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves] of ONE_PART) {
+    const keepsEveryone = async (news?: ByOther) => {
+      slow = /^PUT /
+      await saves()
+      if (news) await elsewhere(news)
+      await press('channel-seers-everyone')
+      if (how === 'at once') breaksOnce()
+      await answerAll()
+      assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), propsAt('channel-save').disabled], [[], [true, false, false], false])
+      await pass(600)
+      await submit('channel-name')
+      await answerAll()
+      assert.deepEqual([rolePuts().map((put) => put.replace(/^\w+/, '')), has('channel-name'), inWindow()], [['/roles []'], false, ''])
+    }
+    test(`everyone pressed while a ${what} saved over the second question of a form is out stays and is sent by the next save, ${how}`, async () => {
+      await askedOverEveryone()
+      await press('channel-role-red')
+      await press('channel-role-red')
+      await keepsEveryone()
+    })
+    for (const [heard, news] of [['keeps the channel to a role', { roles: ['blue'], hidden: false }], ['hides the channel', { roles: [], hidden: true }]] as const)
+      test(`everyone pressed while a ${what} of the save that first asks is out stays when another owner ${heard}, and is sent by the next save, ${how}`, async () => {
+        byOther({ hidden: true })
+        await openOne()
+        await press('channel-seers-everyone')
+        await saveKey()
+        await press('channel-role-red')
+        await press('channel-role-red')
+        puts.length = 0
+        await keepsEveryone({ ...news, roles: [...news.roles] })
+      })
+  }
