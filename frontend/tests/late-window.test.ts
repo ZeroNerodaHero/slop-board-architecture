@@ -4793,7 +4793,7 @@ for (const by of ['the keys', 'the button']) {
   })
 
   for (const how of ['alone', 'in turn', 'at once'])
-    for (const ends of ['can still give a role', 'then lands', 'is then left by the api'])
+    for (const ends of ['can still give a role', 'then lands', 'is then left by the api but the first request can still arrive'])
       test(`a role ticked and unticked after a lost repeat sends nothing, and the line stays after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`} while that repeat ${ends}, saved by ${by}`, async () => {
         await addStillOut(false, 7)
         await press('channel-role-blue')
@@ -4809,7 +4809,7 @@ for (const by of ['the keys', 'the button']) {
         }
         await shut()
         await pass(1000)
-        assert.deepEqual([rolePuts(), stage.shown], [[], ends === 'can still give a role' ? [NOTED] : []])
+        assert.deepEqual([rolePuts(), stage.shown], [[], ends === 'then lands' ? [] : [NOTED]])
       })
 
   test(`a role she took back that a lost repeat still gives to a hidden channel is lit and asked about at her save, saved by ${by}`, async () => {
@@ -5094,16 +5094,16 @@ for (const by of ['the keys', 'the button']) {
       ['keeps the opened channel to one role and it gave the other', { roles: ['red'] }],
       ['hides the opened channel', { roles: [], hidden: true }]
     ] as [string, ByOther][])
-      test(`the line of a lost repeat goes when another owner ${what}, after a save ${saved}, and nothing is told when settings are closed, saved by ${by}`, async () => {
+      test(`the line of a lost repeat stays when another owner ${what} while the first request can still arrive because its connection broke, after a save ${saved}, and is told when settings are closed, saved by ${by}`, async () => {
         await addStillOut(false, 7)
         numbered(8)
         await elsewhere(change)
         puts.length = 0
         await savesBeside(how)
-        assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+        assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
         await shut()
         await pass(1000)
-        assert.deepEqual(stage.shown, [])
+        assert.deepEqual(stage.shown, [NOTED])
       })
 
     test(`the line of a lost repeat stays when another owner changed only the cooldown, after a save ${saved}, and is told when settings are closed, saved by ${by}`, async () => {
@@ -5148,17 +5148,86 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
   })
 
-  test(`the line of a lost repeat stays away when another owner opens the channel again after keeping it to a role, saved by ${by}`, async () => {
+  test(`the line of a lost repeat stays when another owner keeps the channel to a role and opens it again, while the first request can still arrive because its connection broke, saved by ${by}`, async () => {
     await addStillOut(false, 7)
     numbered(8)
     await elsewhere({ roles: ['red'] })
     await savesNothing()
     numbered(9)
     await elsewhere({ roles: [] })
-    if (!has('channel-name')) await press('channel-open-one')
-    await savesNothing()
-    assert.equal(inWindow(), '')
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [NOTED])
   })
+
+  test(`the line of a lost save goes when another owner changes who sees the channel and every request of hers carried its number, saved by ${by}`, async () => {
+    withThree({ roles: ['red', 'blue'] })
+    numbered(7)
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await saveKey()
+    await press('channel-role-green')
+    await saveKey()
+    turns.length = 0
+    waits.splice(0, 1)[0]!.go()
+    await pass(300)
+    assert.deepEqual(rolePuts(), [])
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    assert.deepEqual([(turns as { seen?: number }[]).map(({ seen }) => seen).slice(-2), inWindow()], [[7, 7], lostBefore])
+    await press('channel-role-green')
+    numbered(8)
+    await elsewhere({ roles: [] })
+    puts.length = 0
+    await savesBeside('alone')
+    assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+
+  for (const [why, answer] of NO_ANSWER)
+    test(`the line of a role ticked in a save that ended with ${why}, and unticked, stays when another owner opens the channel, and is told when settings are closed, saved by ${by}`, async () => {
+      const told = `not saved: ${why === 'a 503' ? 'database error' : 'could not reach the server'}`
+      withThree({ roles: ['red', 'blue'] })
+      numbered(7)
+      await openOne()
+      await press('channel-role-green')
+      lost = [/^PUT /, answer]
+      await save()
+      await pass(1000)
+      lost = null
+      await press('channel-role-green')
+      numbered(8)
+      await elsewhere({ roles: [] })
+      puts.length = 0
+      await savesBeside('alone')
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [`group-action-error: ${told}`])
+    })
+
+  for (const save_seq of [undefined, 7])
+    for (const ends of ['stored', 'answered with changed somewhere else'])
+      test(`the line of a lost repeat goes, and is not told when settings are closed, once a list she saves after opening the channel again is ${ends}${save_seq ? '' : ', without a number'}, saved by ${by}`, async () => {
+        await addStillOut(false, save_seq)
+        await savesNothing()
+        if (has('channel-name')) await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-blue')
+        if (ends !== 'stored') lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+        await save()
+        await pass(1000)
+        lost = null
+        if (!has('channel-name')) await press('channel-open-one')
+        await savesNothing()
+        assert.equal(inWindow(), '')
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, [])
+      })
 
   test(`a role lost in a save stays lit and is sent again when another owner changes who sees the channel, saved by ${by}`, async () => {
     withThree({ roles: ['red', 'blue'] })
