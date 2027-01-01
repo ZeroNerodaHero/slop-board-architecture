@@ -1882,6 +1882,8 @@ function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles
   return { roles, change: change && mayBeOpen ? { ...change, add: roles } : change };
 }
 
+const listSent = (open: ChannelDraft, roles: string[], room: GroupRoom, item: Channel): string[] => (open.emptied && roles.length === 0 && !open.opened ? keptIds(room, item) : roles);
+
 function seersPart({ roles, was, tried, opened, given, touched = [] }: ChannelDraft): SeersChange | undefined {
   if (roles.length === 0 && opened) return undefined;
   const before = [was.roles, ...tried.seers.map(idsIn)];
@@ -2422,7 +2424,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       seers &&
         whileOut(from('seers'), savedInRoom(
           server,
-          setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')),
+          setChannelRoles(server, item.name, listSent(from('seers'), seers.roles, live, item), item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
         )).then((end) => (dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
@@ -2670,7 +2672,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           await orTried(
             whileOut(open, savedInRoom(
               server,
-              setChannelRoles(server, open.from, kept, open.uid, part, turnOf('seers')),
+              setChannelRoles(server, open.from, listSent(open, kept, live, item), open.uid, part, turnOf('seers')),
               () => false,
               ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
             )),

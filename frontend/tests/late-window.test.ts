@@ -230,7 +230,8 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     if (uid && uid !== uidAt(ask)) return says(409, { error: 'that channel has changed', code: 'channel_changed' })
     const had = room.roles.filter((one) => (one.channels as string[]).includes(ask.split('/').at(-2)!)).map((one) => one.id)
     const kept = add ? [...had.filter((id) => !remove.includes(id) && !add.includes(id)), ...add] : roles
-    const hidden = !!add && kept.length === 0 && room.channels.some((one) => one.name === ask.split('/').at(-2) && (one as { hidden?: boolean }).hidden === true)
+    const wasHidden = room.channels.some((one) => one.name === ask.split('/').at(-2) && (one as { hidden?: boolean }).hidden === true)
+    const hidden = !!add && kept.length === 0 && (wasHidden || (had.length > 0 && roles.length > 0))
     return says(200, { channel: ask.split('/').at(-2), roles: kept, ...(hidden && { hidden }) })
   }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
@@ -3644,15 +3645,18 @@ for (const by of ['the keys', 'the button'])
       await loses()
       if (lostAgain) {
         slow = /^PUT /
+        puts.length = 0
         await save()
+        assert.deepEqual(puts, ['one/roles ["blue"]'])
         await loses()
       }
       slow = /^PUT /
       parts.length = 0
+      puts.length = 0
       await save()
-      byOther({ roles: [], hidden: true })
       await answerAll()
-      assert.deepEqual([parts, inWindow()], [[{ add: [], remove: ['blue'] }], ''])
+      assert.deepEqual([puts, parts, inWindow()], [['one/roles ["blue"]'], [{ add: [], remove: ['blue'] }], ''])
+      byOther({ roles: [], hidden: true })
       assert.deepEqual(has('channel-name') && shown(), [false, false, false])
       parts.length = 0
       await nameAndSave('second')
