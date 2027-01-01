@@ -6576,6 +6576,52 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
     })
 
+  for (const ends of ['is told when settings are closed', 'is not told once that list arrived'])
+    for (const isDeleted of [true, false])
+      test(`the line of a lost list of roles picked after everyone stays over a save of a role ticked on and off in the form opened again after cancel${isDeleted ? ', red deleted since' : ''}, and ${ends}, saved by ${by}`, async () => {
+        await wholeListLost()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        if (isDeleted) await redDeleted()
+        await press('channel-role-blue')
+        await press('channel-role-blue')
+        const ids = ['seers-everyone', 'role-blue', 'role-green']
+        assert.deepEqual([lit(...ids), inWindow()], [[false, false, true], lostBefore])
+        await savesNothing()
+        assert.equal(inWindow(), here(lostBefore))
+        const arrives = ends.startsWith('is not')
+        if (arrives) {
+          numbered(9)
+          await elsewhere({ roles: ['blue'] })
+          assert.equal(inWindow(), '')
+          if (has('channel-name')) assert.deepEqual([lit(...ids), keys.save!.dirty], [[false, true, false], false])
+        }
+        assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
+      })
+
+  for (const ends of ['is told when settings are closed', 'is not told once that list arrived'])
+    test(`the line of a lost list of roles picked after everyone stays over a cooldown in the form opened again after cancel when red is deleted while that save is out, and ${ends}, saved by ${by}`, async () => {
+      await wholeListLost()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      slow = /^PUT /
+      await press('channel-cooldown-30')
+      await save()
+      await redDeleted()
+      byOther({ cooldown: 30 })
+      slow = null
+      await answerAll()
+      await pass(1000)
+      assert.deepEqual([lit('seers-everyone', 'role-blue', 'role-green', 'cooldown-30'), inWindow()], [[false, false, true, true], lostBefore])
+      const arrives = ends.startsWith('is not')
+      if (arrives) {
+        numbered(9)
+        await elsewhere({ roles: ['blue'] })
+        assert.equal(inWindow(), '')
+      }
+      assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
+    })
+
   for (const ends of ['is told when settings are closed without a save', 'is not told when that list arrived before settings are closed'])
     test(`a lost list of roles picked after everyone and taken back ${ends}, saved by ${by}`, async () => {
       await wholeListLost()
