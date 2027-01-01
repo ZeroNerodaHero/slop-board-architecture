@@ -232,12 +232,12 @@ const TRIES: Record<string, string> = {
   lock: 'lift nsfw lock',
   'member order': 'save member order',
   'delete group': 'delete group',
-  'new channel': 'add channel extra',
+  'new channel': 'add #extra',
   'a channel renamed': 'save #music',
   'a channel renamed, without ids': 'save #music',
   'a channel renamed and described': 'save #music',
   'channel order': 'save channel order',
-  'delete channel': 'delete channel music',
+  'delete channel': 'delete #music',
   'new role': 'add role new role',
   'delete role': 'delete role',
   'give role': 'give role',
@@ -663,6 +663,28 @@ for (const [kind, tries] of [['text', 'save #music'], ['voice', 'save music']] a
       store.set(roomAtom, null)
     }
   })
+
+for (const [kind, shown] of [['text', '#music'], ['voice', 'music']] as const)
+  for (const [what, doing, go] of [
+    ['add', 'added', () => presses.createChannel('garden', 'music', kind)],
+    ['delete', 'deleted', () => presses.deleteChannel('garden', 'music', 'u2')]
+  ] as [string, string, () => Promise<unknown>][])
+    test(`${what} a ${kind} channel without an answer: it is named as in the title of its window`, async () => {
+      store.set(auth.meAtom, 'ann')
+      store.set(roomAtom, roomOf({ channels: [{ name: 'music', uid: 'u2', about: '', kind }] }) as never)
+      const { fetch } = globalThis
+      globalThis.fetch = (async () => {
+        throw late()
+      }) as typeof fetch
+      try {
+        const err = await go().then(() => null, (err: unknown) => err)
+        assert.deepEqual([err instanceof Unknown, messageOf(err)], [true, `${what} ${shown}: no answer`])
+        for (const away of [false, true]) assert.equal(refusalWords(undone(doing, 'channel', err), away).text, `${what} ${shown}: no answer`)
+      } finally {
+        globalThis.fetch = fetch
+        store.set(roomAtom, null)
+      }
+    })
 
 test('a channel edit names the channel by its uid, so another one with its name is never written', async () => {
   const { fetch } = globalThis

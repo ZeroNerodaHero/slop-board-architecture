@@ -1310,7 +1310,7 @@ const ENDLESS = Object.entries(ASKS).flatMap(([what, one]) => {
 });
 const KICK = ASKS.kick;
 const LONG_ROLE = 'keepersofthegardenandthelounge12';
-const BLIND = { kick: 'kick pal1', 'ban a member': 'ban pal1', 'time a member out': 'time out pal1', 'give a role': `give role ${LONG_ROLE}`, 'delete a channel': 'delete channel music', 'approve an ask': 'approve fo4' };
+const BLIND = { kick: 'kick pal1', 'ban a member': 'ban pal1', 'time a member out': 'time out pal1', 'give a role': `give role ${LONG_ROLE}`, 'delete a channel': 'delete #music', 'approve an ask': 'approve fo4' };
 const insideItsBox = (it) => it.page.evaluate(() => [...document.querySelectorAll('#group-manage-error, #group-manage-error h2')].every((box) => box.scrollWidth <= box.clientWidth));
 const warns = async (it, id) => same(await it.page.locator(`#${id}-icon`).count(), 1, 'the warning mark');
 ENDLESS.push(
