@@ -2750,7 +2750,7 @@
       "how": [
         "An invite lasts 1, 7 or 30 days.",
         "Pick ask first or let in.",
-        "Revoke it any time and it stops working.",
+        "Revoke it any time and it stops working. When the list cannot load, it says so and offers try again.",
         "With ask first the person shows up under requests, where an owner or keeper answers."
       ],
       "also": [

@@ -35,20 +35,27 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [now] = useState(Date.now);
   const loaded = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const [asking, setAsking] = useState(true);
+  const [asks, setAsks] = useState(0);
 
   useEffect(() => {
     let live = true;
+    setAsking(true);
     groupApi
       .invites(server)
       .then((got) => {
         loaded.current = true;
-        if (live) setInvites(got);
+        if (!live) return;
+        setInvites(got);
+        setFailed(false);
       })
-      .catch(() => live && setInvites([]));
+      .catch(() => live && setFailed(true))
+      .finally(() => live && setAsking(false));
     return () => {
       live = false;
     };
-  }, [server]);
+  }, [server, asks]);
 
   const shown = (invites ?? []).filter((i) => !i.revoked && (i.expires_at === null || i.expires_at > now));
 
@@ -71,7 +78,15 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
           new invite
         </Button>
       </div>
-      {invites !== null && shown.length === 0 && <p className="text-textTertiary">no invites.</p>}
+      {failed && (
+        <div id="manage-invites-failed" className="flex items-center gap-3">
+          <span className="text-textSecondary">couldn't load</span>
+          <Button id="manage-invites-retry" size="sm" disabled={asking} onClick={() => setAsks((n) => n + 1)}>
+            try again
+          </Button>
+        </div>
+      )}
+      {!failed && invites !== null && shown.length === 0 && <p className="text-textTertiary">no invites.</p>}
       <ul id="manage-invites" className="flex flex-col gap-2">
         {shown.map((invite) => (
           <li key={invite.code} data-invite={invite.code} className="flex flex-wrap items-center gap-2 rounded-card border border-primaryStroke px-2 py-1.5">
