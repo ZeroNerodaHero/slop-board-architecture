@@ -2433,7 +2433,7 @@ test("everyone taken back after a save without an answer closes the channel to a
   assert.deepEqual([puts, parts.at(-1), has('channel-name')], [['one/roles ["blue"]'], { add: ['blue'], remove: [] }, false])
 })
 
-const everyoneOut = async (starts: ByOther, back: string[], ends: string) => {
+const everyoneOut = async (starts: ByOther, back: string[], ends: string, then?: ByOther) => {
   room = { ...room, roles: [...room.roles, role('green')] }
   byOther(starts)
   await openOne()
@@ -2442,6 +2442,7 @@ const everyoneOut = async (starts: ByOther, back: string[], ends: string) => {
   for (const id of back) await press(id)
   if (ends === 'the connection breaks') await submit('channel-name')
   await elsewhere({ roles: [], hidden: false })
+  if (then) await elsewhere(then)
   puts.length = 0
   parts.length = 0
   if (ends === 'the connection breaks') breaksOnce()
@@ -2460,6 +2461,11 @@ for (const ends of ['the connection breaks', 'the answer is lost']) {
       await everyoneOut({ roles: ['red'] }, back!.map((id) => `channel-role-${id}`), ends)
       assert.deepEqual([parts.at(-1)?.add.sort(), has('channel-name')], [added!.sort(), false])
     })
+
+  test(`a role picked while everyone is being saved goes beside the role another owner gives after the page heard that everyone, and ${ends}`, async () => {
+    await everyoneOut({ roles: ['red'] }, ['channel-role-red'], ends, { roles: ['blue'] })
+    assert.deepEqual([parts.at(-1), has('channel-name')], [{ add: ['red'], remove: [] }, false])
+  })
 
   test(`a hidden channel's everyone taken back while it is being saved is asked about when the page hears it and ${ends}`, async () => {
     await everyoneOut({ hidden: true }, ['channel-role-red', 'channel-role-red'], ends)
@@ -3248,6 +3254,77 @@ test('after the question the form follows every change of the page, and does not
   await press('channel-role-red')
   await submit('channel-name')
   assert.deepEqual(puts, ['one/roles ["green","red"]'])
+})
+
+test('everyone given as the answer stays wanted when the page was everyone all along and other news comes while its save is lost', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  await saveKey()
+  await elsewhere({ roles: [], hidden: false })
+  lost = [/roles$/, NO_ANSWER[0]![1]]
+  await answerAll()
+  lost = null
+  await elsewhere({ roles: ['red'] })
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts, has('channel-name')], [['one/roles []'], false])
+})
+
+test('everyone given as the answer and told as not allowed is sent once the power is back', async () => {
+  await askedOverEveryone()
+  await press('channel-seers-everyone')
+  await mayOrder(false)
+  await saveKey()
+  assert.match(inWindow(), /not allowed$/)
+  await mayOrder(true)
+  await saveKey()
+  await pass(1000)
+  assert.deepEqual(rolePuts(), ['one/roles []'])
+})
+
+for (const between of [true, false])
+  test(`everyone pressed again${between ? ' after a role' : ''} while the first everyone is out does not go out with a later name over another owner's role`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await saveKey()
+    if (between) await press('channel-role-red')
+    await press('channel-seers-everyone')
+    await elsewhere({ roles: [], hidden: false })
+    await answerAll()
+    assert.equal(keys.save!.dirty, false)
+    await elsewhere({ roles: ['blue'] })
+    puts.length = 0
+    await nameKeyed('news')
+    assert.deepEqual(puts, ['one "news"'])
+  })
+
+test("everyone the page held when its press went out at once does not take another owner's role after the next break", async () => {
+  byOther({ hidden: true })
+  room = { ...room, roles: [...room.roles, role('green')] }
+  await openOne()
+  await elsewhere({ roles: [], hidden: false })
+  slow = /^PUT /
+  await nameKeyed('news')
+  await press('channel-seers-everyone')
+  await nameKeyed('third')
+  lost = [/^PUT /, () => {
+    lost = null
+    return noLink()
+  }]
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  await elsewhere({ roles: ['blue'] })
+  await press('channel-role-green')
+  await saveKey()
+  lost = [/^PUT /, noLink]
+  for (const { go } of waits.splice(0)) go()
+  await pass(500)
+  lost = null
+  await answerAll()
+  assert.deepEqual(parts.at(-1), { add: ['green'], remove: [] })
 })
 
 test('everyone saved again after the question stays wanted when that save gets no answer and the page hears the role in doubt', async () => {

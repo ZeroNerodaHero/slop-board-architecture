@@ -1609,7 +1609,7 @@ const timeNow = () => Date.now();
 
 function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden = false): ChannelDraft {
   if (isResting(now)) return now;
-  const same = now.roles === picked;
+  const same = now.roles === picked || (!hidden && picked.length === 0 && seersPicked(now) === 'everyone');
   return {
     ...now,
     opened: now.opened && (now.closed || !same),
@@ -1956,10 +1956,19 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const settledOf = (one: ChannelDraft): ChannelDraft => (one.picked?.seers && stoodForAll.has(one.roles) ? withEveryone(one) : one);
   async function whileOut<T>(draft: ChannelDraft, sent: Promise<T>): Promise<T> {
     if (seersPicked(draft) !== 'everyone') return sent;
-    const off = store.sub(roomAtom, () => {
+    const stands = () => {
       const here = roomFollowed(server);
       const item = here && channelOf(here.channels, draft);
-      if (item && isOpenToAll(here, item)) stoodForAll.add(draft.roles);
+      return item ? isOpenToAll(here, item) : null;
+    };
+    const isOnly = draft.tried.seers.every((word) => word === 'everyone');
+    let isNews = stands() === false;
+    const off = store.sub(roomAtom, () => {
+      const now = stands();
+      if (now === false) isNews = true;
+      if (!now || !isNews || !isOnly) return;
+      stoodForAll.add(draft.roles);
+      inOpening(draft)((open) => (open.roles === draft.roles || seersPicked(open) === 'everyone' ? open : { ...open, was: { ...open.was, roles: [], hidden: false, theirs: false } }));
     });
     try {
       return await sent;
@@ -2088,6 +2097,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   async function sendAtOnce(open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: SaveTurn) {
     const all = [...before.map((one) => ({ ...settledOf(one), stood: stoodForAll.has(one.roles) })), open];
     const { owed, at, asks: unpicked, doubts } = channelOwed(all, live, item);
+    if (orders && owed.seers === undefined && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
     const from = (field: ChannelField): ChannelDraft => all[at[field] ?? before.length] ?? open;
     const carried = (field: ChannelField): boolean => !sameOpening(from(field), open);
     const withEarlier = (now: ChannelDraft, taken = carried) => withCarried(now, owed, taken, from('seers').opened);
@@ -2333,7 +2343,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     press.owes(aside ? channelParts(open, live, item).map(asQuestion) : channelParts(open, live, item));
     try {
         const seers = orders ? seersOwed(open, live, item) : null;
-        if (seers === null && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
+        if (orders && seers === null && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
         if (seers === 'pick' && !beside) {
           showKept(open);
           throw new Error(PICK_WHO);
