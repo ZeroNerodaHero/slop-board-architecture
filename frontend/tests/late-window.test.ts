@@ -10976,6 +10976,44 @@ test('settings: a name touched while a cooldown save is out follows another owne
   assert.deepEqual([puts, windowSent(), inWindow()], [['garden/cooldown 30'], [], ''])
 })
 
+for (const byKey of [false, true])
+  test(`settings: a name touched while a cooldown save is out follows another owner who gives the channel a name she stored and the page never showed${byKey ? ', by key' : ''}`, async () => {
+    room = counted()
+    await openOne()
+    slow = PUT_ONE
+    type('channel-name', 'news')
+    await saveKey()
+    room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'garden', save_seq: 14 } : one)) } as never
+    heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 14 })
+    await pass(300)
+    slow = null
+    lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', save_seq: 9 }))]
+    waits.splice(0).forEach((one) => one.go())
+    await pass(1000)
+    lost = null
+    if (!has('channel-name')) await press('channel-open-garden')
+    assert.equal(propsAt('channel-name').value, 'garden')
+    slow = /\/cooldown$/
+    await press('channel-cooldown-30')
+    await saveKey()
+    type('channel-name', 'gardens')
+    type('channel-name', 'garden')
+    room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'news', save_seq: 15 } : one)) } as never
+    heard({ what: 'channel_renamed', channel: 'garden', name: 'news', uid: 'one', seq: 15 })
+    await pass(300)
+    assert.equal(propsAt('channel-name').value, 'news')
+    slow = null
+    waits.splice(0).forEach((one) => one.go())
+    await pass(500)
+    windowSent()
+    puts.length = 0
+    if (!has('channel-name')) await press('channel-open-news')
+    await press('channel-cooldown-15')
+    await (byKey ? saveKey() : submit('channel-name'))
+    await pass(1000)
+    assert.deepEqual([puts, windowSent(), inWindow()], [['news/cooldown 15'], [], ''])
+  })
+
 for (const when of ['before', 'after'] as const)
   test(`settings: another owner's rename heard ${when} her own older one went out leaves the old name she saved in the box until that save is refused, she is told, and a name typed then is sent over it`, async () => {
     room = counted()
