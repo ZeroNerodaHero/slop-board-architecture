@@ -14910,7 +14910,7 @@ for (const atOnce of [false, true])
         puts.length = 0
         await nameAndSave('second')
         await pass(500)
-        assert.deepEqual([rolePuts().length, puts.filter((put) => put.includes('second')).length, has('channel-edit'), inWindow()], [0, 1, false, ''])
+        assert.deepEqual([rolePuts().length, puts.filter((put) => put.includes('second')).length, has('channel-name'), inWindow()], [0, 1, false, ''])
       })
 
 
@@ -14945,7 +14945,7 @@ for (const atOnce of [false, true])
         puts.length = 0
         await nameAndSave('second')
         await pass(500)
-        assert.deepEqual([rolePuts().length, puts.filter((put) => put.includes('second')).length, has('channel-edit'), inWindow()], [0, 1, false, ''])
+        assert.deepEqual([rolePuts().length, puts.filter((put) => put.includes('second')).length, has('channel-name'), inWindow()], [0, 1, false, ''])
       })
 
 for (const by of ['the keys', 'the button'] as const)
@@ -15168,6 +15168,65 @@ for (const by of ['the keys', 'the button'] as const)
         const own = { stored: '', refused: 'channel cooldown not saved: name taken', 'asked about': 'channel visibility not saved: pick everyone or a role' }[then]
         assert.deepEqual([before, inWindow(), inOpenForm()], [line, line, own])
       })
+
+for (const by of ['the keys', 'the button'] as const) {
+  const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+  const asksNothing = async () => {
+    assert.deepEqual([has('channel-name'), inWindow()], [by === 'the keys', ''])
+    if (by === 'the keys') assert.deepEqual(lit('seers-everyone', 'role-red'), [false, false])
+    slow = null
+    if (!has('channel-name')) await press(has('channel-open-news') ? 'channel-open-news' : 'channel-open-one')
+    const lists = rolePuts().length
+    await nameAndSave('second')
+    await pass(500)
+    assert.deepEqual([rolePuts().length - lists, puts.at(-1)?.endsWith('"second"'), has('channel-name'), inWindow()], [0, true, false, ''])
+  }
+  for (const beside of ['alone', 'with a cooldown'] as const)
+    test(`settings: everyone stored at once ${beside} behind a save from before cancel asks nothing more when another owner hides the channel before the cooldown is stored, saved by ${by}`, async () => {
+      storing = true
+      byOther({ roles: ['red'] })
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await save()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-seers-everyone')
+      if (beside === 'with a cooldown') await press('channel-cooldown-30')
+      await save()
+      breaksOnce()
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      const lists = waits.filter((one) => one.ask.endsWith('/roles'))
+      waits = waits.filter((one) => !one.ask.endsWith('/roles'))
+      assert.deepEqual([lists.length, waits.length], [1, 1])
+      await goAll(lists, 300)
+      await elsewhere({ roles: [], hidden: true })
+      await answeredInOrder()
+      await pass(500)
+      await asksNothing()
+    })
+  for (const beside of ['alone', 'with a name', 'with a cooldown'] as const)
+    test(`settings: everyone stored ${beside} asks nothing more when the page hears that another owner hid the channel before her answer, saved by ${by}`, async () => {
+      byOther({ roles: ['red'] })
+      await openOne()
+      slow = /^PUT /
+      if (beside === 'with a name') type('channel-name', 'news')
+      if (beside === 'with a cooldown') await press('channel-cooldown-30')
+      await press('channel-seers-everyone')
+      await save()
+      room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, seers_seq: 20, save_seq: 20 } : one)) } as never
+      await elsewhere({ roles: [], hidden: true })
+      lost = [ROLES_PUT, () => says(200, { channel: 'one', roles: [], hidden: false, seq: 9 })]
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      lost = null
+      assert.equal(isHiddenNow(), true)
+      await answeredInOrder()
+      await pass(500)
+      await asksNothing()
+    })
+}
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {

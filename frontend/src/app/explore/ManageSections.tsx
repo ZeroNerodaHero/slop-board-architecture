@@ -3114,6 +3114,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     return false;
   }
 
+  function noteStands(press: ChannelDraft, hidden: boolean) {
+    if (!hidden && press.opened && seersPicked(press) === 'everyone') stoodForAll.add(press.roles);
+  }
+
   function noteStored(field: 'seers' | 'cooldown', press: ChannelDraft, n: number) {
     noteSpent(press, field, n);
     if (field === 'seers') endLost(lineOf(press), n);
@@ -3259,7 +3263,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           server,
           setChannelRoles(server, item.name, listSent(from('seers'), seers.change && seers.roles.length === 0 && (open.picked?.seers || !carried('seers')) ? open.roles : seers.roles, live, item), item.uid, seers.change, turnOf('seers')),
           () => false,
-          ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
+          ({ roles, hidden, seq }) => (noteStands(from('seers'), hidden === true), { what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
         )).then((end) => (noteStored('seers', from('seers'), turnOf('seers').pressed.n), dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
       cooldown !== undefined &&
         savedInRoom(
@@ -3431,7 +3435,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     };
     const isAllStored = keptBack.length === 0 && left.length === 0 && !unsure && !isBehind();
     inOpen((now) => {
-      const next = carried('seers') || (open.opened && nameStored) ? withName(asStored(now)) : hiddenAfterAll(withName(asStored(now)), open, roomNow(room));
+      const next = carried('seers') || (open.opened && (nameStored || stoodForAll.has(open.roles))) ? withName(asStored(now)) : hiddenAfterAll(withName(asStored(now)), open, roomNow(room));
       return isAllStored && alikeChannel(now, open) ? { ...next, saved: true } : next;
     });
     if (aside) askedAgain(open);
@@ -3476,7 +3480,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const inOpen = inOpening(open);
     let drawn = open;
     let mayClose = false;
-    const close = () => closeForm(open, (now) => (now && (isAnswerStored(open, now, roomNow(room)) || (withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || isAnswerOwed(open, inRoom(now), roomNow(room), read.has(open.opening)))) && (sameOpening(now, open) ? isSettled(now, drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)))) ? null : now));
+    const close = () => closeForm(open, (now) => (now && (isAnswerStored(open, now, roomNow(room)) || (withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || isAnswerOwed(open, inRoom(now), roomNow(room), read.has(open.opening)))) && (sameOpening(now, open) ? isSettled(settledOf(now), drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)))) ? null : now));
     if (waited) {
       const before = last.current;
       const owesName = before?.saved === true && open.typed === true && (nameOwed(open, live, item, turn.pressed.n) || mayStillCome(nameAt(room, open), 'name', clean));
@@ -3601,7 +3605,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
               server,
               setChannelRoles(server, open.from, listSent(open, kept, live, item), open.uid, part, turnOf('seers')),
               () => false,
-              ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
+              ({ roles, hidden, seq }) => (noteStands(open, hidden === true), { what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
             )),
             (tried) => (seersPicked(open) === 'hidden' || stoodForAll.has(open.roles) ? tried : { ...tried, seers: [...tried.seers, seersWord(open.roles)] }),
             (now) => withLost(now, open, part, keptIds(live, item)),
