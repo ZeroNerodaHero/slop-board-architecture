@@ -8439,6 +8439,57 @@ for (const at of ['in turn', 'at once'] as const)
     assert.equal(puts.at(-1), 'one "news"')
   })
 
+for (const lostBefore of [false, true])
+  test(`settings: everyone stored after the question ends it with a name${lostBefore ? ', also when an opening before had lost a red' : ''}`, async () => {
+    await openOne()
+    if (lostBefore) lost = [ROLES_PUT, () => (lost = null, says(502, { error: 'no answer here' }))]
+    await pickAndSave('channel-role-red')
+    await pass(500)
+    assert.equal(inWindow(), lostBefore ? 'no answer here' : '')
+    if (has('channel-cancel')) await press('channel-cancel')
+    await press('channel-open-one')
+    await pickAndSave('channel-role-blue')
+    await pass(500)
+    assert.equal(inWindow(), '')
+    if (has('channel-cancel')) await press('channel-cancel')
+    await elsewhere({ roles: [], hidden: true })
+    await press('channel-open-one')
+    slow = /^PUT /
+    await pickAndSave('channel-seers-everyone')
+    await pickAndSave('channel-role-red', 'channel-role-red')
+    await press('channel-cancel')
+    await elsewhere({ roles: [], hidden: false })
+    await press('channel-open-one')
+    await press('channel-role-blue')
+    await press('channel-seers-everyone')
+    await nameAndSave('news')
+    await answerAll()
+    await pass(1000)
+    assert.deepEqual([inWindow(), stage.shown, has('channel-name')], ['', [], false])
+    assert.equal(puts.length, 4)
+  })
+
+for (const presses of [false, true])
+  test(`settings: a blue put back without an answer is told when only the take-away arrived${presses ? ', also after blue is pressed off and on' : ''}`, async () => {
+    byOther({ roles: ['blue', 'red'] })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-role-blue')
+    await pickAndSave('channel-role-blue')
+    breaksOnce()
+    waits.splice(0)[0]!.go()
+    await pass(500)
+    await press('channel-cancel')
+    await press('channel-open-one')
+    if (presses) for (let i = 0; i < 2; i += 1) await press('channel-role-blue')
+    await nameAndSave('news')
+    lost = [ROLES_PUT, () => (lost = null, byOther({ roles: ['red'] }), says(502, { error: 'no answer here' }))]
+    await answerAll()
+    await pass(500)
+    assert.deepEqual([inWindow(), stage.shown, has('channel-name')], ['channel visibility not saved: no answer here', [], false])
+    assert.deepEqual(puts, ['one/roles ["red"]', 'one/roles ["red","blue"]', 'one "news"'])
+  })
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
