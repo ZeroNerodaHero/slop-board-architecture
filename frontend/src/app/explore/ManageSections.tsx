@@ -1621,7 +1621,7 @@ function takenBackIds(open: ChannelDraft, roles: string[]): string[] {
 
 const stillAsks = (open: ChannelDraft): boolean => (open.picked?.seers === 'shown' && open.tried.seers.length > 0) || (open.landed === true && open.picked?.seers === true && seersPicked(open) === 'hidden');
 
-const isMidQuestion = ({ picked, asked, tried }: ChannelDraft): boolean => picked?.seers === 'shown' || (asked === true && picked?.seers === true && tried.seers.length > 0);
+const isMidQuestion = ({ picked, asked }: ChannelDraft): boolean => picked?.seers === 'shown' || (asked === true && picked?.seers === true);
 
 const isKeptByOthers = (open: ChannelDraft, room: GroupRoom): boolean => {
   const item = channelOf(room.channels, open);
