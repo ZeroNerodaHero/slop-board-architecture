@@ -5814,8 +5814,9 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(stage.shown, [])
     })
 
-  for (const save_seq of [undefined, 7])
-    for (const ends of ['stored', 'answered with changed somewhere else after it waited behind a cooldown'])
+  const LEFT = 'answered with changed somewhere else after it waited behind a cooldown while another owner kept the channel to theirs'
+  for (const [save_seq, endings] of [[undefined, ['stored']], [7, ['stored', LEFT]]] as [number | undefined, string[]][])
+    for (const ends of endings)
       test(`the line of a lost repeat goes, and is not told when settings are closed, once a list she saves after opening the channel again is ${ends}${save_seq ? '' : ', without a number'}, saved by ${by}`, async () => {
         await addStillOut(false, save_seq)
         await savesNothing()
@@ -5833,10 +5834,15 @@ for (const by of ['the keys', 'the button']) {
           turns.length = 0
           waits.splice(0, 1)[0]!.go()
           await pass(300)
+          byOther({ roles: ['green'] })
           lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
           slow = null
           await answerAll()
-          assert.equal((turns as { seen?: number }[]).at(-1)?.seen, save_seq)
+          assert.equal((turns as { seen?: number }[]).at(-1)?.seen, 7)
+          numbered(9)
+          heard({ what: 'seers' })
+          await pass(300)
+          assert.deepEqual([rolesKept(), allLit()], [['green'], only('green')])
         }
         await pass(1000)
         lost = null
