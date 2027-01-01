@@ -16719,6 +16719,51 @@ test('channel window: a rename left unwritten is not told when a newer one in se
   assert.equal(toldNow(), before)
 })
 
+for (const field of ['about', 'name'] as const)
+  for (const byKey of [false, true])
+    test(`channel window: ${field === 'about' ? 'an about' : 'a name'} with letters taken away again after another owner's change was heard follows that change and is not sent${byKey ? ', saved by key' : ''}`, async () => {
+      room = counted({ about: 'old' })
+      await arrive('/groups/slop')
+      await press('channel-edit-one')
+      const [old, his, what] = field === 'about' ? ['old', { about: 'theirs' }, 'channel_about'] : ['one', { name: 'garden' }, 'channel_renamed']
+      type(`channel-edit-${field}`, `${old}s`)
+      room = counted({ about: 'old', ...his, save_seq: 12 } as never)
+      heard({ what, channel: 'one', ...his, uid: 'one', seq: 12 } as never)
+      await settle()
+      assert.equal(propsAt(`channel-edit-${field}`).value, `${old}s`)
+      type(`channel-edit-${field}`, old)
+      await settle()
+      assert.deepEqual([propsAt(`channel-edit-${field}`).value, propsAt('channel-edit-submit').disabled], [Object.values(his)[0], true])
+      const [other, words] = field === 'about' ? ['name', 'second'] : ['about', 'words']
+      type(`channel-edit-${other}`, words)
+      windowSent()
+      await (byKey ? saveKey() : submit(`channel-edit-${other}`))
+      await pass(1000)
+      assert.deepEqual(windowSent().map(({ name, about }) => ({ name, about })), [{ name: undefined, about: undefined, [other]: words }])
+    })
+
+test("channel window: an about typed back to the old words is sent over another owner's while an about of hers has no answer", async () => {
+  room = counted({ about: 'old' })
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  lost = [PUT_ONE, () => says(502, { error: 'no answer here' })]
+  await submit('channel-edit-about')
+  await pass(12_000)
+  lost = null
+  type('channel-edit-about', 'word')
+  room = counted({ about: 'theirs', save_seq: 12 })
+  heard({ what: 'channel_about', channel: 'one', about: 'theirs', uid: 'one', seq: 12 })
+  await settle()
+  type('channel-edit-about', 'old')
+  await settle()
+  assert.deepEqual([propsAt('channel-edit-about').value, propsAt('channel-edit-submit').disabled], ['old', false])
+  windowSent()
+  await submit('channel-edit-about')
+  await pass(1000)
+  assert.deepEqual(windowSent().map(({ about }) => about), ['old'])
+})
+
 for (const [then, told] of [['left unwritten', /changed somewhere else/], ["without an answer under another owner's rename to the name between", /not saved: no answer here/]] as const)
   for (const byKey of [false, true])
     test(`channel window: a rename ${then} is told when one in settings got no answer and a third there was left unwritten${byKey ? ' by key' : ''}`, async () => {
