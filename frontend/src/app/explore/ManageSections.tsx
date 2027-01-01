@@ -2019,6 +2019,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const kept = stored ? keptIds(roomNow(room), stored) : roles;
       return open.roles.some((id) => kept.includes(id)) ? roles : roles.filter((id) => kept.includes(id));
     };
+    const isBehind = () => seers !== undefined && !carried('seers') && seersChanged(withSeers(open, formRoles(seers.roles), open.roles, unlit));
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
     last.current = null;
@@ -2047,7 +2048,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
-        ).then(() => asks || press.done('seers'), orLeft('seers')),
+        ).then(() => asks || (isBehind() ? press.overtaken('seers') : press.done('seers')), orLeft('seers')),
       cooldown !== undefined &&
         savedInRoom(
           server,
@@ -2101,8 +2102,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       return seers ? withSeers(next, formRoles(seers.roles), open.roles, unlit) : notSent(next);
     };
     inOpen(asStored);
-    last.current = { draft: sent, saved: keptBack.length === 0 };
-    if (!stay) setDraft((now) => (now && sameOpening(now, open) && alikeChannel(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : sent) ? null : now));
+    last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 };
+    if (!stay) setDraft((now) => (now && sameOpening(now, open) && !(seers && seersChanged(now)) && alikeChannel(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : sent) ? null : now));
     if (left.length > 0) showStored(open, left);
   }
 
