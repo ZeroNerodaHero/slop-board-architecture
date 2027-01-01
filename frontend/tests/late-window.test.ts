@@ -18198,6 +18198,46 @@ for (const [how, goes] of GONE)
       assert.deepEqual([stage.shown, isTold ? whats.at(-1) : null], isTold ? [['group-action-error: not saved: not allowed'], '#one visibility'] : [[], null])
     })
 
+for (const [how, goes] of GONE) {
+  const ends = async () => {
+    goes()
+    heard({ what: 'seers' })
+    await pass(1000)
+  }
+  test(`nothing is told when ${how} after the question was answered and the answer stored`, async () => {
+    await askedOverEveryone()
+    await press('channel-role-red')
+    await saveKey()
+    await pass(1000)
+    assert.deepEqual([rolePuts(), inWindow(), keys.save!.dirty], [['one/roles ["red"]'], '', false])
+    await ends()
+    assert.deepEqual(stage.shown, [])
+  })
+  test(`nothing is told when ${how} after another owner answered the question`, async () => {
+    await askedOverEveryone()
+    await elsewhere({ roles: ['blue'], hidden: false })
+    await ends()
+    assert.deepEqual(stage.shown, [])
+  })
+}
+
+for (const [what, starts, stored] of [
+  ['a saved role got no answer', async () => {
+    await openOne()
+    await press('channel-role-red')
+    await saveLost('roles', noLink)
+  }, ['red']],
+  ['a role waits', roleWaits, ['green', 'blue']]
+] as [string, () => Promise<void>, string[]][])
+  test(`nothing is told when one read brings her role on the channel and the loss of the power while ${what}`, async () => {
+    await starts()
+    byOther({ roles: stored })
+    GONE[0]![1]()
+    heard({ what: 'seers' })
+    await pass(1000)
+    assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  })
+
 for (const kept of [[], ['red']])
   test(`the notice names the channel of the list that waits when the hidden channel leaves the room with the power and ${kept.length > 0 ? 'a channel kept to the same role' : 'another channel'} is open by then`, async () => {
     if (kept.length > 0) room = { ...room, roles: room.roles.map((one) => (one.id === 'red' ? { ...one, channels: ['two'] } : one)) } as never
