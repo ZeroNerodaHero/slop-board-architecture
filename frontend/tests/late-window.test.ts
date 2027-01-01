@@ -2883,6 +2883,28 @@ const roleWaits = async () => {
   parts.length = 0
 }
 
+for (const by of ['the keys', 'the button'])
+  for (const how of ['in turn', 'at once'])
+    for (const given of [false, true])
+      test(`a waiting role held back with a name before cancel is ${given ? 'not told once another owner gave it' : 'told as not allowed'} when the form opened again saves another name ${how}, saved by ${by}`, async () => {
+        const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+        await roleWaits()
+        await mayOrder(false)
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await save()
+        await press('channel-cancel')
+        await pass(600)
+        await press('channel-open-one')
+        type('channel-name', 'second')
+        await save()
+        if (given) await elsewhere({ roles: ['green', 'blue'] })
+        if (how === 'at once') breaksOnce()
+        for (let n = 0; n < 4; n += 1) await answerAll()
+        await pass(1000)
+        assert.deepEqual([rolePuts(), puts.at(-1)!.split(' ')[1], inWindow()], [[], '"second"', given ? '' : 'channel visibility not saved: not allowed'])
+      })
+
 const pageNamed = async (name: string, kept: string[]) => {
   room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: kept.includes(one.id) ? [name] : [] })) as never }
   await elsewhere({})
