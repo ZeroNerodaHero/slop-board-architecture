@@ -12791,6 +12791,45 @@ for (const broke of [true, false])
         assert.deepEqual([windowSent().map(({ name }) => name), inWindow()], [['news'], ''])
       })
 
+for (const later of ['was refused', 'was refused, typed again once the first one is stored', 'was never sent'] as const)
+  for (const broke of [true, false])
+    for (const byKey of [false, true])
+      test(`settings: a name typed again${broke ? ', its first save sent at once,' : ''} follows another owner's rename when her later rename ${later}, and only the cooldown is sent${byKey ? ', by key' : ''}`, async () => {
+        await openOne()
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await saveKey()
+        if (broke) {
+          lost = [/^PUT /, () => {
+            lost = null
+            throw new TypeError('Failed to fetch')
+          }]
+          waits.splice(0)[0]!.go()
+          await pass(500)
+        }
+        type('channel-name', 'second')
+        await saveKey()
+        if (later !== 'was refused, typed again once the first one is stored') type('channel-name', 'news')
+        if (later === 'was never sent') await saveKey()
+        await heardRenamed('one', 'news')
+        waits.splice(0, 1)[0]!.go()
+        await pass(500)
+        if (later === 'was refused, typed again once the first one is stored') type('channel-name', 'news')
+        slow = null
+        if (later !== 'was never sent') lost = [/^PUT /, () => says(409, { error: 'name taken' })]
+        waits.splice(0).forEach((one) => one.go())
+        await pass(1000)
+        lost = null
+        assert.deepEqual([windowSent().some(({ name }) => name === 'second'), propsAt('channel-name').value, keys.save!.dirty], [later !== 'was never sent', 'news', false])
+        await press('channel-cooldown-30')
+        await heardRenamed('news', 'pond')
+        assert.equal(propsAt('channel-name').value, 'pond')
+        puts.length = 0
+        await (byKey ? saveKey() : submit('channel-name'))
+        await pass(1000)
+        assert.deepEqual([puts, has('channel-name')], [['pond/cooldown 30'], byKey])
+      })
+
 const AFTER_ITS_SAVE: [string, string, () => Promise<void>][] = [
   ['stored by the keys', 'news', () => keyedName('news')],
   ['refused', 'one', () => keyedName('news', true)],
@@ -16371,9 +16410,11 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await goAll(waits.splice(0, 1), 300)
         lost = null
         assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['one'])
+        assert.equal(inWindow(), isCarried ? `channel cooldown not saved: ${OUT_OF_RANGE}` : '')
         await press('channel-cancel')
+        assert.equal(inWindow(), isCarried ? `#one cooldown not saved: ${OUT_OF_RANGE}` : '')
         await press('channel-open-one')
-        assert.deepEqual(lit('cooldown-0', 'cooldown-300'), [false, true])
+        assert.deepEqual([lit('cooldown-0', 'cooldown-300'), inWindow()], [[false, true], `channel cooldown not saved: ${OUT_OF_RANGE}`])
         await answeredInOrder()
         await pass(1500)
         assert.deepEqual([lit('cooldown-0', 'cooldown-300'), keys.save!.dirty, inWindow()], [[false, true], true, `channel cooldown not saved: ${OUT_OF_RANGE}`])
@@ -16383,6 +16424,31 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await pass(1000)
         assert.deepEqual([puts.slice(n), inWindow(), has('channel-name')], [[`news/cooldown ${then === 'picks another one' ? 60 : 300}`], '', by === 'the keys'])
       })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const end of ['does not come again when the name is stored', 'comes again only with that of the name when it is refused'] as const)
+    test(`settings: the reason of a cooldown out of range that she closed in its notice while the name was out ${end}, saved by ${by}`, async () => {
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-300')
+      type('channel-name', 'news')
+      await save()
+      lost = [/cooldown$/, () => says(400, { error: OUT_OF_RANGE })]
+      await goAll(waits.splice(0, 1), 300)
+      lost = null
+      await press('channel-cancel')
+      scrolled = true
+      formLineAt = 900
+      await press('channel-open-one')
+      assert.deepEqual(stage.shown, [`group-manage-notice: not saved: ${OUT_OF_RANGE}`])
+      closeNotice()
+      assert.deepEqual(stage.shown, [])
+      if (end.endsWith('refused')) lost = [/one$/, () => says(409, { error: 'name taken' })]
+      await answeredInOrder()
+      lost = null
+      await pass(1500)
+      assert.deepEqual([stage.shown, inWindow()], end.endsWith('stored') ? [[], `channel cooldown not saved: ${OUT_OF_RANGE}`] : [[`group-manage-notice: not saved: ${OUT_OF_RANGE}, name taken`], `channel cooldown and name not saved: ${OUT_OF_RANGE}, name taken`])
+    })
 
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
   for (const mode of ['in turn', 'at once'] as const)
@@ -23423,3 +23489,37 @@ for (const by of ['the button', 'the keys'])
     await pass(600)
     assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['one/roles ["red"]'], by === 'the keys', ''])
   })
+
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the button', 'the keys'])
+    for (const [what, second] of [['name', null], ['cooldown behind a name', () => press('channel-cooldown-15')]] as const)
+      for (const power of [true, false])
+        test(`a role taken off a hidden channel and saved with a ${what} is ${power ? 'told as not allowed when the channel leaves her page with the power' : 'not told when the channel is deleted'} after cancel, ${how}, saved by ${by}`, async () => {
+          const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+          byOther({ hidden: true })
+          await openOne()
+          await press('channel-role-red')
+          await saveKey()
+          await elsewhere({ roles: ['red'], hidden: false })
+          await press('channel-role-red')
+          puts.length = 0
+          slow = /^PUT /
+          type('channel-name', 'news')
+          await save()
+          if (second) {
+            await second()
+            await save()
+          }
+          await press('channel-cancel')
+          if (power) GONE[1]![1]()
+          else room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+          heard({ what: 'seers' })
+          await pass(300)
+          if (how === 'at once') breaksOnce()
+          for (let n = 0; n < 4 && waits.length > 0; n += 1) {
+            await answerAll()
+            await pass(300)
+          }
+          assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', power ? ['group-action-error: not saved: not allowed'] : []])
+          if (power) assert.match(String(whats.at(-1)), /^#(one|news) visibility$/)
+        })
