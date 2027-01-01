@@ -41,6 +41,8 @@ const pairKey = (face: Face, pair: string) => `${pair} ${face.join(' ')}`;
 
 const pairsOf = (word: string) => Array.from(word.matchAll(PAIR), ([, pair]) => pair!);
 
+export const pairsIn = (text: string): string[] => [...new Set(runsIn(text).flatMap(([run]) => pairsOf(run)))];
+
 function askFaces(asked: ReadonlyMap<string, { face: Face; pair: string }>): void {
   if (asked.size === 0) return;
   const probe = document.createElement('div');
