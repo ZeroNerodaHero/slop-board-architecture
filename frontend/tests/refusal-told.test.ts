@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test'
 
 import './alias.ts'
 
-const { errorText, lineInSight, NOTHING_TOLD, noticeClosed, noticeOf, readable, withError, withUnsaved } = await import('../src/infra/refusal-told.ts')
+const { errorText, lineInSight, NOTHING_TOLD, noticeClosed, noticeOf, readable, withError, withoutUnsaved, withUnsaved } = await import('../src/infra/refusal-told.ts')
 
 const about = { whats: ['about'], whys: ['not allowed'], alone: true }
 const title = { whats: ['tab title'], whys: ['server trouble'], alone: true }
@@ -117,4 +117,29 @@ test('the notice of a press says what was not done and why, and nothing without 
 
 test('a press that says itself what was not done is not named twice', () => {
   assert.equal(errorText({ what: 'not saved', why: 'not lifted: no answer' }), 'not lifted: no answer')
+})
+
+const ASKS = { whats: ['channel visibility'], whys: ['pick everyone or a role'], alone: false }
+const TAKEN = { whats: ['channel name'], whys: ['name taken'], alone: false }
+
+test('a question that ends leaves the line, and only its own part of it', () => {
+  const line = withUnsaved(NOTHING_TOLD, ASKS, true)
+  assert.equal(withoutUnsaved(line, ASKS, false).line.unsaved, null)
+  assert.deepEqual(withoutUnsaved(withUnsaved(line, TAKEN, true), ASKS, false).line.unsaved, TAKEN)
+  assert.deepEqual(withoutUnsaved(withUnsaved(NOTHING_TOLD, TAKEN, true), ASKS, false).line.unsaved, TAKEN)
+})
+
+for (const phone of [false, true])
+  test(`a question that ends while its notice is up keeps the words of the notice, and is gone after ok${phone ? ', on a phone' : ''}`, () => {
+    const up = withoutUnsaved(withUnsaved(NOTHING_TOLD, ASKS, false), ASKS, phone)
+    assert.deepEqual(noticeOf(up, phone).unsaved, ASKS)
+    const closed = noticeClosed(withError(up, BROKE, false), 'unsaved', phone)
+    assert.equal(closed.line.unsaved, null)
+    assert.deepEqual(closed.line.error, BROKE)
+  })
+
+test('what is told after a question ended while its notice is up does not carry the question', () => {
+  const next = { ...ASKS, whys: ['not allowed'] }
+  const up = withoutUnsaved(withUnsaved(NOTHING_TOLD, ASKS, true), ASKS, true)
+  assert.deepEqual(noticeOf(withUnsaved(up, next, true), true).unsaved, next)
 })

@@ -141,6 +141,7 @@ import {
   tellEnd,
   tellPageError,
   withError,
+  withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
 import { namedByChannel, namesOf, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
@@ -2254,6 +2255,7 @@ function ManageDialog({
 
   const tell: Tell = (next) => {
     if (next === null) return hush();
+    if (next.over) return setTold((now) => withoutUnsaved(now, next, phone));
     if (!here.current) return onUnsaved(namedByChannel(next));
     const inSight = lineInSight(line.current);
     const alone = next.alone && shownTab.current === tab;
