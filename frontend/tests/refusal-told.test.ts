@@ -275,3 +275,16 @@ for (const [what, before] of [
     const still = told.inPlace(withError(before, late, MUSIC, true), MUSIC)
     assert.deepEqual([still.form, still.errorInForm, still.quiet], [before.form, before.errorInForm, false])
   })
+
+test('two questions of two channels that end while their notice is up both go after ok', () => {
+  const [music, garden] = ['music', 'garden'].map((key) => ({ ...ASKS, of: { [key]: `#${key}` } }))
+  const up = [music!, garden!].reduce((now, one) => withUnsaved(now, one, false), NOTHING_TOLD)
+  const ended = [music!, garden!].reduce((now, one) => withoutUnsaved(now, one, false), up)
+  assert.deepEqual(noticeOf(ended, false).unsaved, noticeOf(up, false).unsaved)
+  assert.equal(noticeClosed(ended, 'unsaved', false).line.unsaved, null)
+  const one = noticeClosed([garden!, garden!].reduce((now, each) => withoutUnsaved(now, each, false), up), 'unsaved', false)
+  assert.deepEqual(one.line.unsaved?.of, music!.of)
+  const refused = { ...TAKEN, of: garden!.of }
+  const next = noticeClosed(withUnsaved(ended, refused, false), 'unsaved', false)
+  assert.deepEqual([next.line.unsaved?.whats, next.line.unsaved?.of], [refused.whats, refused.of])
+})
