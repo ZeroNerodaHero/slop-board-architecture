@@ -18562,3 +18562,15 @@ for (const [over, starts] of QUESTIONS) {
     assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], false, KEEPS])
   })
 }
+
+for (const opened of [false, true])
+  test(`a form with everyone pressed as the answer over everyone stays open and follows when another owner renames the channel, with no role of hers in doubt${opened ? ', heard after he opened it again' : ''}`, async () => {
+    await askedWithNoWord()
+    await press('channel-seers-everyone')
+    if (opened) await elsewhere({ roles: [], hidden: false })
+    await renamedTo('theirs')
+    assert.deepEqual([has('channel-name') && propsAt('channel-name').value, has('channel-name') && lit('seers-everyone', 'role-red')], ['theirs', [true, false]])
+    await submit('channel-name')
+    await pass(300)
+    assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
+  })
