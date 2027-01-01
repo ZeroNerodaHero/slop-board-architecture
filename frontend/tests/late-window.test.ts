@@ -10593,6 +10593,135 @@ for (const ends of ['is stored', 'gets no answer', 'is refused'] as const)
     assert.equal(/channel visibility not saved/.test(JSON.stringify([stage.shown, inWindow()])), ends !== 'is stored')
   })
 
+const everyoneThen = async (...saves: (() => Promise<void>)[]) => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-seers-everyone')
+  for (const save of saves) {
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await save()
+  }
+}
+const firstBreaks = async (breaks: boolean) => {
+  if (breaks) breaksOnce()
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  byOther({ roles: [] })
+}
+for (const atOnce of [false, true]) {
+  const how = atOnce ? 'at once' : 'in turn'
+  test(`settings: a role saved in the second of three openings is sent when everyone came before it and a name after it, ${how}`, async () => {
+    await everyoneThen(() => pickAndSave('channel-seers-everyone', 'channel-role-red'), () => nameAndSave('news'))
+    await firstBreaks(atOnce)
+    await answeredInOrder()
+    await pass(1000)
+    assert.deepEqual([rolePuts().at(-1), puts.filter((put) => put === 'one "news"').length, has('channel-name'), stage.shown, inWindow()], ['one/roles ["red"]', 1, false, [], ''])
+  })
+
+  test(`settings: everyone and then two roles behind an everyone from before cancel keeps the channel to both, ${how}`, async () => {
+    await everyoneThen(() => pickAndSave('channel-seers-everyone', 'channel-role-red', 'channel-role-blue'))
+    await firstBreaks(atOnce)
+    await answeredInOrder()
+    await pass(1000)
+    assert.deepEqual([rolePuts().at(-1), parts.at(-1)?.add ?? ['red', 'blue'], has('channel-name'), inWindow()], ['one/roles ["red","blue"]', ['red', 'blue'], false, ''])
+  })
+
+  for (const [what, change, line] of [['name', () => type('channel-name', 'news'), 'channel name not saved: name taken'], ['cooldown', () => press('channel-cooldown-15'), 'channel cooldown not saved: name taken']] as const)
+    test(`settings: a ${what} of a cancelled form that is refused is told when the form opened again saved everyone and then a role, ${how}`, async () => {
+      byOther({ roles: ['red'] })
+      await openOne()
+      slow = /^PUT /
+      await change()
+      await pickAndSave('channel-seers-everyone')
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await pickAndSave('channel-seers-everyone', 'channel-role-red')
+      await firstBreaks(atOnce)
+      byOther({ roles: ['red'] })
+      lost = [/\/(one|cooldown)$/, () => says(403, { error: 'name taken' })]
+      await answeredInOrder()
+      await pass(1000)
+      lost = null
+      assert.deepEqual([rolePuts().at(-1), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow()], ['one/roles ["red"]', [false, true], line])
+    })
+}
+
+test('settings: a role saved after everyone is the one thing sent when the page is closed', async () => {
+  await everyoneThen(() => pickAndSave('channel-seers-everyone', 'channel-role-red'))
+  const before = waits.length
+  globalThis.dispatchEvent(new Event('pagehide'))
+  await pass(300)
+  const sent = waits.splice(before)
+  waits = []
+  await goAll(sent)
+  slow = null
+  assert.deepEqual([sent.length, rolePuts()], [1, ['one/roles ["red"]']])
+})
+
+test('settings: a cooldown picked while the saves before it are sent at once keeps its own later number, and the older one is not sent after it', async () => {
+  await everyoneThen(() => pickAndSave('channel-seers-everyone', 'channel-role-red', 'channel-cooldown-15'))
+  turns.length = 0
+  breaksOnce()
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  await pickAndSave('channel-cooldown-30')
+  byOther({ roles: ['red'] })
+  await answeredInOrder()
+  await pass(1000)
+  const sent = turns.map((turn) => (turn as { n: number }).n)
+  assert.deepEqual([puts.filter((put) => put.startsWith('one/cooldown')), sent.at(-1)! > sent.at(-2)!, has('channel-name'), inWindow()], [['one/cooldown 15', 'one/cooldown 30'], true, false, ''])
+})
+
+test('settings: a role saved after everyone is sent although the form is cancelled and everyone got no answer', async () => {
+  await everyoneThen(() => pickAndSave('channel-seers-everyone', 'channel-role-red'))
+  await press('channel-cancel')
+  await firstBreaks(true)
+  lost = [/\/roles$/, () => (puts.at(-1) === 'one/roles []' ? says(502, { error: 'no answer here' }) : says(200, { channel: 'one', roles: ['red'] }))]
+  await answeredInOrder()
+  await pass(1000)
+  lost = null
+  assert.deepEqual([rolePuts().at(-1), stage.shown, inWindow()], ['one/roles ["red"]', [], ''])
+})
+
+test('settings: a role taken off without an answer is still told while it is there, when it was given without an answer in the same form', async () => {
+  withThree({ roles: ['red'] })
+  await openOne()
+  lost = [/\/roles$/, noLink]
+  await press('channel-role-blue')
+  await saveKey()
+  await pass(20_000)
+  await elsewhere({ roles: ['red', 'blue'] })
+  await press('channel-role-blue')
+  await saveKey()
+  await pass(20_000)
+  lost = null
+  slow = /^PUT /
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-cooldown-15')
+  await saveKey()
+  for (const id of ['red', 'blue', 'green']) if (lit(`role-${id}`)[0]) await press(`channel-role-${id}`)
+  await elsewhere({ roles: [], hidden: true })
+  await saveKey()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-cooldown-60')
+  await saveKey()
+  waits.splice(0, 1)[0]!.go()
+  await pass(300)
+  await elsewhere({ roles: ['red', 'blue'], hidden: false })
+  await press('channel-cancel')
+  await press('channel-open-one')
+  for (let i = 0; i < 2; i += 1) await press('channel-role-green')
+  await nameAndSave('news')
+  byOther({ cooldown: 60 })
+  await answerAll()
+  await pass(1000)
+  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: could not reach the server', false])
+})
+
 test('settings: a role on its way taken back in a hidden channel opened again does not open it to everyone', async () => {
   byOther({ hidden: true })
   await openedAgain()
