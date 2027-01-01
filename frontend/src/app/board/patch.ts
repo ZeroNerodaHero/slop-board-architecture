@@ -111,7 +111,7 @@ export function feedPostOf(post: Post, at: Pick<FeedPost, 'board' | 'slug' | 'su
   return { ...rest, ...at, ...state, postId: id, kind: op ? 'thread' : 'reply', text: [...text].slice(0, FEED_CHARS).join('') }
 }
 
-export function dropFeedPost(data: GetFeedResponse | undefined, postId: number): GetFeedResponse | undefined {
+export function dropFeedPost<T extends GetFeedResponse>(data: T | undefined, postId: number): T | undefined {
   return data && { ...data, posts: data.posts.filter((post) => post.postId !== postId) }
 }
 

@@ -652,6 +652,13 @@ Auth none. Rate 60 per minute per IP. The latest 40 posts across boards that are
 }
 ```
 
+`?with=pictures` gives the newest 18 posts with an image or a video instead, newest first, and `media`: `{ images, videos, bytes, upTo }`. Images and videos that are nsfw, graphic or in `media_removed` are left out of both.
+
+- `media` counts what is attached to posts on boards that are not archived, archived threads included. The same file (`sha256`) in two posts counts once. A video's still counts only with its bytes, the picture of a link card not at all. Nothing outside the boards is read into it.
+- `bytes` is null until at least 90% of the images have a size (`chat_images.bytes`), then the sum of the known ones.
+- `upTo` is the newest post id at the count, so a page can add what came later.
+- The count is one query (`totals_sql`), kept for 60 seconds in each api (`TotalsCache`). A failed count is tried again after the same 60 seconds. With 100,000 images it takes about half a second.
+
 `kind` is `thread` for the opening post and `reply` otherwise. `reply` is the target post, cut at 120 characters, or null. This is the thread context the feed card needs: board, slug, subject, the images, and the reply target. An account post adds the same public `author` object as a thread post. An anon post has no `author` key.
 
 ### Websocket

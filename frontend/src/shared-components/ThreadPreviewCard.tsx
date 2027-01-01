@@ -15,7 +15,7 @@ import { previewBound } from '@/shared-components/text-bound';
 import { TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-const SIDES = { below: ['bottom', 'right', 'left'], beside: ['right', 'top', 'bottom'] } satisfies Record<string, TooltipAt[]>;
+const SIDES = { below: ['bottom', 'right', 'left'], beside: ['right', 'top', 'bottom'], above: ['top', 'bottom', 'right'] } satisfies Record<string, TooltipAt[]>;
 const LINES = 5;
 const ACTION_H = 45;
 
@@ -41,8 +41,9 @@ function drawnPicture(tile: HTMLElement, src: string | undefined): HTMLImageElem
 
 function roomAt(tile: HTMLElement, place: Place, extra: number): Room {
   const { clientWidth, clientHeight } = document.documentElement;
-  const { right = 0, bottom = 0 } = tile.firstElementChild?.getBoundingClientRect() ?? {};
+  const { right = 0, top: start = 0, bottom = 0 } = tile.firstElementChild?.getBoundingClientRect() ?? {};
   if (place === 'beside') return { width: cardWidth(clientWidth - TIP_EDGE - TIP_GAP - right), maxHeight: clientHeight - 2 * TIP_EDGE };
+  if (place === 'above') return { width: CARD_W, maxHeight: Math.max(start - TIP_GAP - TIP_EDGE, clientHeight - TIP_EDGE - TIP_GAP - bottom) };
   const top = tile.closest('[data-tip-clip]')?.getBoundingClientRect().top ?? 0;
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const under = clientHeight - TIP_EDGE - bottom - TIP_GAP;

@@ -6,8 +6,8 @@ import { type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { KeptImage } from '@/shared-components/KeptImage'
 import { cn } from '@/utils/cn'
 
-const MARK = { sm: 'h-6 w-6', md: 'h-9 w-9' } as const
-const ICON = { sm: 14, md: 20 } as const
+const MARK = { xs: 'h-4 w-4', sm: 'h-6 w-6', md: 'h-9 w-9' } as const
+const ICON = { xs: 10, sm: 14, md: 20 } as const
 
 export type LeadMark = keyof typeof MARK
 

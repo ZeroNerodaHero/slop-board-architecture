@@ -279,6 +279,29 @@
       ]
     },
     {
+      "id": "home-gallery",
+      "group": "home",
+      "name": "newest images and videos",
+      "what": "Shows the six newest images and videos from the boards as small pictures, and how many there are in all.",
+      "where": "home page on a computer, right end of the \"new posts\" title",
+      "link": "https://nodentity.xyz/",
+      "date": "2026-12-31",
+      "pr": 2995,
+      "how": [
+        "Left of the pictures are the totals: images, videos and their size. They count posts on the boards only, never private messages or groups.",
+        "The size shows once nearly all images have a known size.",
+        "Press a picture to go to its post. Rest the mouse on one to see the post over it.",
+        "A new one comes in by itself. In a narrow window there are fewer pictures, or only the totals."
+      ],
+      "also": [
+        "gallery",
+        "new pictures",
+        "latest images",
+        "media totals",
+        "storage used"
+      ]
+    },
+    {
       "id": "phone-new-posts",
       "group": "home",
       "name": "new posts on the phone boards tab",

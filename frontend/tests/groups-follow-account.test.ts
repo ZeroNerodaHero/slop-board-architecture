@@ -68,6 +68,7 @@ Object.assign(globalThis, {
   Element: class {},
   MutationObserver: Watcher,
   ResizeObserver: Watcher,
+  getComputedStyle: () => ({ fontSize: '16px' }),
   IntersectionObserver: Watcher,
   matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
   addEventListener: nothing,

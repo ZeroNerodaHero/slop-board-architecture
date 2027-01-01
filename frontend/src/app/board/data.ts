@@ -6,12 +6,12 @@ import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, putCard, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
 import { boardKeys } from '@/app/board/keys'
-import { boardsCopy, feedCopy, patchLastCards } from '@/app/board/last-lists'
+import { boardsCopy, feedCopy, galleryCopy, patchLastCards } from '@/app/board/last-lists'
 import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import type { GetAsksResponse } from '@/contracts/ask'
 import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
-import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
+import { getFeed, type GetFeedResponse, getGallery, type GetGalleryResponse } from '@/contracts/get-feed'
 import { getMine, getThread, type GetThreadResponse, hidePostCard, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, CardPart, FeedPost, Post, ThreadCard } from '@/contracts/model'
@@ -230,6 +230,11 @@ export function loadFeed(waiting = 0): Promise<GetFeedResponse> {
     return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
   }
   return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data, waiting)
+}
+
+export async function loadGallery(): Promise<GetGalleryResponse> {
+  const data = await afterWords(boardKeys.gallery, await getGallery(loadOptions(boardKeys.gallery)))
+  return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
 }
 
 function newestInFeed(data: GetFeedResponse): number {
@@ -598,6 +603,9 @@ export function removedFrame(frame: ServerFrame): number | null {
   const drop = (data: GetFeedResponse | undefined) => dropFeedPost(data, frame.postId)
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, drop)
   feedCopy.patch(drop)
+  const dropPictures = (data: GetGalleryResponse | undefined) => dropFeedPost(data, frame.postId)
+  queryClient.setQueryData<GetGalleryResponse>(boardKeys.gallery, dropPictures)
+  galleryCopy.patch(dropPictures)
   return frame.postId
 }
 
