@@ -1510,7 +1510,7 @@ interface ChannelDraft {
   stillAdds?: string[];
   aside?: boolean;
   cleared?: number;
-  savedAll?: boolean;
+  savedAll?: number;
   tapped?: boolean;
   sentOver?: string[];
   instead?: Instead;
@@ -1527,6 +1527,10 @@ interface ChannelDraft {
 }
 
 let openings = 0;
+
+let timesSavedAll = 0;
+
+const everyoneSaved = (): number => (timesSavedAll += 1);
 
 const opened = (): number => (openings += 1);
 
@@ -1756,6 +1760,7 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     cleared: same ? undefined : now.cleared,
     tapped: undefined,
     sentOver: undefined,
+    savedAll: sent.length === 0 ? undefined : now.savedAll,
     was: { ...now.was, roles: hidden ? [] : sent, hidden, theirs: false },
     tried: { ...now.tried, seers: [] }
   };
@@ -2733,8 +2738,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (open.gone && !tellsGone) setDraft((now) => now && { ...now, gone: undefined });
     if (!tellsGone) held.gone = undefined;
     if (open.picked?.seers === true && seersPicked(open) === 'everyone') {
-      setDraft((now) => now && { ...now, savedAll: true });
-      held.savedAll = true;
+      const savedAll = everyoneSaved();
+      setDraft((now) => now && { ...now, savedAll });
+      held.savedAll = savedAll;
     }
     const same = sameAccount();
     typedAt.current = caretNow();
@@ -2962,7 +2968,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   function noteRefusal(press: ChannelDraft, field: ChannelField, err: unknown) {
-    if (refusedForSure(err) && !leftUnwritten(err)) refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
+    if (!refusedForSure(err) || leftUnwritten(err)) return;
+    refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
+    if (field === 'seers' && press.savedAll) inOpening(press)((now) => (now.savedAll === press.savedAll && !now.tried.seers.includes('everyone') ? { ...now, savedAll: undefined } : now));
   }
 
   function noteAnswered(press: ChannelDraft, field: 'cooldown' | 'name', n: number) {
@@ -3680,7 +3688,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                         aria-describedby={isHome ? 'channel-seers-everyone-why' : undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (!isHome) setDraft(pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: false, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room), unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) }));
+                          if (!isHome) setDraft(pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room), unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) }));
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />

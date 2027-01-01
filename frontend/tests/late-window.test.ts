@@ -3205,6 +3205,66 @@ test('a role that waits after a repeat without an answer is taken away when it i
   assert.deepEqual(parts.at(-1), { add: [], remove: ['red'] })
 })
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const [what, change] of [['keeps the channel to another role', { roles: ['green'] }], ['hides the channel', { roles: [], hidden: true }]] as [string, ByOther][])
+    test(`a role pressed after an everyone that was refused is her pick when another owner ${what}, saved by ${by}`, async () => {
+      withThree({ roles: ['blue'] })
+      await openOne()
+      await press('channel-seers-everyone')
+      lost = [/\/roles$/, () => says(403, { error: 'not allowed' })]
+      await saveKey()
+      await pass(1000)
+      lost = null
+      assert.equal(inWindow(), 'channel visibility not saved: not allowed')
+      await press('channel-role-blue')
+      await elsewhere(change)
+      assert.deepEqual([lit('seers-everyone', 'role-blue', 'role-green'), keys.save!.dirty], [[false, true, false], true])
+      parts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([parts, seers.at(-1), inWindow()], [[{ add: ['blue'], remove: change.hidden ? [] : ['green'] }], ['blue'], ''])
+    })
+  test(`a role pressed after everyone was saved twice is her pick once the newer save is stored, also when the older one was refused, saved by ${by}`, async () => {
+    withThree({ roles: ['blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await saveKey()
+    type('channel-name', 'news')
+    await saveKey()
+    await press('channel-role-blue')
+    lost = [/\/roles$/, () => says(403, { error: 'not allowed' })]
+    waits.splice(0, 1)[0]!.go()
+    await pass(300)
+    lost = null
+    for (let n = 0; n < 4; n += 1) await answerAll()
+    slow = null
+    await pass(1000)
+    await pageNamed('news', ['green'])
+    parts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([parts, inWindow()], [[{ add: ['blue'], remove: ['green'] }], ''])
+  })
+  test(`a role another owner gives after an everyone was stored is taken off by the role pressed meanwhile, saved by ${by}`, async () => {
+    withThree({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await saveKey()
+    await press('channel-role-blue')
+    await answerAll()
+    await pass(1000)
+    slow = null
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual(lit('role-blue', 'role-green'), [true, false])
+    await save()
+    await pass(1000)
+    assert.deepEqual(parts.at(-1)!.remove, ['green'])
+  })
+}
+
 const LOST_REPEATS = [
   ['a role put in the place of the one she left', { roles: ['blue', 'red'] }, 2, 'blue', 'green'],
   ['a role beside hers in a hidden channel', { hidden: true }, 3, 'red', 'blue']
