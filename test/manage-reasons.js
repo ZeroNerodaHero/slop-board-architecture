@@ -1821,6 +1821,22 @@ for (const [size, how] of NARROW_ONES)
     const both = await tips(it.page);
     for (const tip of both) insideWindow(tip, LONG_WORDS, 2);
   });
+for (const [size, how] of NARROW_ONES)
+  add(`the powers of a role: ${size}, with a mouse: each label is whole and ends 4 px or more from both edges`, { ...how, owner: true, touch: false }, async (it) => {
+    await it.go(['#manage-tab-roles', '#role-row-r1']);
+    await it.page.locator('#role-perm-filter').waitFor();
+    const near = [];
+    for (const key of Object.keys(NONE)) {
+      const power = `#role-perm-${key}`;
+      await it.page.locator(power).scrollIntoViewIfNeeded();
+      await it.page.locator(power).hover();
+      await it.until(async () => (await tips(it.page, power)).map((tip) => Math.abs(tip.off - 8) < 0.6), [true], `the label of ${key}`);
+      const [tip] = await tips(it.page, power);
+      if (Math.min(tip.left, tip.right) < 3.95) near.push([key, tip.left, tip.right]);
+      else insideWindow(tip, tip.words, tip.lines);
+    }
+    same(near, [], 'the labels that end nearer than 4 px to an edge');
+  });
 const renames = async (it, name, to) => {
   for (const step of [`[data-emote=${name}]`, '#emote-view-rename']) await it.press(step);
   await it.page.locator('#emote-rename-form input').fill(to);

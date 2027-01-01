@@ -198,6 +198,23 @@ const STEPS = [
       await context.close();
     }
   }],
+  ['the label of play stays in a narrow window with large text', async (browser) => {
+    for (const text of [100, 125]) {
+      const { context, page } = await open(browser, '/board/random/hello', { login: false, width: 320 });
+      await page.evaluate((size) => localStorage.setItem('settings.textSize', String(size)), text);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await pickReply(page);
+      await page.click(`${REPLY} button[aria-label="play video"]`);
+      await plays(page, 'blob:');
+      const box = await page.locator('#chat-video-play').evaluate((button) => {
+        const [label, at] = [button.querySelector('[role=tooltip]').getBoundingClientRect(), button.getBoundingClientRect()];
+        return { left: label.left, right: document.documentElement.clientWidth - label.right, off: at.top - label.bottom, over: Math.min(label.right, at.right) - Math.max(label.left, at.left) };
+      });
+      expect(box.left > 3.95 && box.right > 3.95, `text ${text}: the label of play is ${box.left} px from the left edge and ${box.right} px from the right edge`);
+      expect(box.off > 0 && box.over > 20, `text ${text}: the label is not over its button: ${JSON.stringify(box)}`);
+      await context.close();
+    }
+  }],
   ['a clip this browser cannot show says so', async (browser, engine) => {
     for (const clip of [NO_PICTURE, BROKEN]) {
       const { context, page } = await open(browser, '/board/random', { login: false });

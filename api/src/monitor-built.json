@@ -4602,7 +4602,8 @@
       "how": [
         "A label with more words than fit on one line goes on in more lines.",
         "A long name without spaces breaks inside the name only where it does not fit otherwise.",
-        "A label that fits stays on one line."
+        "A label that fits stays on one line.",
+        "The words about a power of a role also keep a small gap to the edge of the screen."
       ],
       "also": [
         "tooltip",

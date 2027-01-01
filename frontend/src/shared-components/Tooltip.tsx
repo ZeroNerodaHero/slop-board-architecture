@@ -111,8 +111,14 @@ function oneLine(tip: HTMLElement) {
 
 function keepInWindow(tip: HTMLElement, vw: number) {
   oneLine(tip);
-  const { whiteSpace, width } = getComputedStyle(tip);
-  if (whiteSpace === 'nowrap' && EDGE + parseFloat(width) > vw) Object.assign(tip.style, LINES, { maxWidth: `${vw - 2 * EDGE}px` });
+  const { whiteSpace, width, maxWidth } = getComputedStyle(tip);
+  const most = vw - 2 * EDGE;
+  if (whiteSpace === 'nowrap') {
+    if (EDGE + parseFloat(width) > vw) Object.assign(tip.style, LINES, { maxWidth: `${most}px` });
+    return false;
+  }
+  if (!(parseFloat(maxWidth) <= most)) tip.style.maxWidth = `${most}px`;
+  return true;
 }
 
 function hostOf(wrapper: HTMLElement): HTMLElement {
@@ -295,7 +301,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       const vw = document.documentElement.clientWidth;
       const vh = document.documentElement.clientHeight;
       const card = beside && asked === undefined;
-      if (!card) keepInWindow(el, vw);
+      const wraps = !card && keepInWindow(el, vw);
       const h = el.offsetHeight;
       if (card) {
         const side = wrapper.current?.closest<HTMLElement>(`[${CARD_SIDE_ATTR}]`) ?? null;
@@ -313,6 +319,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         return;
       }
       const w = el.offsetWidth;
+      const full = wraps ? Math.max(w, el.getBoundingClientRect().width) : w;
       const midX = sides ? box.left : (box.left + box.right - w) / 2;
       const midY = sides ? box.top : (box.top + box.bottom - h) / 2;
       const spot = (side: TooltipAt): [number, number] =>
@@ -333,7 +340,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       el.style.visibility = clip && (box.bottom <= clip.top + 1 || box.top >= clip.bottom - 1) ? 'hidden' : '';
       const top = Math.max(EDGE, Math.min(y, vh - h - EDGE));
       const left = clip && top < clip.top && y >= clip.top && x < clip.right ? clip.right + GAP : x;
-      el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
+      el.style.left = `${Math.max(EDGE, Math.min(left, vw - full - EDGE))}px`;
       el.style.top = `${top}px`;
     };
     place();
