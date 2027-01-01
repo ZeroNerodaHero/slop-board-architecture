@@ -1730,7 +1730,7 @@ const standsAside = (open: ChannelDraft, room: GroupRoom): boolean => !open.pick
 
 function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number): 'send' | 'pick' | null {
   if (isResting(open) && (open.aside || !isWaiting(open, room))) return null;
-  if (isBesideLost(open, item)) return null;
+  if (room.perms.channels && isBesideLost(open, item)) return null;
   const roles = keptIds(room, item);
   const wanted = seersPicked(open);
   if (isLeftBare(open, room, item) || (isDark(open) && item.hidden)) return 'pick';
@@ -3676,7 +3676,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : isRefused(field) || (field === 'seers' && (isHeldBack || (unsure && !orders)))));
     const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
     const keptBack = unsent.filter((field) => !landed.includes(field));
-    const isBarredPick = !orders && keptBack.includes('seers') && open.unpowered === true;
+    const isBarredPick = !orders && keptBack.includes('seers') && (open.unpowered === true || isAnswerLost(open));
     const turnedDown = keptBack.filter(isRefused);
     const isLanded = (field: 'seers' | 'cooldown') => landed.includes(field) && !carried(field);
     const notSent = (next: ChannelDraft): ChannelDraft => (aside || keptBack.includes('seers') ? next : { ...next, forAll: next.forAll && next.roles !== open.roles });
@@ -4106,7 +4106,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isHeldBack = waitsBarred && !isAllHeld(open, live, item);
     const unsent = (['seers', 'cooldown'] as const).filter((field) => (field === 'seers' && waitsBarred ? isHeldBack : !orders && isOwed[field] && !hasLanded(open, field, live, item)));
     const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
-    const isBarredPick = !orders && isUnsent('seers') && open.unpowered === true;
+    const isBarredPick = !orders && isUnsent('seers') && (open.unpowered === true || isAnswerLost(open));
     const isMore = nameOwed(open, live, item, turn.pressed.n) || (!isVoice(item) && cooldownOwed(open, item));
     const unticks = orders && seersOwed(open, live, item, turn.pressed.n) === 'pick' ? ownUntick(open, live, item) : [];
     let beside = orders && isMore && seersOwed(open, live, item, turn.pressed.n) === 'pick' && unticks.length === 0;
