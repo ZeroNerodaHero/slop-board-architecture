@@ -11,9 +11,9 @@ import { PostText } from '@/app/board/quotes'
 import { PHONE_POST_HEAD, PHONE_POST_WORDS, PHONE_SUBJECT, phonePost } from '@/app/board/shapes'
 import { SharePost } from '@/app/board/share-post'
 import { closeThreadSearch, THREAD_SEARCH_OPENER, ThreadSearchBox, useThreadSearch } from '@/app/board/thread-search'
-import type { Author, Board, Post } from '@/contracts/model'
+import type { Author, Board, Post, PostFile } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
-import { isRemoved } from '@/infra/removed-pictures'
+import { isRemoved, useRemoved } from '@/infra/removed-pictures'
 import { pictureSrc } from '@/infra/chat-video'
 import { pictureKey, videoKey } from '@/infra/media-gallery'
 import { Badge } from '@/shared-components/Badge'
@@ -87,6 +87,13 @@ function Poster({ author }: { author?: Author }) {
   )
 }
 
+function FileName({ file }: { file: PostFile }) {
+  const clip = useRemoved(file.src)
+  const poster = useRemoved(file.poster)
+  const removed = clip || poster
+  return <span className={cn('mt-[3px] block truncate font-code text-[9.5px] leading-3 text-textTertiary', removed && 'h-3')}>{!removed && signPieces(file.name)}</span>
+}
+
 function Figure({ post }: { post: Post }) {
   const open = useOpenMedia()
   const entry = rowOf(post)[0]
@@ -108,7 +115,7 @@ function Figure({ post }: { post: Post }) {
       >
         {image ? <MediaBox src={pictureSrc(image.id)} fit="cover" className="h-full w-full" /> : <LeadThumb src={file?.poster ?? (file && isRemoved(file.src) ? file.src : null)} video mark="md" />}
       </button>
-      {file && <span className="mt-[3px] block truncate font-code text-[9.5px] leading-3 text-textTertiary">{signPieces(file.name)}</span>}
+      {file && <FileName file={file} />}
     </span>
   )
 }

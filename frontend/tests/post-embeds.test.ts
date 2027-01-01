@@ -40,6 +40,7 @@ const { setShowEmbeds: show } = await import('../src/infra/atoms/settings-atoms.
 const { postLinks } = await import('../src/app/board/post-format.ts')
 const { embedOf } = await import('../src/shared-components/ChatEmbeds.tsx')
 const { PhonePost } = await import('../src/app/board/phone-thread.tsx')
+const { learnRemoved, takeRemoved } = await import('../src/infra/removed-pictures.ts')
 const { ThreadPreview } = await import('../src/app/board/thread-preview.tsx')
 
 const links = (text: string) => postLinks(text).map((link) => link.href)
@@ -141,6 +142,24 @@ test('only who may delete a post can hide its card', () => {
   const props = { post: post(PAGE, [], { card: CARD }), mine: false, asked: false, lit: false, onReply: nothing, onAsk: async () => undefined, onJump: nothing, onQuote: nothing, known: new Map() }
   assert.doesNotMatch(draw(createElement(PhonePost, props as never)), /data-embed-hide/)
   assert.match(draw(createElement(PhonePost, { ...props, onHideCard: nothing } as never)), /data-embed-hide/)
+})
+
+test('a taken down video has no file name on a phone, every other one keeps it', () => {
+  const clip = (id: string, over: object = {}) => ({ kind: 'video', name: `${id}.mp4`, size: 9, src: `/api/chat-videos/${id}`, videoId: id, poster: `/api/chat-images/${id}`, ...over })
+  const drawn = (file: object) => phone(post('', [], { file }))
+  const line = (html: string) => /<span class="([^"]*text-\[9\.5px\][^"]*)">/.exec(html)?.[1]
+  for (const id of ['live', 'still', 'bare', 'marked', 'other']) assert.match(drawn(clip(id)), new RegExp(`${id}\\.mp4`))
+  const before = line(drawn(clip('live')))
+  takeRemoved(['/api/chat-videos/live', '/api/chat-images/still', '/api/chat-videos/bare'])
+  const marked = { file: clip('marked', { removed: true }) }
+  learnRemoved(JSON.stringify(marked), marked)
+  for (const file of [clip('live'), clip('still'), clip('bare', { poster: undefined }), marked.file]) {
+    const html = drawn(file)
+    assert.ok(!html.includes(file.name), file.name)
+    assert.ok(line(html)?.split(' ').includes('h-3'), 'the line keeps its room')
+  }
+  assert.match(drawn(clip('other')), /other\.mp4/)
+  assert.equal(line(drawn(clip('other'))), before)
 })
 
 test('show embeds turned off takes the card away too', () => {
