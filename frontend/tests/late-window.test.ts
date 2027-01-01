@@ -2058,6 +2058,81 @@ test('a role taken away in the form opened again, sent at once behind an everyon
   assert.deepEqual([puts, parts.at(-1), has('channel-name'), stage.shown], [['one/roles ["blue"]'], undefined, false, []])
 })
 
+for (const beside of ['alone', 'beside a name'])
+  test(`an everyone from before cancel is not sent while the form asks who sees the channel, ${beside}, and the answer is sent`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-seers-everyone')
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await pickAndSave('channel-role-red')
+    await elsewhere({ roles: ['blue'], hidden: false })
+    await press('channel-role-red')
+    if (beside !== 'alone') type('channel-name', 'news')
+    await submit('channel-name')
+    lost = [/^PUT /, () => {
+      lost = null
+      puts.length = 0
+      return noLink()
+    }]
+    await answerAll()
+    assert.deepEqual(puts, beside === 'alone' ? [] : ['one "news"'])
+    assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], [true, [false, false, true]])
+    assert.match(inWindow(), /pick everyone or a role$/)
+    puts.length = 0
+    await pass(500)
+    await press('channel-role-red')
+    await submit('channel-name')
+    assert.deepEqual([puts.map((put) => put.split('/').at(-1)), has('channel-name')], [['roles ["blue","red"]'], false])
+  })
+
+for (const answer of ['everyone', 'role-red'])
+  test(`an everyone from before cancel that never arrived does not open a hidden channel while the form asks, and ${answer} picked then is sent`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-seers-everyone')
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await pickAndSave('channel-role-red')
+    await pickAndSave('channel-role-red')
+    lost = [/^PUT /, () => {
+      lost = null
+      puts.length = 0
+      return noLink()
+    }]
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red')], [[], true, [false, false]])
+    assert.match(inWindow(), /pick everyone or a role$/)
+    await pass(500)
+    await press(answer === 'everyone' ? 'channel-seers-everyone' : 'channel-role-red')
+    await submit('channel-name')
+    assert.deepEqual([puts, has('channel-name')], [[answer === 'everyone' ? 'one/roles []' : 'one/roles ["red"]'], false])
+  })
+
+test('an everyone from before cancel that was held back and had landed is asked about once the page hears it', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-seers-everyone')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await press('channel-cooldown-30')
+  await submit('channel-name')
+  breaksOnce()
+  await answerAll()
+  assert.match(inWindow(), /pick everyone or a role$/)
+  await pass(600)
+  await elsewhere({ roles: [], hidden: false })
+  puts.length = 0
+  await nameAndSave('news')
+  assert.deepEqual([puts.filter((put) => put.includes('/roles')), has('channel-name'), lit('seers-everyone', 'role-red')], [[], true, [true, false]])
+  assert.match(inWindow(), /pick everyone or a role$/)
+})
+
 test('the last role taken away before cancel and deleted meanwhile does not light everyone in the form opened again', async () => {
   byOther({ roles: ['red'] })
   await openOne()
