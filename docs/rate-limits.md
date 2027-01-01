@@ -11,6 +11,15 @@ it the answer is `429` with `Retry-After` (seconds) and `{"error": "...", "retry
 - **Off switch.** `RATE_LIMITS=off` in `.env` turns the route limits off (load tests, seeding).
   `scripts/seed.sh` also clears `rl:route:*`.
 - **Redis down.** Route limits let the request through and log a warning.
+- **Answers on their way at once.** `api/src/open_answers.rs` counts the read answers with a body that are not delivered
+  yet, in each api process by itself: for one address (found as above, a home's `/64` on IPv6) and for all together. An
+  answer weighs its size, at least 64 KB and at most 2 MB, and it counts until the other side has the last byte. One address
+  may have 256 MB on its way and all together 768 MB. Nobody is refused past that: the answer on which nothing has moved for
+  the longest time is ended, as a lost connection is, and a player or a page asks for it again. Measured on 2026-12-31
+  on slow lines, with pictures of 145 KB: a thread of 300 pictures has 14 on their way in one tab and 57 in four, and a page
+  that asks for 400 at once has 250, 36 MB. Requests without
+  `X-Forwarded-For` are not counted, the edge's cache passes the visitor's own address on, and `RATE_LIMITS=off` does not
+  turn this off.
 - **Login passkeys.** `/api/login/passkey*` and `/api/passkeys*` were removed (`shield.md`);
   login is a password or OAuth only, so they have no limits here.
 
