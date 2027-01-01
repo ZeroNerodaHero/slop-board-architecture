@@ -2129,7 +2129,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const [stoodForAll] = useState(() => new WeakSet<string[]>());
   const unanswered = useRef(new Map<string, unknown>());
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
-  const asked = useRef<{ shown: ChannelDraft; at: number; isOther?: boolean } | null>(null);
+  const asked = useRef<{ shown: ChannelDraft; isOther?: boolean } | null>(null);
+  const clickedAt = useRef(0);
   const here = useWindowUp();
   const lineAsks = useRef<number | null>(null);
   const [read] = useState(() => new Set<number>());
@@ -2251,11 +2252,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function persist(stay: boolean) {
     if (!open || !draftItem) return;
-    const { shown: before, at = 0, isOther = false } = asked.current ?? {};
-    const isSecond = before !== undefined && timeNow() - at < DOUBLE_MS && sameOpening(before, open) && seersPicked(before) === seersPicked(open) && before.picked?.seers === open.picked?.seers;
+    const { shown: before, isOther = false } = asked.current ?? {};
+    const isSecond = before !== undefined && timeNow() - clickedAt.current < DOUBLE_MS && sameOpening(before, open) && seersPicked(before) === seersPicked(open) && before.picked?.seers === open.picked?.seers;
     const out = saving?.draft.opening === open.opening ? wantedOf.current.get(open.opening) : undefined;
     const isMore = (nameOwed(open, room, draftItem) && (!out || cleanName(open.name) !== cleanName(out.name))) || (!isVoice(draftItem) && cooldownOwed(open, draftItem) && open.cooldown !== out?.cooldown);
     if (isSecond && (!isMore || (!isOther && alikeChannel(before, open)))) return;
+    clickedAt.current = timeNow();
+    asked.current = null;
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
     const isPick = (open.picked?.seers === 'shown' || isResting(open)) && !isAside && seersOwed(open, room, draftItem) === 'send';
     const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
@@ -2324,8 +2327,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const before = openNow.current;
     setDraft((now) => (now && sameOpening(now, press) ? withKept(now, roomNow(room)) : now));
     const shown = openNow.current;
-    asked.current = shown && before && sameOpening(before, press) && alikeChannel(before, press) ? { shown, at: timeNow() } : null;
-    return asked.current && shown;
+    const isOpen = shown !== null && before !== null && sameOpening(before, press) && seersPicked(before) === seersPicked(press);
+    const isOther = isOpen && !alikeChannel(before, press);
+    asked.current = isOpen ? { shown, isOther } : null;
+    return isOpen && !isOther ? shown : null;
   }
 
   const inRoom = (now: ChannelDraft): ChannelDraft => followed(settledOf(now), roomNow(room));
@@ -2344,7 +2349,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function askedAgain(open: ChannelDraft) {
     const shown = openNow.current;
-    if (shown && asksNow(open)) asked.current = { shown, at: timeNow(), isOther: !alikeChannel(shown, open) };
+    if (shown && asksNow(open)) asked.current = { shown, isOther: !alikeChannel(shown, open) };
   }
 
   function tellQuestion(press: Press, open: ChannelDraft) {

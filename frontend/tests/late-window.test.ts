@@ -13743,3 +13743,63 @@ for (const saves of ['the keys', 'the button'])
     assert.deepEqual([puts, has('channel-name')], [['one/roles []', 'one "news"'], saves === 'the keys'])
     assert.equal(inWindow(), `${saves === 'the keys' ? 'channel' : '#news'} visibility not saved: pick everyone or a role`)
   })
+
+const redTakenBack = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+}
+for (const how of ['in turn', 'at once'])
+  for (const [when, starts] of [['first ask', redTakenBack], ['ask already', () => askedOverEveryone()]] as const)
+    test(`a press on save right after a slow save told the question is the answer, when settings ${when}, ${how}`, async () => {
+      await starts()
+      slow = /^PUT /
+      await nameAndSave('solo')
+      await pass(700)
+      await endsAtOnceOr(how)
+      assert.match(inWindow(), /pick everyone or a role$/)
+      await pass(200)
+      puts.length = 0
+      await submit('channel-name')
+      await pass(20)
+      assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['solo/roles []'], false, ''])
+    })
+
+for (const [what, starts] of [
+  ['saved before cancel and not answered', async () => {
+    await press('channel-role-red')
+    await saveLost('roles', NO_ANSWER[0]![1])
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await submit('channel-name')
+  }],
+  ['that waits behind a cooldown from before cancel', async () => {
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await submit('channel-name')
+    await press('channel-role-red')
+    await submit('channel-name')
+  }]
+] as const)
+  for (const since of [30, 600])
+    test(`a ${since > 500 ? 'press half a second later answers' : 'second click of a double click does not answer'} the first question of a save sent at once, told with red lit for a role ${what}`, async () => {
+      byOther({ hidden: true })
+      await openOne()
+      await starts()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-role-red')
+      await press('channel-role-red')
+      await nameAndSave('solo')
+      await endsAtOnceOr('at once')
+      assert.deepEqual([lit('role-red'), propsAt('channel-cooldown-15')['aria-pressed'], inWindow()], [[true], true, 'channel visibility not saved: pick everyone or a role'])
+      await pass(since)
+      puts.length = 0
+      await submit('channel-name')
+      await pass(50)
+      assert.deepEqual([puts, has('channel-name')], [[], since < 500])
+    })
