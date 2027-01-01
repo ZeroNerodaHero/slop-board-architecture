@@ -14693,6 +14693,43 @@ for (const by of ['the keys', 'the button'] as const) {
       })
 }
 
+for (const by of ['the keys', 'the button'] as const) {
+  const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+  const again = async () => {
+    await press('channel-cancel')
+    await press('channel-open-one')
+  }
+  for (const end of ['holds', 'breaks'] as const)
+    for (const theirs of [true, false])
+      test(`settings: the last role taken off and stored before the question is not on its way in the form opened again, ${theirs ? 'another owner gave it back' : 'the channel is still hidden'}, the connection ${end}, saved by ${by}`, async () => {
+      storing = true
+      byOther({ roles: ['red', 'blue'] })
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-blue')
+      await save()
+      await again()
+      await press('channel-role-red')
+      type('channel-name', 'news')
+      await save()
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      if (theirs) await elsewhere({ roles: ['red'], hidden: false })
+      await again()
+      const shown = lit('role-red')[0]
+      await press('channel-cooldown-30')
+      await save()
+      const before = parts.length
+      if (end === 'breaks') breaksOnce()
+      await answeredInOrder()
+      await pass(1000)
+      assert.deepEqual([shown, parts.slice(before), keptNow(), isHiddenNow()], theirs ? [true, [], ['red'], false] : [false, [], [], true])
+      assert.match(inWindow(), theirs ? /^$/ : /pick everyone or a role$/)
+    })
+}
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
