@@ -136,6 +136,36 @@ const formsKept = async (at) => {
   expect(frames > 10, `only ${frames} frames were drawn`);
   expect(most === 0, `${most} of ${at.blocks.length} texts stand without their fitted width for a frame`);
 };
+const DAY_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|G}', '{2xl|W}', '{xl|W}', '{xl|m}', '{lg|W}'].map((md, j) => ({ ...block(`d${i}x${j}`, 1 + i * 5 + j, 1, 1, 30, md), kind: 'schedule', fill: 'none', font })));
+const daysFollow = (from, to, settings) => async (at) => {
+  const looks = () => at.page.evaluate(() => [...document.querySelectorAll('#about-canvas [data-block] [data-size]')].map((word) => parseFloat(getComputedStyle(word).fontSize)));
+  const unlike = (some, others) => some.filter((px, i) => Math.abs(px - others[i]) > 0.15).length;
+  const told = (sizes) => sizes.map((px) => px.toFixed(1)).join(' ');
+  const opened = async () => {
+    await at.page.goto(`${BASE}/profile/billy`, { waitUntil: 'load' });
+    await at.page.locator('#about-edit:not([disabled])').click();
+    await at.still();
+    return looks();
+  };
+  await at.page.waitForLoadState('networkidle');
+  await at.page.evaluate((size) => localStorage.setItem('settings.textSize', size), `${from}`);
+  const before = await opened();
+  if (settings) {
+    await at.page.locator('#about-settings').click();
+    await at.page.locator('#about-settings-close').waitFor();
+  }
+  const other = await at.context.newPage();
+  await other.goto(`${BASE}/profile/billy`);
+  await other.evaluate((size) => localStorage.setItem('settings.textSize', size), `${to}`);
+  await other.close();
+  await until(async () => (await at.page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) === (16 * to) / 100, 'the text changes its size');
+  await at.still();
+  const now = await looks();
+  const fresh = await opened();
+  expect([before, now, fresh].every(({ length }) => length === DAY_WORDS.length), `${before.length}, ${now.length} and ${fresh.length} of ${DAY_WORDS.length} words are drawn`);
+  expect(unlike(before, fresh) > 5, `the words are the same at both sizes: ${told(fresh)}`);
+  expect(unlike(now, fresh) === 0, `the words stay ${told(now)}, an editor opened anew has ${told(fresh)}`);
+};
 const FONT_MS = 4000;
 const WIDTHS = [800, 1280, 1920];
 const firstSaved = {};
@@ -650,6 +680,27 @@ const CASES = {
     cols: 32,
     blocks: Array.from({ length: 12 }, (_, i) => block(`m${i}`, 1 + i, 1, 1, 8, '# W\n'.repeat(2475))),
     run: formsKept
+  },
+  'narrow days while the text gets smaller': {
+    on: 'desktop',
+    width: 768,
+    cols: 32,
+    blocks: DAY_WORDS,
+    run: daysFollow(125, 100, false)
+  },
+  'narrow days while the text gets larger': {
+    on: 'desktop',
+    width: 768,
+    cols: 32,
+    blocks: DAY_WORDS,
+    run: daysFollow(100, 125, false)
+  },
+  'narrow days behind the settings while the text gets smaller': {
+    on: 'desktop',
+    width: 768,
+    cols: 32,
+    blocks: DAY_WORDS,
+    run: daysFollow(125, 100, true)
   },
   'larger text behind the settings': {
     on: 'desktop',

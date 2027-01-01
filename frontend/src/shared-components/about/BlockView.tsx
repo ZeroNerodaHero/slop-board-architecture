@@ -1169,6 +1169,7 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
     fit();
     const sized = new ResizeObserver(fit);
     for (const one of [block, view, ...inset]) sized.observe(one);
+    const unsized = store.sub(textSizeAtom, fit);
     const stop = onFontArrives(() => {
       if (!view.querySelector('blockquote') || view.clientWidth > ROOMY * sizeOf(document.documentElement)) return;
       scanned.clear();
@@ -1176,6 +1177,7 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
     });
     return () => {
       sized.disconnect();
+      unsized();
       stop();
     };
   }, [panel, html]);
