@@ -8673,6 +8673,37 @@ for (const byKey of [false, true]) {
     })
 }
 
+const OWED_LOST: [string, () => Response][] = [
+  ['a 500', () => says(500, { error: 'broke' })],
+  ['a 502', () => says(502, { error: 'no answer here' })],
+  ['a lost link', noLink],
+  ['a 429', () => says(429, { error: 'slow down' })]
+]
+for (const [lostBy, answer] of OWED_LOST)
+  for (const beside of [false, true])
+    test(`channel window: a name sent only because an older rename may still land is not counted as stored after ${lostBy}${beside ? ', an about beside it' : ''}`, async () => {
+      await nameLate()
+      await pressAgain('name', 'second')
+      await shutOne(SHUT.edit)
+      const [first] = waits.splice(0)
+      slow = null
+      first!.go()
+      await pass(500)
+      await heardRenamed('one', 'news')
+      await press('channel-edit-news')
+      type('channel-edit-name', 'news')
+      if (beside) type('channel-edit-about', 'words')
+      lost = [/^PUT /, answer]
+      await submit('channel-edit-name')
+      await pass(12_000)
+      lost = null
+      assert.deepEqual([has(SHUT.edit), stage.shown.length, propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], [true, 1, 'news', false])
+      windowSent()
+      await submit('channel-edit-name')
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), has(SHUT.edit)], [['news'], false])
+    })
+
 test('channel window: the name the page shows is not sent once the older rename was refused', async () => {
   await nameLate()
   await pressAgain('name', 'second')

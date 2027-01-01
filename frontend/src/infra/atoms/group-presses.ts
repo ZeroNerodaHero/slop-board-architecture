@@ -6,7 +6,7 @@ import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } fro
 import { pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { foundStored, storedSince, unlessCut, unlessOvertaken } from '@/infra/own-saves';
+import { foundStored, mayStillLand, storedSince, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
@@ -275,9 +275,12 @@ export const presses = {
     const saved = (room: GroupRoom) => (lacks(own(room), edit, lastWords()).length === 0 && own(room)) || null;
     const savedOrNot = (room: GroupRoom) => {
       const last = lastWords();
-      missing = lacks(own(room), edit, last);
+      const lacking = lacks(own(room), edit, last);
+      const doubted = last.filter((field) => turn && !lacking.includes(field) && edit[field] === was[field] && mayStillLand(at, field, edit[field]!, turn.pressed.n));
+      missing = [...lacking, ...doubted];
       if (turn) for (const field of last) if (!missing.includes(field)) foundStored(at, field, turn.pressed.n);
-      if (missing.length > 0) orUnknown(lacks(own(room), was, last).length < last.length);
+      if (lacking.length > 0) orUnknown(lacks(own(room), was, last).length < last.length);
+      else orUnknown(doubted.length === 0);
       return missing.length === 0 ? own(room)! : null;
     };
     const parts = turn && Object.fromEntries(fields.map((field) => [field, pressedOn(turn.pressed, field)]));
