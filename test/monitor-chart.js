@@ -445,6 +445,13 @@ async function onlyOne(page) {
   await page.keyboard.press('Enter');
   await frames(page);
   expect(await lit(page) === all, 'Enter twice is not hide and show');
+  await page.mouse.dblclick(...await middle(page, 'package'));
+  await frames(page);
+  expect(await lit(page) === 'package', `a double press on all lines leaves ${await lit(page)}`);
+  await page.waitForTimeout(SETTLE);
+  await page.click('#big-lines [data-line="package"]');
+  await frames(page);
+  expect(await lit(page) === all, `one press on the only line leaves ${await lit(page) || 'no line'}`);
   await page.keyboard.press('Escape');
   await frames(page);
   expect(await page.$eval('#hint', (h) => h.hidden && h.parentElement === document.body), 'the hint stays in the closed window');

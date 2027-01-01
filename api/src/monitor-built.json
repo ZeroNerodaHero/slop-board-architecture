@@ -6077,7 +6077,7 @@
       "how": [
         "The line goes from point to point, and each value is written in full under the chart.",
         "Scroll to zoom in and out, drag to move along, press twice to see it all.",
-        "Press a name to hide or show its line, or press it twice to see only that line.",
+        "Press a name to hide or show its line, or press it twice to see only that line and once more to see them all.",
         "The arrow keys go point by point, and on a phone a finger reads and two fingers zoom."
       ],
       "also": [
