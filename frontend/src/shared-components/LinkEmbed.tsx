@@ -24,10 +24,10 @@ const CARD = 'group/embed relative mt-1 block w-[360px] max-w-full overflow-hidd
 
 const CHIP = 'flex w-[clamp(30px,calc(100%-86px),64px)] max-w-max flex-[1_1_0%] items-center gap-1 rounded-control border border-primaryStroke bg-background px-1.5 py-0.5 text-[11px] leading-tight text-textSecondary';
 
-const ADDRESS = 'flex h-[1.25em] min-w-0 flex-wrap content-start justify-end overflow-hidden whitespace-nowrap text-[11px] leading-tight text-textTertiary';
+const ADDRESS = 'flex h-[1.25em] supports-[height:1lh]:h-[max(1.25em,1lh)] min-w-0 flex-wrap content-start justify-end overflow-hidden whitespace-nowrap text-[11px] leading-tight text-textTertiary';
 
 const ADDRESS_DOTS =
-  "pointer-events-none relative -top-[1.25em] flex h-[1.25em] w-0 min-w-0 shrink-0 grow before:bg-backgroundSecondary before:content-['…'] after:w-1.5 after:bg-gradient-to-r after:from-backgroundSecondary after:to-transparent after:content-['']";
+  "pointer-events-none relative -top-[1.25em] flex h-[1.25em] supports-[height:1lh]:h-[max(1.25em,1lh)] supports-[height:1lh]:top-[calc(-1*max(1.25em,1lh))] w-0 min-w-0 shrink-0 grow before:bg-backgroundSecondary before:content-['…'] after:w-1.5 after:bg-gradient-to-r after:from-backgroundSecondary after:to-transparent after:content-['']";
 
 const HIDE_SPOT =
   'absolute right-1.5 top-1.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/embed:opacity-100 [@media(hover:none)]:opacity-100';

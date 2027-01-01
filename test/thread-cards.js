@@ -396,6 +396,46 @@ for (const width of [1440, 390]) {
   };
 }
 
+const lines = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-embed-domain]')].map((box) => {
+      const edges = (el) => (({ left, top, right, bottom, width, height }) => ({ left, top, right, bottom, width, height }))(el.getBoundingClientRect());
+      return { box: edges(box), words: edges(box.querySelector(':scope > :not([aria-hidden])') ?? box), dots: edges(box.querySelector('[aria-hidden]') ?? box), cut: box.scrollWidth > box.clientWidth, font: getComputedStyle(box).fontSize };
+    })
+  );
+
+const wholeLines = (all, high) => {
+  expect(all.length === ADDRESSES.length, `${all.length} cards`);
+  for (const [i, one] of all.entries()) {
+    const say = (what) => `card ${i + 1}: ${what} ${JSON.stringify(one)}`;
+    expect(one.words.height >= high, say('the line is not as high as this case needs'));
+    expect(Math.abs(one.words.top - one.box.top) < 0.6 && one.words.bottom <= one.box.bottom + 0.6, say('the lower part of the address is cut'));
+    if (ADDRESSES[i].cut) expect(Math.abs(one.dots.top - one.box.top) < 0.6 && Math.abs(one.dots.height - one.words.height) < 0.6, say('the dots stand in another line'));
+    else expect(one.dots.bottom <= one.box.top + 0.6, say('dots show beside a whole address'));
+  }
+};
+
+const addressPosts = ADDRESSES.map(({ host, site }, i) => post(i + 1, 'a page', [], { card: card(5, { image: undefined, url: `https://${host}/log-in`, site, title: 'log in' }) }));
+
+const LARGE_FONT = '1440 wide: a minimum font size of 16 leaves the address and its dots in their line';
+TESTS[LARGE_FONT] = async () => {
+  const browser = await playwright.chromium.launch({ args: ['--blink-settings=minimumFontSize=16'] });
+  try {
+    const { page } = await open(browser, { width: 1440, posts: addressPosts });
+    wholeLines(await lines(page), 19.9);
+  } finally {
+    await browser.close();
+  }
+};
+
+for (const width of [1440, 390])
+  TESTS[`${width} wide: a reader's own line height leaves the address and its dots in their line`] = async (start) => {
+    const { page } = await start({ width, posts: addressPosts });
+    await page.addStyleTag({ content: '* { line-height: 1.5 !important }' });
+    await wait(200);
+    wholeLines(await lines(page), 16.4);
+  };
+
 TESTS['390 wide: pressing comment snaps to the end, and a card leaves it there'] = async (start) => {
   const { page, send } = await start({ width: 390, posts: LONG });
   await scrollTo(page, 'p10');
@@ -417,7 +457,7 @@ TESTS['390 wide: pressing comment snaps to the end, and a card leaves it there']
   let failed = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
-    const jobs = Object.entries(TESTS).filter(([name]) => ONLY.test(`${engine}: ${name}`));
+    const jobs = Object.entries(TESTS).filter(([name]) => (engine === 'chromium' || name !== LARGE_FONT) && ONLY.test(`${engine}: ${name}`));
     const lane = async () => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         const [name, run] = job;
