@@ -41,7 +41,6 @@ function answer(p, me, search) {
   if (board && rest === 'archive') return { board, threads: many(20, (i) => ({ ...card(slug, i + (search ? 120 : 100)), subject: search && i === 19 ? 'pear' : 'old thread' })), next: search ? null : 'more' };
   if (board && /^threads\/(one|t\d+)$/.test(rest)) return { board, thread: { subject: 'apple 0', archived: false, closed: false, replies: 4, views: 9, posts: many(40, post), hasMoreAfter: false } };
   if (p === '/api/news') return { posts: news };
-  if (p === '/api/news/hello') return { post: news[0] };
   if (p === '/api/feed') return { posts: [] };
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
