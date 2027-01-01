@@ -447,7 +447,10 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
     return done;
   }
   const change: GroupChange = { what: 'channel_renamed', channel: from, name: done.name, uid: done.uid, seq: done.save_seq };
-  if (!isOlder(room, change) && !heard.some((one) => one.what === 'channel_renamed' && one.channel === from && one.name === done.name)) hearRename(room, from, done.name, done.uid);
+  if (!isOlder(room, change) && !heard.some((one) => one.what === 'channel_renamed' && one.channel === from && one.name === done.name)) {
+    hearChannelName(server, uid ?? from, done.name, done.save_seq);
+    hearRename(room, from, done.name, done.uid);
+  }
   const now = withSeq(store.get(roomAtom) ?? room, change);
   store.set(roomAtom, now);
   const reworded = { what: 'channel_about' as const, channel: done.name, about: done.about, uid: done.uid, seq: done.save_seq };
@@ -607,7 +610,6 @@ function hearRenameEarly(from: string, to: string): void {
 }
 
 function hearRename(room: GroupRoom, from: string, to: string, uid?: string): void {
-  nameHeard(room.name, uid ?? from);
   const rename = `${room.name}/${from}/${to}`;
   const has = (name: string) => (room.channels ?? []).some((c) => c.name === name) && !takenByAnother(room.channels, name, uid);
   if (from === to || (rename === lastRename && !has(from))) return;
@@ -956,6 +958,7 @@ async function reloadRoster(): Promise<void> {
 function hearEarly(change: GroupChange): void {
   switch (change.what) {
     case 'channel_renamed':
+      hearChannelName(open, change.uid ?? change.channel, change.name, change.seq);
       hearRenameEarly(change.channel, change.name);
       return;
     case 'unchannel':
@@ -993,6 +996,7 @@ function applyNow(change: GroupChange): void {
   if (change.seq !== undefined && room.save_seq !== undefined && Date.now() - roomReadAt > ROOM_KEEPS_MS && [...loads].every((load) => load.slow || load.stale())) void loadRoom();
   if (change.what === 'channel_renamed') {
     if (older) return;
+    hearChannelName(room.name, change.uid ?? change.channel, change.name, change.seq);
     hearRename(room, change.channel, change.name, change.uid);
     return store.set(roomAtom, withSeq(store.get(roomAtom) ?? room, change));
   }
