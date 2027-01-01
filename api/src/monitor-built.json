@@ -5328,6 +5328,7 @@
       "how": [
         "The post stays. Where the picture or the video was, a tile with the site's face says \"removed\", in the same size.",
         "The tile stands in the thread, on cards, on home and in the picture viewer. Open pages change to it by themselves.",
+        "On a phone the file name under a taken down video goes away too, and the thread does not move.",
         "The copies kept near visitors go away within seconds."
       ],
       "also": [

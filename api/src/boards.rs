@@ -1075,6 +1075,7 @@ pub(crate) fn file_json(file: &HeldFile) -> Value {
         out["durationMs"] = json!(ms);
     }
     if file.removed {
+        out["name"] = json!("");
         out["removed"] = json!(true);
     }
     out
@@ -4507,6 +4508,12 @@ mod tests {
         assert_eq!((out["videoId"].clone(), out["posterId"].clone()), (json!(video), json!(poster)));
         assert_eq!((out["w"].clone(), out["h"].clone(), out["durationMs"].clone()), (json!(640), json!(360), json!(90_000)));
         assert!(out.get("pages").is_none());
+        assert_eq!(out["name"], "clip.mp4");
+        let gone = file_json(&HeldFile { name: clip.name.clone(), kind: clip.kind.clone(), mime: clip.mime.clone(), removed: true, ..clip });
+        let mut expected = out.clone();
+        expected["name"] = json!("");
+        expected["removed"] = json!(true);
+        assert_eq!(gone, expected, "a removed file keeps everything but its name");
         let post = post_json(1, "a4e91c20b7d3e1f0", "", &[], None, Some(&clip), Some(1), None, None, Utc::now(), false, None);
         assert_eq!((post["file"].clone(), post["fileAt"].clone()), (out, json!(1)));
         let event = feed_event(1, "tech", "t", "s", "reply", "", &[], None, Some(&pdf), None, None, None, false, false, None);
@@ -5841,7 +5848,9 @@ mod tests {
         assert_eq!(after["op"]["images"][1], before.0["op"]["images"][1], "the picture beside it is as it was");
         assert_eq!(after["posts"].as_array().unwrap().iter().find(|p| p["id"] == json!(reply.1)).unwrap()["images"][0]["removed"], json!(true));
         let video = thread("clip").await["op"]["file"].clone();
-        assert_eq!((video["removed"].clone(), video["poster"].clone()), (json!(true), src(poster.unwrap())));
+        assert_eq!((video["removed"].clone(), video["poster"].clone(), video["name"].clone()), (json!(true), src(poster.unwrap()), json!("")));
+        assert_eq!(video["src"], before.1["op"]["file"]["src"]);
+        assert_ne!(before.1["op"]["file"]["name"], json!(""));
         let shown = cards().await;
         for name in ["drawn", "clip"] {
             assert_eq!(by(&shown, name)["thumbRemoved"], json!(true), "{name}");

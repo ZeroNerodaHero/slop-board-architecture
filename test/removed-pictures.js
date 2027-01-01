@@ -18,7 +18,7 @@ const THREAD = { board: 'tech', slug: 'one' };
 
 const marked = (n, state) => state.marked && GONE.includes(n);
 const image = (n, state) => ({ id: `pic${n}`, src: picture(n), aspect: n % 2 ? 1.5 : 0.75, ...(marked(n, state) && { removed: true }) });
-const tape = (state) => ({ id: 'f1', kind: 'video', name: 'waves.mp4', size: 9000, src: TAPE, videoId: 'tape', posterId: 'pic7', poster: picture(7), w: 900, h: 600, durationMs: 4000, ...(state.marked && { removed: true }) });
+const tape = (state) => ({ id: 'f1', kind: 'video', name: state.bare ? '' : 'waves.mp4', size: 9000, src: TAPE, videoId: 'tape', posterId: 'pic7', poster: picture(7), w: 900, h: 600, durationMs: 4000, ...(state.marked && { removed: true }) });
 const WORDS = ['look at the harbour from up here', 'the same place a year ago', 'three more from the walk', 'and a short film of the waves', 'this one is mine', 'nice light'];
 const SHOWN = { 1: [1], 2: [3], 3: [4, 5, 6], 5: [8] };
 const post = (id, state) => ({
@@ -283,6 +283,40 @@ const TESTS = {
       await until(() => page.evaluate(() => [...document.querySelectorAll('img')].map((img) => img.getAttribute('src')).filter((src) => /\/pic1(\?|$)/.test(src))), (left) => left.length === 0, `the picture is still on the page at ${width} ${path}`);
       const moved = (await room(page)).filter((one, i) => one !== was[i]);
       expect(moved.length === 0 && (await page.evaluate(() => window.sameLoad)), `moved at ${width} ${path}: ${moved.slice(0, 3)}`);
+    }
+  },
+  'a taken down video has no file name on a phone, and its line keeps its room': async (open) => {
+    const figure = (page) =>
+      page.evaluate(() => {
+        const button = document.querySelector('#p4-media');
+        const box = (el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [x, y, width, height].join(' ');
+        };
+        return [button.parentElement, button, button.nextElementSibling].map(box).join(' | ');
+      });
+    const named = (page) => page.evaluate(() => document.documentElement.outerHTML.includes('waves.mp4'));
+    const unnamed = (page, what) => until(() => named(page), (now) => !now, `the name ${what}`);
+    const state = { marked: false };
+    const page = await open({ width: 390, state });
+    await until(async () => !!state.live, (live) => live, 'no live news');
+    await drawnAll(page);
+    const [was, rooms] = [await figure(page), (await room(page)).join()];
+    expect((await page.locator('#p4').innerText()).includes('waves.mp4'), 'a video that is there has no name');
+    state.push(frame([picture(1)]));
+    await counted(page, '#p1-media', 1);
+    expect(await named(page), 'the name went with another picture');
+    await page.evaluate(() => (window.sameLoad = true));
+    state.closed = true;
+    state.push(frame([picture(7), TAPE]));
+    await counted(page, '#p4-media', 1);
+    await unnamed(page, 'after the live news');
+    expect((await figure(page)) === was && (await room(page)).join() === rooms && (await page.evaluate(() => window.sameLoad)), `moved: ${was} became ${await figure(page)}`);
+    for (const bare of [false, true]) {
+      const fresh = await open({ width: 390, state: { closed: true, bare } });
+      await counted(fresh, '#p4-media', 1);
+      await unnamed(fresh, bare ? 'in an answer without it' : 'in an older answer');
+      expect((await figure(fresh)) === was && (await room(fresh)).join() === rooms, `another place in an answer ${bare ? 'without' : 'with'} the name: ${await figure(fresh)}`);
     }
   },
   'the strip of newest images turns one into the tile, in its place': async (open) => {
