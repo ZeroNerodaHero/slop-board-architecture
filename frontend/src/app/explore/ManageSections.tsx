@@ -2475,9 +2475,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function tellLost(now: ChannelDraft | null) {
     const seen = now && lastSeen.get(now.opening);
     if (!now || !seen || toldGone.has(now.opening) || (listsOut.current.get(now.opening) ?? 0) > 0) return;
-    const asks = now.picked?.seers === 'shown' || lineAsks.current?.opening === now.opening || read.has(now.opening);
-    const inDoubt = now.picked?.seers === true && now.tried.seers.length > 0 && seersPicked(now) !== seen.word;
-    if (!asks && !isResting(now) && !inDoubt) return;
+    const live = roomNow(room);
+    const item = channelOf(live.channels, now);
+    const isAsked = lineAsks.current?.opening === now.opening || (read.has(now.opening) && (stillAsks(now) || seersPicked(now) === 'hidden'));
+    const asks = now.picked?.seers === 'shown' || (now.picked?.seers === true && isAsked);
+    const waits = isResting(now) && !(item && isAllHeld(now, live, item));
+    const inDoubt = now.picked?.seers === true && now.tried.seers.length > 0 && seersPicked(now) !== (item ? pageOf(live, item).seers : seen.word);
+    if (!asks && !waits && !inDoubt) return;
     tellBarred(now, seen.item);
   }
   function tellBarred(now: ChannelDraft, item: Channel) {
