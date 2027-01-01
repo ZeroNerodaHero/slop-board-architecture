@@ -1647,7 +1647,8 @@ const isWaitOver = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean
 
 const isAllHeld = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean => {
   const roles = keptIds(room, item);
-  return !isWaitOver(open, room, item) && open.roles.every((id) => roles.includes(id) || !room.roles.some((role) => role.id === id));
+  const off = seersPart(open)?.remove ?? [];
+  return !isWaitOver(open, room, item) && !off.some((id) => roles.includes(id)) && open.roles.every((id) => roles.includes(id) || !room.roles.some((role) => role.id === id));
 };
 
 const isWaiting = (open: ChannelDraft, room: GroupRoom): boolean => {
@@ -2633,12 +2634,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     askedAgain(open);
   }
 
-  function tellUnsent(press: Press, open: ChannelDraft, fields: readonly ChannelField[]) {
+  function tellUnsent(press: Press, open: ChannelDraft, fields: readonly ChannelField[], waiting = open) {
     const now = roomNow(room);
     const item = channelOf(now.channels, open);
-    const isOver = fields.includes('seers') && item !== undefined && isWaitOver(open, now, item);
+    const isOver = fields.includes('seers') && item !== undefined && isWaitOver(waiting, now, item);
     for (const field of fields) press.unsent(field, isOver && field === 'seers' ? NO_ROLE : NO_POWER);
-    if (isOver) inOpening(open)((one) => withoutWait(one, now));
+    if (isOver) inOpening(waiting)((one) => withoutWait(one, now));
     const here = roomFollowed(server);
     if (fields.length > 0 && here && !channelOf(here.channels, open)) endsGone(press, open);
   }
@@ -2715,7 +2716,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const cooldown = orders && !isVoice(item) ? owed.cooldown : undefined;
     const opens = asks && owed.seers?.roles.length === 0 && !owed.seers.change;
     const seers = orders && !opens ? owed.seers : undefined;
-    const waiting = orders || owed.seers !== undefined ? undefined : [open, ...before.filter((one) => !sameOpening(one, open)).reverse()].find((one) => isWaiting(one, live) && !isAllHeld(one, live, item));
+    const waiting = orders || owed.seers !== undefined ? undefined : [open, asked, ...before.filter((one) => !sameOpening(one, open)).reverse()].find((one) => isWaiting(one, live) && !isAllHeld(one, live, item));
     const isHeldBack = waiting !== undefined;
     const isSent = (field: ChannelField) => (field === 'seers' ? seers : cooldown) !== undefined;
     const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : isRefused(field) || (field === 'seers' && (isHeldBack || (unsure && !orders)))));
@@ -2844,7 +2845,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (aside) tellQuestion(press, open);
     if (asideBefore) press.overtaken('seers');
     for (const field of turnedDown) press.failed(refused.get(field), field);
-    tellUnsent(press, open, keptBack.filter((field) => !isRefused(field)));
+    tellUnsent(press, open, keptBack.filter((field) => !isRefused(field)), waiting);
     const replaced = (['seers', 'cooldown'] as const).filter((field) => refused.has(field) && owed[field] !== undefined);
     tellReplaced(press, open, item, replaced.map((field) => [field, refused.get(field)]));
     const tellsGone = !!open.gone && ends[1].status === 'fulfilled' && !turnedDown.includes('seers');
