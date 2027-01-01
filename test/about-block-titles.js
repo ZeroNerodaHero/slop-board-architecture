@@ -675,7 +675,7 @@ const facesOf = (page, where) =>
       const face = cell.querySelector('canvas, img');
       const row = [face.parentElement, face.parentElement.parentElement].find((el) => parseFloat(getComputedStyle(el).minHeight) > 0);
       const [box, line, at] = [cell, row, face].map((el) => el.getBoundingClientRect());
-      const scale = line.width / row.offsetWidth;
+      const scale = line.width / parseFloat(getComputedStyle(row).width);
       const side = parseFloat(getComputedStyle(row).paddingLeft) * scale;
       const most = 3.5 * parseFloat(getComputedStyle(document.documentElement).fontSize) * scale;
       const circle = cell.querySelector('svg circle');

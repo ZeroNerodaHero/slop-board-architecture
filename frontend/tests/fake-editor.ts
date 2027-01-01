@@ -250,6 +250,9 @@ class FakeElement extends FakeNode {
   removeAttribute(name: string) {
     this.names.delete(name);
   }
+  hasAttribute(name: string) {
+    return this.getAttribute(name) !== null;
+  }
   hasAttributes() {
     return this.names.size > 0;
   }

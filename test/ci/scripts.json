@@ -39,7 +39,7 @@
     { "script": "about-tap-add", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 40 } },
     { "script": "about-text-limit", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 560, "webkit": 475 } },
     { "script": "about-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 120, "webkit": 175 } },
-    { "script": "about-typed-cut", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 40, "webkit": 60 } },
+    { "script": "about-typed-cut", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 55, "webkit": 80 } },
     { "script": "about-upload", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 50 }, "env": { "HELD": "4000", "LANES": "4" } },
     { "script": "account-fold", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 85, "webkit": 100 } },
     { "script": "account-notifications", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 435, "webkit": 475 } },

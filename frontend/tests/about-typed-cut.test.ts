@@ -3,16 +3,13 @@ import { afterEach, test } from 'node:test';
 
 import { box, drawn, html, open } from './fake-editor.ts';
 
-const { cutRules, placesIn } = await import('../src/shared-components/about/typed-cut-words.ts');
+const { placesIn, squeezed } = await import('../src/shared-components/about/tail-room.ts');
+const { cutRules } = await import('../src/shared-components/about/typed-cut-words.ts');
 
 type Known = Parameters<typeof cutRules>[1];
 
 const APART = '{font-variant-ligatures:none}';
-const look = (known: Known = new Map()) => {
-  let rules = '';
-  cutRules(Object.assign(box(), { id: 'box' }) as unknown as HTMLElement, known, known.size > 0, (now) => (rules = now));
-  return rules;
-};
+const look = (known: Known = new Map()) => cutRules(Object.assign(box(), { id: 'box' }) as unknown as HTMLElement, known);
 let measured: string[] = [];
 const breaks = (...words: string[]) => {
   measured = [];
@@ -97,4 +94,25 @@ test('the places of the words are found in one pass over the texts', () => {
     assert.deepEqual([texts.indexOf(first), from, texts.indexOf(last), to], [word, 1, word, 4]);
   }
   assert.ok(read < 400 * 10, `${read} looks at 400 texts`);
+  for (let word = 399; word >= 0; word--) {
+    const [first, from] = place(word * 4 + 1);
+    assert.deepEqual([texts.indexOf(first), from], [word, 1]);
+  }
+  assert.ok(read < 400 * 20, `${read} looks at 400 texts going back`);
+});
+
+test('a line that is too wide gets narrower spaces, and narrower letters only where the spaces cannot give enough', () => {
+  assert.equal(squeezed('puff fine', 0.04, 14), '');
+  assert.equal(squeezed('puff fine', 1.48, 14), 'word-spacing:-1.5px');
+  assert.equal(squeezed('puff of it', 1.48, 14), 'word-spacing:-0.75px');
+  assert.equal(squeezed('puff of', 2.8, 14), 'letter-spacing:-0.4px');
+  assert.equal(squeezed('terpuff', 0.9, 14), '');
+  assert.equal(squeezed('terpuff', 1.4, 14), 'letter-spacing:-0.2px');
+});
+
+test('letters are never pushed over each other', () => {
+  assert.equal(squeezed('Welm', 14, 14), '');
+  assert.equal(squeezed('W elm', 32, 14), '');
+  assert.equal(squeezed('elm', 2.4, 14), '');
+  assert.equal(squeezed('elm', 1.2, 14), 'letter-spacing:-0.4px');
 });

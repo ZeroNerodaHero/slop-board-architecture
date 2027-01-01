@@ -2,26 +2,18 @@ import { type RefObject, useContext, useLayoutEffect, useRef } from 'react';
 
 import { onFontArrives } from '@/infra/font-arrivals';
 
-import { breaksInside, drawsJoined, forgetWithFonts, joins, lettersThatFit, longestStretch, Refit, runsIn, unspaced } from './cut-words.ts';
+import { breaksInside, drawsJoined, forgetWithFonts, joins, lettersThatFit, longestStretch, MARKER, Refit, runsIn, unspaced } from './cut-words.ts';
+import { NARROWS_AFTER_CUT, placesIn, squeezesFor } from './tail-room.ts';
 
-export type Known = Map<Element, { words: string; around: (Element | null)[]; cut: Element[] }>;
+export type Known = Map<Element, { words: string; around: (Element | null)[]; cut: Element[]; squeeze: string }>;
 
 const LINES = 'p,li,h2,h3';
-const CHANGES = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-size'] };
+const CHANGES = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-size', 'data-flush'] };
 
 function textsFrom(first: Text): Text[] {
   const texts = [first];
   for (let next = first.nextSibling; next instanceof Text; next = next.nextSibling) texts.push(next);
   return texts;
-}
-
-export function placesIn(texts: readonly Text[]): (at: number) => [Text, number] {
-  let on = 0;
-  let before = 0;
-  return (at) => {
-    while (on < texts.length - 1 && at > before + texts[on]!.length) before += texts[on++]!.length;
-    return [texts[on]!, Math.min(at - before, texts[on]!.length)];
-  };
 }
 
 function holdsCut(texts: Text[], whole: string, from: number, fits: number): boolean {
@@ -59,9 +51,9 @@ function rulesFor(box: HTMLElement, known: Known): string {
     return among.get(el)!;
   };
   const pathOf = (el: Element): string => (el === box ? root : `${pathOf(el.parentElement!)}>:nth-child(${placeOf(el)})`);
-  const groups: { parent: Element | null; from: number; to: number; path: string; parts: boolean }[] = [];
-  for (const { cut } of known.values())
-    for (const el of cut) {
+  const pathsOf = (all: Iterable<Element>) => {
+    const groups: { parent: Element | null; from: number; to: number; path: string; parts: boolean }[] = [];
+    for (const el of all) {
       const parent = el === box ? null : el.parentElement;
       const at = parent ? placeOf(el) : 0;
       const parts = Array.from(el.children).some(({ tagName }) => tagName !== 'BR');
@@ -69,30 +61,28 @@ function rulesFor(box: HTMLElement, known: Known): string {
       if (last && parent && last.parent === parent && last.to === at - 1 && last.parts === parts) last.to = at;
       else groups.push({ parent, from: at, to: at, path: parent ? pathOf(parent) : root, parts });
     }
-  const found = groups.map(({ parent, from, to, path, parts }) => ({ parts, path: !parent ? path : from === to ? `${path}>:nth-child(${from})` : `${path}>:nth-child(n+${from}):nth-child(-n+${to})` }));
+    return groups.map(({ parent, from, to, path, parts }) => ({ parts, path: !parent ? path : from === to ? `${path}>:nth-child(${from})` : `${path}>:nth-child(n+${from}):nth-child(-n+${to})` }));
+  };
+  const found = pathsOf(Array.from(known.values()).flatMap(({ cut }) => cut));
   const whole = found.filter(({ parts }) => parts).map(({ path }) => `${path} *`);
-  return `${whole.length ? `${whole.join(',')}{font-variant-ligatures:normal}` : ''}${found.length ? `${found.map(({ path }) => path).join(',')}{font-variant-ligatures:none}` : ''}`;
+  const squeezed = new Map<string, Element[]>();
+  for (const [line, { squeeze }] of known) if (squeeze) squeezed.set(squeeze, [...(squeezed.get(squeeze) ?? []), line]);
+  const narrow = Array.from(squeezed, ([rule, lines]) => `${pathsOf(lines).map(({ path }) => path).join(',')}{${rule}}`);
+  return `${whole.length ? `${whole.join(',')}{font-variant-ligatures:normal}` : ''}${found.length ? `${found.map(({ path }) => path).join(',')}{font-variant-ligatures:none}` : ''}${narrow.join('')}`;
 }
 
-export function cutRules(box: HTMLElement, known: Known, drawn: boolean, write: (rules: string) => void): void {
-  const lines = joins(box.textContent ?? '') ? linesOf(box) : new Map<Element, Text[]>();
-  const fresh: [Element, Text[]][] = [];
-  const was = new Map(known);
-  known.clear();
-  for (const [line, texts] of lines) {
-    const words = texts.map(({ data }) => data).join('\n');
-    const around = texts.map((text) => text.parentElement);
-    const seen = was.get(line);
-    const same = seen?.words === words && around.every((el, i) => el === seen.around[i]);
-    known.set(line, same ? seen : { words, around, cut: [] });
-    if (!same && joins(words.replaceAll('\n', ''))) fresh.push([line, texts]);
+function measure(box: HTMLElement, known: Known, long: readonly { line: HTMLElement; texts: Text[]; fits: number }[]): void {
+  const before = new Map<HTMLElement, string | null>();
+  const dress = (el: HTMLElement, style: Partial<CSSStyleDeclaration>) => {
+    if (!before.has(el)) before.set(el, el.getAttribute('style'));
+    Object.assign(el.style, style);
+  };
+  dress(box, { minHeight: `${box.offsetHeight}px` });
+  for (const { line } of long) {
+    dress(line, { fontVariantLigatures: 'normal', wordSpacing: 'normal', letterSpacing: 'normal' });
+    for (const part of line.querySelectorAll<HTMLElement>('*')) if (part.tagName !== 'BR') dress(part, { fontVariantLigatures: 'normal' });
   }
-  const rules = rulesFor(box, known);
-  if (fresh.length === 0) return write(rules);
-  if (drawn) write(`${rules}#${CSS.escape(box.id)}{min-height:${box.offsetHeight}px}`);
-  for (const [line, texts] of fresh) {
-    const fits = lettersThatFit(line as HTMLElement);
-    if (longestStretch(line.textContent ?? '') <= fits) continue;
+  for (const { line, texts, fits } of long) {
     const whole = texts.map(({ data }) => data).join('');
     let at = 0;
     const starts = texts.filter((text) => {
@@ -102,7 +92,35 @@ export function cutRules(box: HTMLElement, known: Known, drawn: boolean, write: 
     });
     known.get(line)!.cut = Array.from(new Set(starts.map((text) => text.parentElement!)));
   }
-  write(rulesFor(box, known));
+  if (NARROWS_AFTER_CUT) {
+    for (const { line } of long) for (const el of known.get(line)!.cut) dress(el as HTMLElement, { fontVariantLigatures: 'none' });
+    for (const [line, squeeze] of squeezesFor(long)) known.get(line)!.squeeze = squeeze;
+  }
+  for (const [el, style] of before) {
+    if (style !== null) el.style.cssText = style;
+    else if (el.hasAttribute('style')) el.removeAttribute('style');
+  }
+}
+
+export function cutRules(box: HTMLElement, known: Known): string {
+  const lines = joins(box.textContent ?? '') ? linesOf(box) : new Map<Element, Text[]>();
+  const was = new Map(known);
+  known.clear();
+  const long: { line: HTMLElement; texts: Text[]; fits: number }[] = [];
+  for (const [one, texts] of lines) {
+    const line = one as HTMLElement;
+    const words = texts.map(({ data }) => data).join('\n');
+    const around = texts.map((text) => text.parentElement);
+    const seen = was.get(line);
+    const same = seen?.words === words && around.every((el, i) => el === seen.around[i]);
+    known.set(line, same ? seen : { words, around, cut: [], squeeze: '' });
+    if (same || !joins(words.replaceAll('\n', ''))) continue;
+    const fits = lettersThatFit(line);
+    const longest = longestStretch(texts.map(({ data }) => data).join('')) - (line.tagName === 'LI' ? 0 : MARKER);
+    if (longest > fits) long.push({ line, texts, fits });
+  }
+  if (long.length > 0) measure(box, known, long);
+  return rulesFor(box, known);
 }
 
 export function useTypedCutWords(root: RefObject<HTMLElement | null>) {
@@ -120,13 +138,11 @@ export function useTypedCutWords(root: RefObject<HTMLElement | null>) {
       const { width, fontFamily, fontSize } = getComputedStyle(el);
       return `${width} ${fontSize} ${fontFamily}`;
     };
-    const write = (now: string) => {
-      if (rules.textContent !== now) rules.textContent = now;
-    };
     const look = () => {
-      const before = rules.textContent;
-      cutRules(el, known, before !== '', write);
-      if (rules.textContent !== before) refit();
+      const now = cutRules(el, known);
+      if (rules.textContent === now) return;
+      rules.textContent = now;
+      refit();
     };
     const lookAll = () => {
       shape = shapeOf();
