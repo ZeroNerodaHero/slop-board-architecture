@@ -198,7 +198,7 @@ const STEPS = [
       await context.close();
     }
   }],
-  ['the label of play stays in a narrow window with large text', async (browser) => {
+  ['the bar under the video and the label of play stay in a narrow window with large text', async (browser) => {
     for (const text of [100, 125]) {
       const { context, page } = await open(browser, '/board/random/hello', { login: false, width: 320 });
       await page.evaluate((size) => localStorage.setItem('settings.textSize', String(size)), text);
@@ -212,6 +212,25 @@ const STEPS = [
       });
       expect(box.left > 3.95 && box.right > 3.95, `text ${text}: the label of play is ${box.left} px from the left edge and ${box.right} px from the right edge`);
       expect(box.off > 0 && box.over > 20, `text ${text}: the label is not over its button: ${JSON.stringify(box)}`);
+      for (const width of [320, 360]) {
+        await page.setViewportSize({ width, height: 844 });
+        await until(page, () => page.evaluate((wide) => document.documentElement.clientWidth === wide, width), `the window is not ${width} wide`);
+        const bar = await page.locator('[data-media-controls]').evaluate((all) => {
+          const at = all.getBoundingClientRect();
+          const parts = [...all.children].map((part) => [part.id, part.getBoundingClientRect()]);
+          return {
+            left: at.left,
+            right: document.documentElement.clientWidth - at.right,
+            cut: parts.filter(([, part], i) => part.left < (i ? parts[i - 1][1].right : at.left) || part.right > at.right).map(([id]) => id),
+            buttons: parts.filter(([id]) => /play|mute/.test(id)).map(([, part]) => part.width),
+            line: all.querySelector('[role=slider]').getBoundingClientRect().width
+          };
+        });
+        const said = `${width} wide, text ${text}: ${JSON.stringify(bar)}`;
+        expect(Math.min(bar.left, bar.right) > width * 0.03 - 0.1, `the bar is not 3% inside the window, ${said}`);
+        expect(bar.cut.length === 0 && bar.buttons.length === 2 && bar.buttons.every((wide) => Math.abs(wide - 36 * (text / 100)) < 0.1), `a part of the bar is cut, ${said}`);
+        expect(bar.line >= 60, `the seek line has no room, ${said}`);
+      }
       await context.close();
     }
   }],

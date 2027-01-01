@@ -1425,7 +1425,7 @@
       "date": "2026-12-25",
       "pr": 1842,
       "how": [
-        "It plays in the same player as a posted video.",
+        "It plays in the same player as a posted video. The bar under the video stays whole in a narrow window with large text.",
         "It takes mp4, mov and webm videos, iPhone ones too.",
         "A video your browser can't show says \"can't play here\". You can still post it, and the posted one plays."
       ],
