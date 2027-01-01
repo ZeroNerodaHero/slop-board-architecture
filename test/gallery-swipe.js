@@ -31,6 +31,8 @@ const THREADS = {
   plain: { posts: many(4, (i) => post(i + 1, { images: many(4, (j) => image(i * 4 + j + 1)) })) },
   clips: { posts: [post(1, { images: [image(1)] }), post(2, { file: clip('one') }), post(3, { images: [image(2)] }), post(4, { file: clip('two') }), post(5, { file: clip('three') })] },
   hard: { posts: [post(1, { images: [image(1)] }), post(2, { images: [{ id: 'covered', src: '/api/chat-images/covered', aspect: 1 }] }), post(3, { images: [image(3)] }), post(4, { images: [{ id: 'lost', src: '/api/chat-images/lost', aspect: 1 }] }), post(5, { images: [image(5)] }), post(6, { images: [{ id: 'slow', src: '/api/chat-images/slow', aspect: 1.5 }] })] },
+  gone: { posts: many(4, (i) => post(i + 1, { images: [image(i + 1)] })) },
+  late: { posts: [post(1, { images: [image(1)] }), post(2, { file: { ...clip('late'), posterId: 'slow', poster: '/api/chat-images/slow' } }), post(3, { images: [image(2)] }), post(4, { images: [image(3)] })] },
   more: { posts: [post(1, { images: [image(1), image(2)] })], hasMoreAfter: true },
   two: { posts: [post(1, { images: [image(1), image(2)] })] }
 };
@@ -45,22 +47,27 @@ const group = {
 const members = ['ann', 'fo3'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
 const room = { ...group, owner: true, owner_role: 'owner', perms: { kick: true, ban: true, channels: true }, roles: [], favorite: false, tab_title: null, pins: { general: [] }, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 
-function answer(p, after) {
+const pinned = many(3, (i) => ({ ...roomLine, id: `${1000 + i}-0`, text: `pinned ${i}`, images: [], sizes: {}, video: null }));
+
+function answer(p, after, { gone, pins }) {
   if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   const thread = p.match(/\/threads\/(\w+)$/)?.[1];
   if (thread === 'more' && after) return { board, thread: { subject: thread, archived: false, closed: false, posts: [post(2, { images: [image(3)] })], hasMoreAfter: false } };
-  if (THREADS[thread]) return { board, thread: { subject: thread, archived: false, closed: false, hasMoreAfter: false, ...THREADS[thread] } };
+  if (THREADS[thread]) {
+    const { posts, ...rest } = THREADS[thread];
+    return { board, thread: { subject: thread, archived: false, closed: false, hasMoreAfter: false, ...rest, posts: posts.filter(({ id }) => !gone.has(id)) } };
+  }
   if (p === '/api/boards') return { boards: [board], totals: board, at: NOW };
   if (p === '/api/board-threads') return { boards: [{ slug: 'tech', threads: [], next: null }] };
   if (p.endsWith('/threads')) return { board, threads: [], next: null };
   if (p.endsWith('/mine')) return { postIds: [] };
   if (p === '/api/me/board-filters') return { hiddenBoards: [], words: [], hiddenThreads: [] };
   if (p === '/api/groups') return [group];
-  if (p === '/api/groups/club') return room;
+  if (p === '/api/groups/club') return { ...room, pins: { general: pins.filter(({ id }) => !gone.has(id)).map(({ id }) => id) }, roster: members.filter(({ name }) => !gone.has(name)) };
   if (p === '/api/groups/club/messages') return { general: [roomLine] };
-  if (p === '/api/groups/club/members') return { members, next: null };
+  if (p === '/api/groups/club/members') return { members: members.filter(({ name }) => !gone.has(name)), next: null };
   if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
-  if (p.endsWith('/pins')) return { pins: [] };
+  if (p.endsWith('/pins')) return { pins: pins.filter(({ id }) => !gone.has(id)) };
   if (p.endsWith('/before')) return { lines: [], next: null };
   if (p === '/api/following') return [person];
   if (p === '/api/dms') return [{ ...person, id: 'd1', last: dmLine, unread: 0 }];
@@ -75,21 +82,26 @@ function answer(p, after) {
   return undefined;
 }
 
-async function open(browser, { width = 390, height = 844, touch = true, motion = 'no-preference' } = {}) {
+async function open(browser, { width = 390, height = 844, touch = true, motion = 'no-preference', pins = [] } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1, serviceWorkers: 'block', reducedMotion: motion });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   });
+  const net = { clips: 0, later: false, slow: () => undefined, gone: new Set(), pins, live: new Set() };
+  net.tell = (id, frame) => {
+    net.gone.add(id);
+    for (const ws of net.live) ws.send(JSON.stringify(frame));
+  };
   await context.routeWebSocket(/.*/, (ws) => {
     ws.onMessage((raw) => {
       const frame = JSON.parse(String(raw));
       if (frame.type === 'hello') ws.send(JSON.stringify({ type: 'ready', v: 1, beat: 25000 }));
+      if (frame.type === 'sub') net.live.add(ws);
       if (frame.type === 'sub') ws.send(JSON.stringify({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] }));
     });
   });
-  const net = { clips: 0, later: false, slow: () => undefined };
   const slow = new Promise((done) => (net.slow = done));
   const later = new Promise((done) => (net.later = done));
   await context.route((url) => url.origin !== new URL(BASE).origin, (route) => route.fulfill({ status: 404, body: '' }));
@@ -111,7 +123,7 @@ async function open(browser, { width = 390, height = 844, touch = true, motion =
     if (name) return say({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'public, max-age=600' }, body: name === 'still' ? still : drawing(Number(name.match(/\d+/)?.[0] ?? 7)) });
     const after = Number(url.searchParams.get('after') || 0);
     if (after) await later;
-    const body = answer(p, after);
+    const body = answer(p, after, net);
     return say({ status: body === undefined ? 404 : 200, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) });
   });
   const page = await context.newPage();
@@ -287,6 +299,37 @@ const steps = async (page) => {
   expect(await page.evaluate(() => document.querySelector('[data-media-slide="open"]').mine === true), 'the neighbour was drawn anew');
   await swipe(page, width * 0.3, width * 0.8, { y: height * 0.45 });
   await at(page, before.count);
+};
+const pulledAway = async (page, count, away) => {
+  await page.locator(VIEW).press('ArrowRight');
+  const rest = openOf(await at(page, '2 / 4'));
+  for (const [to, lands] of [
+    [285, count],
+    [120, `3 / ${count.split('/ ')[1]}`]
+  ]) {
+    await page.finger.down(300);
+    for (const x of [280, 250, 230]) await page.finger.move(x);
+    if (to === 285) await away();
+    expect((await settled(page)).moved !== '', 'the pull ended before the finger left');
+    await page.finger.move(to);
+    await wait(150);
+    await page.finger.up();
+    const now = await at(page, lands);
+    expect(near(openOf(now).frame.left, rest.frame.left, 0.1), `it rests ${openOf(now).frame.left - rest.frame.left} px off`);
+  }
+  await swipe(page, 130, 320);
+  await until(page, (now) => now.count === count && isStill(now), 'back again');
+};
+const leftOf = (page, id) => page.evaluate((id) => document.querySelector(id).getBoundingClientRect().left, id);
+const topOf = (page, id) => page.evaluate((id) => document.querySelector(id).getBoundingClientRect().top, id);
+const reaches = async (read, good, what) => {
+  let now;
+  for (const end = Date.now() + 5000; Date.now() < end; await wait(20)) if (good((now = await read()))) return;
+  throw new Error(`never ${what}: ${now}`);
+};
+const middle = async (page, what) => {
+  const box = await page.locator(what).first().boundingBox();
+  return [box.x + box.width / 2, box.y + box.height / 2];
 };
 
 const SIZES = { '320 wide': [320, 640], '390 wide': [390, 844], '430 wide': [430, 932], 'on its side': [844, 390], 'a tablet': [820, 1180] };
@@ -526,6 +569,66 @@ const TESTS = {
     await until(page, (now) => now.count === '2 / 2+' && isStill(now), 'back at the last');
     page.net.later();
     await until(page, (now) => now.count === '3 / 3' && isStill(now), 'on the new one');
+  },
+  'a picture whose post is deleted under the finger rests in its place, and the swipes go on': async (open) => {
+    const page = await open();
+    await pictures(page, 'gone', '1 / 4');
+    await ready(page);
+    await pulledAway(page, '2 / 3', async () => {
+      page.net.tell(2, { type: 'board_post_removed', board: 'tech', slug: 'gone', postId: 2, images: 1 });
+      await until(page, (now) => now.count === '2 / 3', 'one less');
+    });
+  },
+  'a video whose still comes under the finger rests in its place, and the swipes go on': async (open) => {
+    const page = await open();
+    await pictures(page, 'late', '1 / 4');
+    await pulledAway(page, '2 / 4', async () => {
+      expect((await seen(page)).videos === 0, 'the video is there before its still');
+      page.net.slow();
+      await until(page, (now) => now.videos === 1, 'the video');
+    });
+  },
+  'the channels and members of a group follow the finger on when the row under the finger goes': async (open) => {
+    const page = await open({ pins: pinned });
+    await go(page, '/groups/club');
+    const left = () => leftOf(page, '#group-drawer');
+    await page.locator('#group-drawer-open').click();
+    await reaches(left, (x) => x === 0, 'open');
+    const [x, y] = await middle(page, '#group-drawer [data-member="fo3"]');
+    await page.finger.down(x, y);
+    for (const by of [20, 40, 60]) await page.finger.move(x - by, y);
+    page.net.tell('fo3', { type: 'group', group: 'club', what: 'left', who: 'fo3', by: 'leave', members: 1 });
+    await page.locator('#group-drawer [data-member="fo3"]').waitFor({ state: 'detached' });
+    expect(near(await left(), -60), `the drawer is at ${await left()} for a finger that went 60`);
+    await page.finger.move(x - 40, y);
+    await reaches(left, (now) => near(now, -40), 'under the finger');
+    await page.finger.move(x - 30, y);
+    await wait(150);
+    await page.finger.up();
+    await reaches(left, (now) => now === 0, 'open again');
+    await page.finger.down(300, 700);
+    for (const to of [250, 150, 60, 20]) await page.finger.move(to, 700);
+    await page.finger.up();
+    await reaches(() => seen(page), (now) => !now.sheet, 'closed');
+  },
+  'the pinned messages follow the finger on when the one under the finger is unpinned': async (open) => {
+    const page = await open({ pins: pinned });
+    await go(page, '/groups/club');
+    const top = () => topOf(page, '#pin-sheet');
+    await page.locator('#pin-sheet-open').click();
+    await page.locator('#pin-sheet-list li').nth(2).waitFor();
+    let rest = NaN;
+    await reaches(top, (now) => now === rest || ((rest = now), false), 'down');
+    const [px, py] = await middle(page, '#pin-sheet-list li:nth-child(2)');
+    await page.finger.down(px, py);
+    for (const by of [20, 30, 40]) await page.finger.move(px, py - by);
+    page.net.tell('1001-0', { type: 'group', group: 'club', what: 'unpin', channel: 'general', id: '1001-0' });
+    await page.locator('#pin-sheet-list [data-id="1001-0"]').waitFor({ state: 'detached' });
+    await page.finger.move(px, py - 20);
+    await reaches(top, (now) => near(now - rest, -20), 'under the finger again');
+    await wait(150);
+    await page.finger.up();
+    await reaches(top, (now) => now === rest, 'back in its place');
   },
   'two in a round show each other on both sides': async (open) => {
     const page = await open();
