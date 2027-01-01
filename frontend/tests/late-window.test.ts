@@ -17535,6 +17535,33 @@ for (const own of ['the first save of the form opened again', 'a later save of t
     assert.deepEqual(puts.slice(1).filter((put) => put.includes('/roles')), ['one/roles ["red"]'])
   })
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const [part, first, theirs, second, refusal, line, shows] of [
+      ['role', () => press('channel-role-red'), { roles: ['blue'] }, async () => {
+        await press('channel-role-red')
+        if (!lit('role-blue')[0]) await press('channel-role-blue')
+      }, SEERS_REFUSED, `channel visibility not saved: ${SEERS_NO}`, 'role-blue'],
+      ['cooldown', () => press('channel-cooldown-30'), { cooldown: 15 }, () => press('channel-cooldown-15'), COOLDOWN_REFUSED, 'channel cooldown not saved: not allowed', 'cooldown-15']
+    ] as [string, () => Promise<void>, ByOther, () => Promise<void>, [RegExp, () => Response], string, string][])
+      test(`settings: a refused ${part} another owner had already set is told while an older save without an answer may still land, sent ${how}, saved by ${by}`, async () => {
+        await openOne()
+        await first()
+        await elsewhere(theirs)
+        slow = /^PUT /
+        await save()
+        if (how === 'in turn') {
+          await letsGo(BREAKS)
+          await letsGo(BREAKS)
+        }
+        await second()
+        await save()
+        if (how === 'at once') await letsGo(BREAKS)
+        await letsGo(refusal)
+        await answerAll()
+        assert.deepEqual([has('channel-name'), lit(shows), inWindow()], [true, [true], line])
+      })
+
 test('settings: a role saved by the form before cancel goes out when the form opened again took it off and that list is refused', async () => {
   await openOne()
   await picksRole()
