@@ -12,6 +12,7 @@ use axum::routing::get;
 use axum::Router;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use futures_util::{FutureExt, StreamExt};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::imageops::FilterType;
@@ -144,6 +145,7 @@ const CARD_BYTES: usize = 150 * 1024;
 const JPEG_QUALITY: [u8; 4] = [85, 75, 65, 55];
 const RENDER_WAIT: Duration = Duration::from_secs(3);
 const PICTURES_WITHIN: Duration = Duration::from_secs(2);
+const FILES_AT_ONCE: usize = 8;
 const KEEP_FOR: Duration = Duration::from_secs(600);
 const KEPT_CARDS: usize = 96;
 const SOURCE_SIDE: u32 = 4096;
@@ -1649,8 +1651,10 @@ async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
         Ok(turn) => turn,
         Err(res) => return res,
     };
-    let icon = if card.icon.is_some() { turn.load(crate::group_mod::picture_bytes(&s, &name, false)).await } else { None };
-    let background = if card.banner.is_some() { turn.load(crate::group_mod::picture_bytes(&s, &name, true)).await } else { None };
+    let (icon, background) = tokio::join!(
+        async { if card.icon.is_some() { turn.load(crate::group_mod::picture_bytes(&s, &name, false)).await } else { None } },
+        async { if card.banner.is_some() { turn.load(crate::group_mod::picture_bytes(&s, &name, true)).await } else { None } },
+    );
     spot.whole = card.icon.is_some() == icon.is_some() && card.banner.is_some() == background.is_some();
     let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), seed: card.name.clone() };
     draw(turn, spot, move || render_group(&art)).await
@@ -1681,14 +1685,12 @@ async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
             Ok(turn) => turn,
             Err(res) => return res,
         };
-        let mut files = HashMap::new();
         let wanted = about::wanted(page.cols, &page.blocks);
-        for &id in &wanted {
-            if let Some(bytes) = turn.load(crate::about_blocks::file_bytes(&s, &page, id)).await {
-                files.insert(id, bytes);
-            }
-        }
-        let icon = if p.avatar.is_some() { turn.load(profile::avatar_bytes(&s, &name)).await } else { None };
+        let loads = wanted.iter().copied().map(|id| turn.load(crate::about_blocks::file_bytes(&s, &page, id)).map(move |bytes| Some((id, bytes?))));
+        let (files, icon) = tokio::join!(
+            futures_util::stream::iter(loads).buffer_unordered(FILES_AT_ONCE).filter_map(std::future::ready).collect::<HashMap<_, _>>(),
+            async { if p.avatar.is_some() { turn.load(profile::avatar_bytes(&s, &name)).await } else { None } },
+        );
         spot.whole = files.len() == wanted.len() && p.avatar.is_some() == icon.is_some();
         let art = about::PageArt { cols: page.cols, socials: page.socials, blocks: page.blocks, files, icon, name };
         return draw(turn, spot, move || pixels(&about::page_svg(&art))).await;
@@ -2795,6 +2797,15 @@ mod tests {
         picture: uuid::Uuid,
         reads: Arc<std::sync::atomic::AtomicUsize>,
         silent: Arc<AtomicBool>,
+        pace: Arc<Pace>,
+    }
+
+    #[derive(Default)]
+    struct Pace {
+        slow: AtomicBool,
+        now: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+        asked: Mutex<Vec<String>>,
     }
 
     impl Shop {
@@ -2803,13 +2814,25 @@ mod tests {
             let (reads, silent) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             s.s3 = crate::s3::tests::local_store(listener.local_addr().unwrap().port());
-            let (told, quiet, file) = (reads.clone(), silent.clone(), photo(300, 300));
-            let answer = move || {
+            let pace = Arc::new(Pace::default());
+            let (told, quiet, file, paced) = (reads.clone(), silent.clone(), photo(300, 300), pace.clone());
+            let answer = move |uri: axum::http::Uri| {
                 told.fetch_add(1, Ordering::SeqCst);
-                let (quiet, file) = (quiet.load(Ordering::SeqCst), file.clone());
+                let (quiet, file, pace) = (quiet.load(Ordering::SeqCst), file.clone(), paced.clone());
                 async move {
                     if quiet {
                         std::future::pending::<()>().await;
+                    }
+                    if pace.slow.load(Ordering::SeqCst) {
+                        let of_the_page = !uri.path().contains("/avatars/");
+                        pace.asked.lock().unwrap().push(uri.path().to_owned());
+                        if of_the_page {
+                            pace.most.fetch_max(pace.now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        }
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        if of_the_page {
+                            pace.now.fetch_sub(1, Ordering::SeqCst);
+                        }
                     }
                     file
                 }
@@ -2831,7 +2854,7 @@ mod tests {
                 sqlx::query("UPDATE users SET avatar_at = now(), about_published = $2 WHERE id = $1").bind(id).bind(page).execute(&db).await.unwrap();
             }
             sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, 1, 'image', 'image/webp', 1), ($1, 2, 'image', 'image/webp', 1)").bind(format!("{name}-b")).execute(&db).await.unwrap();
-            Shop { s, name, comment, board, picture, reads, silent }
+            Shop { s, name, comment, board, picture, reads, silent, pace }
         }
 
         fn reads(&self) -> usize {
@@ -2908,5 +2931,41 @@ mod tests {
             assert_eq!(shop.card(kind).await.headers()[header::CACHE_CONTROL], IMAGE_CACHE, "{kind}");
         }
         shop.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_the_pictures_of_an_about_card_load_side_by_side() {
+        let _cards = CARDS.lock().await;
+        let shop = Shop::open("pls").await;
+        let (page, files) = (format!("{}-b", shop.name), 20);
+        let blocks: Vec<_> = (0..files).map(|i| serde_json::json!({ "id": format!("p{i}"), "kind": "image", "col": 1 + i % 8 * 2, "row": 1 + i / 8 * 2, "w": 2, "h": 2, "file": i + 1 })).collect();
+        sqlx::query("UPDATE users SET about_published = $2 WHERE name = $1").bind(&page).bind(serde_json::json!({ "cols": 16, "blocks": blocks })).execute(&shop.s.db).await.unwrap();
+        sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) SELECT $1, n, 'image', 'image/webp', 1 FROM generate_series(3, $2::bigint) n").bind(&page).bind(files).execute(&shop.s.db).await.unwrap();
+        let published = crate::about_blocks::published(&shop.s, &page).await.unwrap();
+        assert_eq!(about::wanted(published.cols, &published.blocks).len() as i64, files);
+        shop.pace.slow.store(true, Ordering::SeqCst);
+        let card = shop.card("about page").await;
+        let asked = shop.pace.asked.lock().unwrap().clone();
+        let most = shop.pace.most.load(Ordering::SeqCst);
+        let avatar = asked.iter().position(|path| path.contains("/avatars/"));
+        shop.close().await;
+        assert_eq!((card.status(), &card.headers()[header::CACHE_CONTROL]), (StatusCode::OK, &HeaderValue::from_static(IMAGE_CACHE)));
+        assert_eq!(asked.len() as i64, files + 1);
+        assert!((2..=8).contains(&most), "{most} files at one moment");
+        assert!(avatar.is_some_and(|at| (at as i64) < files), "the avatar came at {avatar:?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_the_pictures_of_a_group_card_load_side_by_side() {
+        let _cards = CARDS.lock().await;
+        let shop = Shop::open("plg").await;
+        shop.pace.slow.store(true, Ordering::SeqCst);
+        let card = shop.card("group").await;
+        let most = shop.pace.most.load(Ordering::SeqCst);
+        shop.close().await;
+        assert_eq!((card.status(), &card.headers()[header::CACHE_CONTROL]), (StatusCode::OK, &HeaderValue::from_static(IMAGE_CACHE)));
+        assert_eq!(most, 2);
     }
 }
