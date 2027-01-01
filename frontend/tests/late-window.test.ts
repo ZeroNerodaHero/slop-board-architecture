@@ -7714,7 +7714,7 @@ test('settings: a rename sent at once says what the page had seen of the name, a
   assert.deepEqual(turns.map((turn) => 'seen' in turn), [false])
 })
 
-test('channel window: a change heard while it is open is not said to be seen, for it still shows the words from before', async () => {
+test('channel window: an about heard while it is open is not said to be seen, for it still shows the words from before, and a name is, for the heading shows it', async () => {
   room = counted()
   await arrive('/groups/slop')
   await press('channel-edit-one')
@@ -7728,7 +7728,66 @@ test('channel window: a change heard while it is open is not said to be seen, fo
   wholePuts.length = 0
   await pageEnds()
   const [{ body: { turn } }] = wholePuts as [{ body: { turn: { n: number; parts: object } } }]
-  assert.deepEqual(turn.parts, { about: { n: turn.n, seen: 7 }, name: { n: turn.n, seen: 7 } })
+  assert.deepEqual(turn.parts, { about: { n: turn.n, seen: 7 }, name: { n: turn.n, seen: 10 } })
+})
+
+for (const [when, byKey] of [['before', false], ['before', true], ['after', false], ['after', true]] as const)
+  test(`channel window: a name typed on purpose ${when} another owner's rename is heard is sent and stored under the new heading${byKey ? ', by key' : ''}`, async () => {
+    room = counted()
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    if (when === 'before') type('channel-edit-name', 'second')
+    heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 12 })
+    await settle()
+    if (when === 'after') type('channel-edit-name', 'second')
+    assert.deepEqual([propsAt('channel-edit-title').children, propsAt('channel-edit-name').value], ['edit #garden', 'second'])
+    await (byKey ? saveKey() : submit('channel-edit-name'))
+    await pass(500)
+    const [{ body }] = wholePuts as [{ body: { name: string; turn: { parts: { name: { seen: number } } } } }]
+    assert.deepEqual([body.name, body.turn.parts.name.seen, stage.shown, has(SHUT.edit)], ['second', 12, [], byKey])
+    if (byKey) await shutOne(SHUT.edit)
+  })
+
+test("channel window: a name typed after the refused one, under another owner's name, is sent with the number of that name", async () => {
+  room = counted()
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'second')
+  slow = /^GET .*\/slop$/
+  lost = leftBehind()
+  await submit('channel-edit-name')
+  await pass(500)
+  lost = null
+  type('channel-edit-name', 'pond')
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'garden', save_seq: 12 } : one)) } as never
+  slow = null
+  waits.splice(0).forEach((one) => one.go())
+  await pass(500)
+  assert.deepEqual([propsAt('channel-edit-title').children, propsAt('channel-edit-name').value], ['edit #garden', 'pond'])
+  wholePuts.length = 0
+  await submit('channel-edit-name')
+  await pass(500)
+  const [{ body }] = wholePuts as [{ body: { name: string; turn: { parts: { name: { seen: number } } } } }]
+  assert.deepEqual([body.name, body.turn.parts.name.seen, has(SHUT.edit)], ['pond', 12, false])
+})
+
+test("channel window: a rename already out before another owner's rename is heard keeps its number, is left unwritten and told", async () => {
+  room = counted()
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'second')
+  slow = PUT_ONE
+  await submit('channel-edit-name')
+  const [{ body }] = wholePuts as [{ body: { turn: { parts: { name: { seen: number } } } } }]
+  heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 12 })
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'garden', save_seq: 12 } : one)) } as never
+  await settle()
+  lost = leftBehind()
+  await land()
+  await pass(500)
+  lost = null
+  assert.deepEqual([body.turn.parts.name.seen, stage.shown, propsAt('channel-edit-name').value], [7, ['channel-edit-status: changed somewhere else'], 'garden'])
+  await shutOne(SHUT.edit)
 })
 
 const theirNews = async (about = 'theirs', seq = 9, name = 'other') => {

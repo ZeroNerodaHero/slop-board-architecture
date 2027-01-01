@@ -1119,7 +1119,7 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     same(now(it.at.room), 'theirs', 'what is stored');
   };
   for (const saved of [false, true])
-    CASES[`channel window, ${what}: what another manager saved while it was open${saved ? ' after a save of its own' : ''} stays when the page is loaded again and the first one never arrived`] = async (it) => {
+    CASES[`channel window, ${what}: ${what === 'name' ? 'a press over what another manager saved while it was open' : 'what another manager saved while it was open'}${saved ? ' after a save of its own' : ''} ${what === 'name' ? 'is stored' : 'stays'} when the page is loaded again and the first one never arrived`] = async (it) => {
       await windowPress(it, what, null, null);
       if (saved) {
         await it.page.locator(`#${id}`).fill('two');
@@ -1135,7 +1135,8 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
       await it.until(() => it.at.held.length, 1, 'saves on their way');
       await leave(it, LEAVES['the page is loaded again']);
       await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
-      same(now(it.at.room), 'theirs', 'what is stored');
+      await it.until(() => now(it.at.room), what === 'name' ? 'one' : 'theirs', 'what is stored');
+      same(it.at.lefts, what === 'name' ? 0 : 1, 'presses left unwritten');
     };
   for (const saved of [false, true])
     CASES[`channel window, ${what}: what another manager saves shows in a field nobody typed in${saved ? ' since a save of its own' : ''}, and is not saved again`] = async (it) => {
