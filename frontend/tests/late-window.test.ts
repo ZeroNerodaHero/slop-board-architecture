@@ -2553,6 +2553,126 @@ for (const ends of ['stored', 'refused'])
     assert.match(inWindow(), ends === 'stored' ? /^$/ : /^channel visibility.* not saved: not allowed$/)
   })
 
+const withThree = (starts: ByOther) => {
+  room = { ...room, roles: [...room.roles, role('green')] }
+  byOther(starts)
+}
+const LEFT_TO_THEM: [string, ByOther, (last: () => Promise<void>) => Promise<void>, string, boolean[], string, { add: string[]; remove: string[] }][] = [
+  ['a role heard while everyone is saved over one without an answer', { roles: ['green'] }, async (last) => {
+    await press('channel-role-red')
+    await saveLost('roles', NO_ANSWER[1]![1])
+    await press('channel-seers-everyone')
+    slow = /^PUT /
+    await saveKey()
+    await elsewhere({ roles: ['green', 'blue'] })
+    await press('channel-role-green')
+    await last()
+  }, 'one/roles ["blue","green"]', [false, true, true], 'role-red', { add: ['red'], remove: [] }],
+  ['a role put in the place of hers', { roles: ['blue'] }, async (last) => {
+    await press('channel-role-red')
+    await elsewhere({ roles: ['red'] })
+    slow = /^PUT /
+    await saveKey()
+    await press('channel-role-red')
+    await last()
+  }, 'one/roles ["blue","red"]', [true, false, false], 'role-blue', { add: ['blue'], remove: [] }],
+  ['a role put in the place of the one she left', { roles: ['blue', 'red'] }, async (last) => {
+    await press('channel-role-blue')
+    await elsewhere({ roles: ['blue', 'green'] })
+    slow = /^PUT /
+    await saveKey()
+    await press('channel-role-blue')
+    await last()
+  }, 'one/roles ["red"]', [false, true, true], 'role-blue', { add: ['blue'], remove: [] }],
+  ['a role beside hers in a hidden channel', { hidden: true }, async (last) => {
+    await press('channel-role-red')
+    await saveKey()
+    byOther({ roles: ['red'], hidden: false })
+    await press('channel-role-red')
+    await elsewhere({ roles: ['red', 'blue'], hidden: false })
+    slow = /^PUT /
+    await saveKey()
+    await press('channel-role-red')
+    await last()
+  }, 'one/roles ["blue"]', [true, true, false], 'role-red', { add: ['red'], remove: [] }]
+]
+for (const [what, starts, goes, sent, shown, pick, part] of LEFT_TO_THEM)
+  for (const by of ['the keys', 'the button']) {
+    const isLit = shown[['role-red', 'role-blue', 'role-green'].indexOf(pick)]!
+    test(`another owner's role is neither taken away nor given back by a name saved after the connection broke: ${what}, saved by ${by}`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      withThree(starts)
+      await openOne()
+      await goes(save)
+      breaksOnce()
+      await answerAll()
+      assert.equal(puts.at(-1), sent)
+      if (!has('channel-name')) await press('channel-open-one')
+      assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty, inWindow()], [shown, isLit, ''])
+      puts.length = 0
+      parts.length = 0
+      await nameAndSave('news')
+      await pass(1000)
+      assert.deepEqual([puts, has('channel-name'), stage.shown], [['one "news"'], isLit, []])
+      if (!isLit) return
+      assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty], [shown, true])
+      await save()
+      await pass(1000)
+      assert.deepEqual([parts, by === 'the keys' ? keys.save!.dirty : has('channel-name')], [[part], false])
+    })
+  }
+
+for (const [what, starts, goes, , shown, pick, part] of LEFT_TO_THEM)
+  if (!shown[['role-red', 'role-blue', 'role-green'].indexOf(pick)])
+    test(`a role ticked after the connection broke is added beside another owner's: ${what}`, async () => {
+      withThree(starts)
+      await openOne()
+      await goes(saveKey)
+      breaksOnce()
+      await answerAll()
+      parts.length = 0
+      await press(`channel-${pick}`)
+      await saveKey()
+      await pass(1000)
+      assert.deepEqual(parts, [part])
+    })
+
+test('a role put back after the connection broke is sent by a save pressed while a name is out', async () => {
+  const [, starts, goes, , , , part] = LEFT_TO_THEM[2]!
+  withThree(starts)
+  await openOne()
+  await goes(saveKey)
+  breaksOnce()
+  await answerAll()
+  parts.length = 0
+  slow = /^PUT /
+  await nameKeyed('news')
+  await saveKey()
+  await answerAll()
+  assert.deepEqual(parts, [part])
+})
+
+for (const by of ['the keys', 'the button'])
+  for (const arrived of [false, true])
+    test(`a role taken off a hidden channel beside another owner's and ticked again leaves that owner's alone when the repeat gets no answer${arrived ? ' and had arrived' : ''}, saved by ${by}`, async () => {
+      withThree({ hidden: true })
+      await openOne()
+      await LEFT_TO_THEM[3]![2](by === 'the keys' ? saveKey : () => submit('channel-name'))
+      lost = [/^PUT /, noLink]
+      await answerAll()
+      lost = null
+      await elsewhere({ roles: arrived ? ['blue'] : ['red', 'blue'] })
+      assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, true, false])
+      puts.length = 0
+      parts.length = 0
+      await nameAndSave('news')
+      await pass(1000)
+      assert.deepEqual([puts, has('channel-name')], [['one "news"'], true])
+      await saveKey()
+      await pass(1000)
+      assert.deepEqual(parts, [{ add: ['red'], remove: [] }])
+    })
+
 test('a name saved after two roles taken back while the connection broke does not open the channel another owner kept to one of them', async () => {
   await openOne()
   slow = /^PUT /
