@@ -38,6 +38,8 @@ const BUSY_MS = 400;
 const EDGE_PX = 6;
 const NEAR_END_PX = 54;
 const CLOSES_FRAMES = 4;
+const QUICK_FRAMES = 5;
+const LOG_ROWS = 4;
 const OLDER_AT_PX = 900;
 const HELD_MS = 70;
 const SLOWED = 6;
@@ -623,6 +625,28 @@ async function closesNearTheEnd(page, count, rest, change) {
   return `${most.toFixed(1)}px`;
 }
 
+async function jumpNearTheEnd(page) {
+  const up = await page.evaluate((rows) => (localStorage.getItem('settings.chatStyle') === '"log"' ? rows : 0), LOG_ROWS);
+  const near = (n) => lineOf(n - up).id;
+  await tell(page, [{ resume: true }]);
+  await lands(page, lineOf(261).id, [[tallPreviews(near(249), true), tallPreviews(near(248), true), previews(near(256), true)]]);
+  await settled(page);
+  const read = near(252);
+  await tell(page, [{ jump: read }]);
+  await page.waitForTimeout(STOOD_MS);
+  await settled(page);
+  const at = await paintedTop(page, read);
+  const was = await state(page, 252 - up);
+  expect(at !== null && was.paused && was.gap > 48, `the jump ended elsewhere: ${JSON.stringify(was)}`);
+  const quick = [[248, null], [243, previews], [243, null], [243, previews], [243, null], [243, tallPreviews], [243, null], [243, tallPreviews], [244, previews], [244, null]];
+  const { tops } = await lands(page, read, quick.map(([n, opens]) => [(opens ?? previews)(near(n), opens !== null)]), QUICK_FRAMES, 60);
+  const most = mostMoved(tops, at);
+  const now = await state(page, 252 - up);
+  expect(now.paused, `the chat went to its newest line: ${JSON.stringify(now)}`);
+  expect(most <= 4, `the line of the jump moved ${most}px, the chat is ${now.gap}px above its end and was ${was.gap}px`);
+  return `${most.toFixed(1)}px, ${was.gap}px above the end`;
+}
+
 const KINDS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏', '👎', '😡', '🙏', '💯', '👀', '🤔', '😍', '😎', '🤣', '😭', '😅', '🙌'];
 const reacts = (id, emoji, on, who = 'user1') => ({ type: 'react', id, emoji, who, on });
 
@@ -1185,6 +1209,7 @@ const CASES = {
   'link previews that close one after another near the newest line do not move the line being read': ({ page }) => closesNearTheEnd(page, 3, CLOSES_FRAMES, previews),
   'link previews with pictures that close one after another near the newest line do not move the line being read': ({ page }) => closesNearTheEnd(page, 6, CLOSES_FRAMES, tallPreviews),
   'link previews with pictures that close at once near the newest line do not move the line being read': ({ page }) => closesNearTheEnd(page, 6, 0, tallPreviews),
+  'link previews that open and close quickly above a line near the end that a jump brought do not move it': ({ page }) => jumpNearTheEnd(page),
   'a reaction above the line being read does not move it': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
     await comeToRest(page);

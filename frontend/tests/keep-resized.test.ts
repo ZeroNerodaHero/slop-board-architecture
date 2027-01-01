@@ -8,7 +8,7 @@ function chat(margin = 18) {
   const frames = new Map<number, () => void>();
   const watchers = new Set<() => void>();
   let last = 0;
-  const world = { grown: 0, margin, scroll: 500, stuck: false, done: 0, painted: [] as number[] };
+  const world = { grown: 0, below: 9000, margin, scroll: 500, stuck: false, done: 0, painted: [] as number[] };
   const lifted = () => Number(/translateY\((-?[\d.]+)px\)/.exec(list.style.transform)?.[1] ?? 0);
   const list = {
     style: {
@@ -21,13 +21,15 @@ function chat(margin = 18) {
   const row = { dataset: { id: 'read' }, getBoundingClientRect: () => ({ top: 582 + world.grown + world.margin - world.scroll + lifted() }) };
   const el = {
     corrected: 0,
-    scrollHeight: 9000,
+    get scrollHeight() {
+      return world.below + world.grown + lifted();
+    },
     clientHeight: 400,
     get scrollTop() {
       return world.scroll;
     },
     set scrollTop(to: number) {
-      if (!world.stuck) world.scroll = to;
+      if (!world.stuck) world.scroll = Math.min(to, this.scrollHeight - this.clientHeight);
     },
     scrollBy(_: number, by: number) {
       this.scrollTop += by;
@@ -73,14 +75,19 @@ function chat(margin = 18) {
   const grows = (waits?: () => boolean, ends?: () => boolean) => {
     const was = resizedNow(el as unknown as HTMLElement);
     world.grown = 26;
-    keepResized(el as unknown as HTMLElement, list as unknown as HTMLElement, was, () => (world.done += 1), waits, ends);
+    const keeps = () => keepResized(el as unknown as HTMLElement, list as unknown as HTMLElement, was, () => (world.done += 1), waits, ends);
+    return { stop: keeps(), keeps };
+  };
+  const endsAt = (height: number) => {
+    world.below = height;
+    world.scroll = Math.min(world.scroll, el.scrollHeight - el.clientHeight);
   };
   const listMovesUp = () => {
     world.scroll -= 18;
     el.corrected -= 18;
   };
   const offsetGoes = () => (world.margin -= 18);
-  return { world, frame, grows, frames, watchers, listMovesUp, offsetGoes };
+  return { world, frame, grows, endsAt, frames, watchers, listMovesUp, offsetGoes };
 }
 
 test('a line that grows above the text leaves the text in place, and the watch ends after six frames', () => {
@@ -171,3 +178,27 @@ test('a watch that ends with the hand lets go before its next scroll write', () 
     assert.equal(frames.size + watchers.size, 0, moment);
   }
 });
+
+for (const ended of [false, true])
+  test(`a list cut short at its end while it is shifted keeps the text in place once it is long again${ended ? ', also when the watch is ended and begun anew' : ''}`, () => {
+    const { world, frame, grows, endsAt, frames, watchers } = chat(0);
+    endsAt(950);
+    const { stop, keeps } = grows();
+    frame();
+    const cut = () => endsAt(890);
+    if (ended) {
+      cut();
+      assert.equal(world.scroll, 490);
+      stop();
+      keeps();
+    } else {
+      frame(cut);
+    }
+    frame();
+    endsAt(950);
+    for (let n = 0; n < 8; n++) frame();
+    assert.equal(world.scroll, 526);
+    assert.equal(world.painted.at(-1), 82);
+    assert.equal(world.done, 1);
+    assert.equal(frames.size + watchers.size, 0);
+  });

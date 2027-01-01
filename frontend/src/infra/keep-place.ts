@@ -133,6 +133,7 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
     const by = slip();
     list.style.transform = Math.abs(by) > 0.5 ? `translateY(${-by}px)` : '';
     frame = requestAnimationFrame(() => {
+      noteCut(el);
       list.style.transform = '';
       const off = slip();
       if (ends()) return done();
@@ -152,6 +153,7 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
   return () => {
     beforePaint.disconnect();
     cancelAnimationFrame(frame);
+    noteCut(el);
     list.style.transform = '';
   };
 }
