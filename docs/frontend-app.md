@@ -534,6 +534,20 @@ is no room. On the age the card gives way to the small bubble with the date.
 Safari shows a bubble of its own on text that is cut with an ellipsis when the mouse meets that text. The cut cells of a row, and the words and the
 tag of a recent tile, therefore take no pointer events: the mouse meets the link around them.
 
+### The newest images and videos
+
+`src/app/home/gallery.tsx`, at the right end of the new posts title. Left to right: how many images and videos the boards hold and their size, then the
+six newest, newest first. The last one ends at the right edge of the list. Only the computer home draws it, so a phone asks for none of it.
+
+- The list and the totals are one answer, `GET /api/feed?with=pictures` (`boards-backend-design.md`). The ask runs beside the first paint, which shows the
+  copy from last time (`galleryCopy`). There is no live line or timer of its own: what the line puts into new posts joins here too
+  (`galleryPosts`) and is added to the totals (`totalsNow`), a removed post goes, and a return to the tab after a minute asks again.
+- `galleryFit` in `gallery-rows.ts` measures the room right of the title: fewer pictures first, then none. The totals then keep the parts that fit whole, images first: a part that does not fit wraps to a second line, which is out of sight.
+- Hidden words and hidden boards count. A picture the api refuses (`whyGone`) leaves its place to the next one.
+- A tile asks for the 160px picture and holds an animated one still. The mouse on one stops the list like on a row of new posts, so nothing slides away
+  under it, and shows the `ThreadPreviewCard` of its post over the line, its own picture first.
+- The title row keeps its height while it loads, and with nothing to show. Empty or failed, the place is blank.
+
 ## Favorite threads
 
 A star keeps a thread on the account (`board_watches`, `GET /api/me/watches` in `boards-backend-design.md`). Nobody else sees who

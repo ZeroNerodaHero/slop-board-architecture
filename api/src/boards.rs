@@ -42,6 +42,7 @@ const SUBJECT_MAX: usize = 80;
 const BOARD_TITLE_MAX: usize = 64;
 const BOARD_CATEGORY_MAX: usize = 32;
 const FEED_DEFAULT: i64 = 40;
+const GALLERY_DEFAULT: i64 = 18;
 const CARD_DEFAULT: i64 = 50;
 const CARD_ALL_MAX: i64 = 300;
 const POST_PAGE: i64 = 200;
@@ -1918,9 +1919,107 @@ async fn upload_audio(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     Ok(private_json(StatusCode::CREATED, out, poster.set_cookie))
 }
 
-async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    let limit = clamp(q.limit, FEED_DEFAULT, 50);
-    let rows: Vec<(i64, String, String, String, String, bool, DateTime<Utc>, bool, bool, Uuid, String, bool, Option<Uuid>, Uuid, Option<i64>)> = sqlx::query_as(
+#[derive(Deserialize)]
+struct FeedShape {
+    with: Option<String>,
+}
+
+const IMAGE_SHOWN: &str = "NOT i.nsfw AND NOT i.graphic AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id)";
+const VIDEO_SHOWN: &str = "f.kind = 'video' AND still.nsfw IS NOT TRUE AND still.graphic IS NOT TRUE AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id IN (f.id, f.video_id, f.poster))";
+const SIZES_KNOWN_PERCENT: i64 = 90;
+const TOTALS_FRESH: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, PartialEq, FromRow)]
+struct MediaTotals {
+    images: i64,
+    videos: i64,
+    bytes: Option<i64>,
+    up_to: i64,
+}
+
+type TotalsRead = (Instant, Option<MediaTotals>);
+
+#[derive(Default)]
+pub(crate) struct TotalsCache(tokio::sync::Mutex<Option<TotalsRead>>);
+
+impl TotalsCache {
+    async fn read(&self, db: &sqlx::PgPool) -> Option<MediaTotals> {
+        let mut held = self.0.lock().await;
+        if let Some((at, totals)) = *held {
+            if at.elapsed() < TOTALS_FRESH {
+                return totals;
+            }
+        }
+        let totals = match media_totals(db).await {
+            Ok(totals) => Some(totals),
+            Err(e) => {
+                log::warn!("totals of the board pictures: {e}");
+                held.and_then(|(_, before)| before)
+            }
+        };
+        *held = Some((Instant::now(), totals));
+        totals
+    }
+}
+
+fn totals_sql() -> String {
+    format!(
+        "WITH images AS (
+             SELECT max(i.bytes)::bigint AS bytes
+             FROM board_post_images pi
+             JOIN chat_images i ON i.id = pi.image_id
+             JOIN board_posts p ON p.id = pi.post_id
+             JOIN board_threads t ON t.id = p.thread_id
+             JOIN boards b ON b.id = t.board_id
+             WHERE b.archived_at IS NULL AND {IMAGE_SHOWN}
+             GROUP BY COALESCE(i.sha256, i.id::text)
+         ), videos AS (
+             SELECT max(f.bytes)::bigint + COALESCE(max(still.bytes), 0) AS bytes
+             FROM board_post_files f
+             JOIN board_posts p ON p.id = f.post_id
+             JOIN board_threads t ON t.id = p.thread_id
+             JOIN boards b ON b.id = t.board_id
+             LEFT JOIN chat_images still ON still.id = f.poster
+             WHERE b.archived_at IS NULL AND {VIDEO_SHOWN}
+             GROUP BY COALESCE(f.sha256, f.id::text)
+         ), counted AS (
+             SELECT (SELECT count(*) FROM images) AS images, (SELECT count(bytes) FROM images) AS sized, (SELECT count(*) FROM videos) AS videos,
+                    COALESCE((SELECT sum(bytes) FROM images), 0) + COALESCE((SELECT sum(bytes) FROM videos), 0) AS bytes
+         )
+         SELECT images, videos, CASE WHEN sized * 100 >= images * {SIZES_KNOWN_PERCENT} THEN bytes::bigint END AS bytes,
+                COALESCE((SELECT max(public_id) FROM board_posts), 0) AS up_to
+         FROM counted"
+    )
+}
+
+async fn media_totals(db: &sqlx::PgPool) -> Result<MediaTotals, sqlx::Error> {
+    sqlx::query_as(&totals_sql()).fetch_one(db).await
+}
+
+async fn shown_media(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashSet<Uuid>, sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT i.id FROM board_post_images pi JOIN chat_images i ON i.id = pi.image_id WHERE pi.post_id = ANY($1) AND {IMAGE_SHOWN}
+         UNION ALL
+         SELECT f.id FROM board_post_files f LEFT JOIN chat_images still ON still.id = f.poster WHERE f.post_id = ANY($1) AND {VIDEO_SHOWN}"
+    ))
+    .bind(posts)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().collect())
+}
+
+fn feed_sql(with_pictures: bool) -> String {
+    let only = if with_pictures {
+        format!(
+            "AND COALESCE(
+                 (SELECT true FROM board_post_images pi JOIN chat_images i ON i.id = pi.image_id WHERE pi.post_id = p.id AND {IMAGE_SHOWN} LIMIT 1),
+                 (SELECT true FROM board_post_files f LEFT JOIN chat_images still ON still.id = f.poster WHERE f.post_id = p.id AND {VIDEO_SHOWN} LIMIT 1),
+                 false)"
+        )
+    } else {
+        String::new()
+    };
+    format!(
         "SELECT p.public_id, b.slug, t.slug, t.subject, p.body, p.is_op, p.created_at,
                 (t.archived_at IS NOT NULL OR t.locked_at IS NOT NULL), t.sunk, p.thread_id, p.anon, p.as_account, p.author_id, p.id, p.reply_to
          FROM board_posts p
@@ -1929,9 +2028,16 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
          WHERE b.archived_at IS NULL AND t.archived_at IS NULL
            AND ($1::bigint IS NULL OR p.public_id < $1)
            AND ($2::text IS NULL OR b.slug = $2)
+           {only}
          ORDER BY p.public_id DESC
-         LIMIT $3",
+         LIMIT $3"
     )
+}
+
+async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>, Query(shape): Query<FeedShape>) -> Result<Response, ApiError> {
+    let with_pictures = shape.with.as_deref() == Some("pictures");
+    let limit = clamp(q.limit, if with_pictures { GALLERY_DEFAULT } else { FEED_DEFAULT }, 50);
+    let rows: Vec<(i64, String, String, String, String, bool, DateTime<Utc>, bool, bool, Uuid, String, bool, Option<Uuid>, Uuid, Option<i64>)> = sqlx::query_as(&feed_sql(with_pictures))
     .bind(q.before)
     .bind(q.board.as_deref().map(crate::askable))
     .bind(limit)
@@ -1939,7 +2045,12 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
     .await?;
     let post_ids: Vec<Uuid> = rows.iter().map(|row| row.13).collect();
     let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.14).collect();
-    let (pictures, voices, files, targets) = tokio::try_join!(pictures_of(&s.db, &post_ids), voices_of(&s.db, &post_ids), files_of(&s.db, &post_ids), reply_targets(&s.db, &reply_ids))?;
+    let (mut pictures, voices, mut files, targets) = tokio::try_join!(pictures_of(&s.db, &post_ids), voices_of(&s.db, &post_ids), files_of(&s.db, &post_ids), reply_targets(&s.db, &reply_ids))?;
+    if with_pictures {
+        let shown = shown_media(&s.db, &post_ids).await?;
+        pictures.values_mut().for_each(|images| images.retain(|image| shown.contains(&image.id)));
+        files.retain(|_, (file, _)| file.kind != "video" || shown.contains(&file.id));
+    }
     let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.11).filter_map(|row| row.12).collect();
     ids.extend(targets.values().filter(|target| target.show).filter_map(|target| target.author_id));
     let authors = authors_of(&s.db, &ids).await?;
@@ -1966,7 +2077,11 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<R
     }
     let next = posts.last().and_then(|p| p.get("postId")).cloned();
     let next = if (rows.len() as i64) == limit { next.unwrap_or(Value::Null) } else { Value::Null };
-    Ok(cached(json!({ "posts": posts, "next": next }), 2))
+    let mut answer = json!({ "posts": posts, "next": next });
+    if with_pictures {
+        answer["media"] = s.media_totals.read(&s.db).await.map_or(Value::Null, |t| json!({ "images": t.images, "videos": t.videos, "bytes": t.bytes, "upTo": t.up_to }));
+    }
+    Ok(cached(answer, 2))
 }
 
 const NEWS_SLUG_MAX: usize = 80;
@@ -5008,6 +5123,93 @@ mod tests {
         }
         assert_eq!(kept(fresh).await.unwrap(), Some(weight as i32));
         s.db.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_gallery_counts_public_board_pictures_only() {
+        let mut s = admin_state().await;
+        let shared = s.db.clone();
+        let own = format!("gallery_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        s.db = sqlx::postgres::PgPoolOptions::new().max_connections(5).connect_with(shared.connect_options().as_ref().clone().database(&own)).await.unwrap();
+        let db = s.db.clone();
+        crate::schema::ensure(&db).await.unwrap();
+
+        let board = |slug: &'static str, gone: bool| {
+            sqlx::query_scalar::<_, Uuid>("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position, archived_at) VALUES ($1, $1, 1, 10, 10, 100, 90, CASE WHEN $2 THEN now() END) RETURNING id").bind(slug).bind(gone).fetch_one(&db)
+        };
+        let thread = |board: Uuid, slug: &'static str, archived: bool| {
+            sqlx::query_scalar::<_, Uuid>("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, archived_at, archive_reason) VALUES ($1, $2, $2, '\x01', 10, true, CASE WHEN $3 THEN now() END, CASE WHEN $3 THEN 'cap' END) RETURNING id").bind(board).bind(slug).bind(archived).fetch_one(&db)
+        };
+        let post = |thread: Uuid, text: &'static str| sqlx::query_as::<_, (Uuid, i64)>("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\x01', 'a', $2) RETURNING id, public_id").bind(thread).bind(text).fetch_one(&db);
+        let image = |sha: &'static str, bytes: Option<i32>, nsfw: bool| {
+            sqlx::query_scalar::<_, Uuid>("INSERT INTO chat_images (id, mime, sha256, bytes, nsfw, width, height) VALUES (gen_random_uuid(), 'image/webp', $1, $2, $3, 40, 30) RETURNING id").bind(sha).bind(bytes).bind(nsfw).fetch_one(&db)
+        };
+        let attach = |post: Uuid, image: Uuid, at: i16| sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, $3)").bind(post).bind(image).bind(at).execute(&db);
+        let clip = |post: Uuid, sha: &'static str, still: Uuid| {
+            sqlx::query("WITH v AS (INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, intended_kind) VALUES (gen_random_uuid(), 'video/mp4', 5000, 1000, $3, 'board') RETURNING id)
+                 INSERT INTO board_post_files (kind, mime, name, bytes, sha256, video_id, poster, post_id, posted_at) SELECT 'video', 'video/mp4', 'clip.mp4', 5000, $2, v.id, $3, $1, now() FROM v").bind(post).bind(sha).bind(still).execute(&db)
+        };
+        let take_down = |id: Uuid| sqlx::query("INSERT INTO media_removed (id, kind) VALUES ($1, 'image')").bind(id).execute(&db);
+        let asked = |s: AppState| async move { body_of(feed(State(s), list_query(None, None), Query(FeedShape { with: Some("pictures".into()) })).await.unwrap()).await };
+        let ids = |answer: &Value| answer["posts"].as_array().unwrap().iter().map(|p| p["postId"].as_i64().unwrap()).collect::<Vec<_>>();
+
+        sqlx::query("DELETE FROM boards").execute(&db).await.unwrap();
+        let (open, closed) = (board("open", false).await.unwrap(), board("closed", true).await.unwrap());
+        let (live, kept, hidden) = (thread(open, "live", false).await.unwrap(), thread(open, "kept", true).await.unwrap(), thread(closed, "hidden", false).await.unwrap());
+
+        sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) SELECT id, '\x01', 'a' FROM board_threads").execute(&db).await.unwrap();
+
+        let empty = asked(s.clone()).await;
+        assert_eq!((ids(&empty), empty["media"].clone()), (vec![], json!({ "images": 0, "videos": 0, "bytes": 0, "upTo": 0 })));
+
+        let (first, first_no) = post(live, "two pictures").await.unwrap();
+        attach(first, image("one", Some(100), false).await.unwrap(), 0).await.unwrap();
+        let down = image("down", Some(1_000_000), false).await.unwrap();
+        attach(first, down, 1).await.unwrap();
+        take_down(down).await.unwrap();
+        post(live, "words only").await.unwrap();
+        let (again, again_no) = post(live, "the same file").await.unwrap();
+        attach(again, image("one", None, false).await.unwrap(), 0).await.unwrap();
+        let (film, film_no) = post(live, "a video").await.unwrap();
+        clip(film, "film", image("still", Some(30), false).await.unwrap()).await.unwrap();
+        let (covered, _) = post(live, "held back").await.unwrap();
+        attach(covered, image("nsfw", Some(1_000_000), true).await.unwrap(), 0).await.unwrap();
+        let (bad_film, _) = post(live, "a video with a bad still").await.unwrap();
+        clip(bad_film, "bad", image("bad still", Some(1_000_000), true).await.unwrap()).await.unwrap();
+        let (old, _) = post(kept, "in the archive").await.unwrap();
+        attach(old, image("old", Some(20), false).await.unwrap(), 0).await.unwrap();
+        let (gone, last_no) = post(hidden, "a board that is gone").await.unwrap();
+        attach(gone, image("gone", Some(1_000_000), false).await.unwrap(), 0).await.unwrap();
+        image("private", Some(1_000_000), false).await.unwrap();
+        image("one", Some(999), false).await.unwrap();
+
+        let totals = media_totals(&db).await.unwrap();
+        assert_eq!(totals, MediaTotals { images: 2, videos: 1, bytes: Some(100 + 20 + 5000 + 30), up_to: last_no });
+        let listed = asked(s.clone()).await;
+        assert_eq!(ids(&listed), [film_no, again_no, first_no], "newest first, and only posts with something to show");
+        assert_eq!(listed["posts"][2]["images"].as_array().unwrap().len(), 1, "a picture that was taken down is left out of its post");
+        assert_eq!(listed["media"]["images"], json!(0), "the totals are kept for a minute");
+
+        let plain = body_of(feed(State(s.clone()), list_query(None, None), Query(FeedShape { with: None })).await.unwrap()).await;
+        assert!(plain.get("media").is_none() && ids(&plain).len() == 6, "{plain}");
+
+        attach(old, image("no size", None, false).await.unwrap(), 1).await.unwrap();
+        assert_eq!(media_totals(&db).await.unwrap(), MediaTotals { images: 3, bytes: None, ..totals }, "a size is told once nearly all are known");
+        let many: Vec<Uuid> = sqlx::query_scalar("INSERT INTO chat_images (id, mime, sha256, bytes) SELECT gen_random_uuid(), 'image/webp', 'm' || n, 1 FROM generate_series(1, 16) n RETURNING id").fetch_all(&db).await.unwrap();
+        for (n, id) in many.into_iter().enumerate() {
+            let (each, _) = post(kept, "one more").await.unwrap();
+            attach(each, id, (n % 10) as i16).await.unwrap();
+        }
+        let sized = |t: MediaTotals| (t.images, t.bytes);
+        attach(old, image("no size either", None, false).await.unwrap(), 2).await.unwrap();
+        assert_eq!(sized(media_totals(&db).await.unwrap()), (20, Some(5150 + 16)), "18 of 20 is enough");
+        attach(old, image("nor this", None, false).await.unwrap(), 3).await.unwrap();
+        assert_eq!(sized(media_totals(&db).await.unwrap()), (21, None));
+
+        db.close().await;
         sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
     }
 

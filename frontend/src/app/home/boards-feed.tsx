@@ -7,8 +7,10 @@ import { postLead, postPictures } from '@/app/board/lead'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
 import { useEarlyFilters } from '@/app/board/prefs'
+import { useArrivals } from '@/app/home/arrivals'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
-import { allows } from '@/contracts/board-filters'
+import { allowsPost, quoteOf, TEXT_MOST } from '@/app/home/feed-words'
+import { Gallery } from '@/app/home/gallery'
 import { NEWS_KEY, newsCopy } from '@/app/home/last-news'
 import { NewsPreviewCard, useNewsPreviewAhead } from '@/app/home/NewsPreviewCard'
 import { newsSlot } from '@/app/home/news-slot'
@@ -44,27 +46,9 @@ const ROW_LINK =
   'grid h-full items-center rounded-card outline-none hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
 const CELL = 'truncate px-1.5 max-md:px-[5px]'
 const CUT = `${CELL} pointer-events-none`
-const TEXT_MOST = 280
 const AGE = 'text-right text-textTertiary'
 const NEW_COLS = 'grid-cols-[4.5rem_minmax(0,2fr)_minmax(0,3fr)_1.75rem_4.375rem] max-md:grid-cols-[4.25rem_minmax(0,2fr)_minmax(0,3fr)_1.625rem_4.125rem]'
 const NEWS_COLS = 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.375rem] max-md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)_4.125rem]'
-
-interface Arrivals {
-  key: string
-  known: Set<number> | null
-  landed: Set<number>
-}
-
-export function useArrivals(ids: number[]): Set<number> {
-  const key = ids.join(',')
-  const [seen, setSeen] = useState<Arrivals>({ key: '', known: null, landed: new Set() })
-  if (seen.key !== key) {
-    const known = seen.known
-    const landed = known ? new Set(ids.filter((id) => !known.has(id))) : new Set<number>()
-    setSeen({ key, known: ids.length > 0 ? new Set([...(known ?? []), ...ids]) : null, landed })
-  }
-  return seen.landed
-}
 
 function NewPill() {
   const paused = useFeedHeld()
@@ -74,11 +58,6 @@ function NewPill() {
       {paused ? 'paused' : 'new posts'}
     </span>
   )
-}
-
-function quoteOf(post: FeedPost): string | null {
-  const quoted = post.kind === 'reply' ? plainSnippet(post.reply?.text ?? '', 120).replace(/\s+/g, ' ').trim() : ''
-  return quoted && quoted !== post.subject.replace(/\s+/g, ' ').trim() ? quoted : null
 }
 
 function NewRow({ post, eager }: { post: FeedPost; eager: boolean }) {
@@ -118,7 +97,7 @@ function NewRow({ post, eager }: { post: FeedPost; eager: boolean }) {
 function NewPosts() {
   const { filters, ready } = useEarlyFilters()
   const posts = useFeedPosts()
-  const shown = posts.filter((post) => ready && allows(filters, `${post.subject} ${plainSnippet(post.text, 280)} ${quoteOf(post) ?? ''}`))
+  const shown = posts.filter((post) => ready && allowsPost(filters, post))
   const arrived = useArrivals(shown.map((post) => post.postId))
   const still = useReducedMotion()
   const box = useRef<HTMLDivElement>(null)
@@ -235,9 +214,12 @@ export function SiteNews() {
   return (
     <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
       <section aria-labelledby="new-title" data-title="new posts" className={PANE}>
-        <h2 className="flex min-h-9 items-center">
-          <NewPill />
-        </h2>
+        <div className="flex min-h-9 items-center justify-between gap-3">
+          <h2 className="flex shrink-0 items-center">
+            <NewPill />
+          </h2>
+          <Gallery />
+        </div>
         <NewPosts />
       </section>
       <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
