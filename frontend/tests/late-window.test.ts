@@ -3638,6 +3638,75 @@ for (const by of ['the keys', 'the button']) {
     await savesOnce([false, true, false, true], { add: ['green', 'red'], remove: [] })
   })
 
+  const openedBefore = async (meanwhile?: ByOther) => {
+    withThree({ roles: ['red', 'blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await save()
+    await elsewhere({ roles: [] })
+    await press('channel-role-red')
+    await save()
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+    assert.equal(waits.length, 1)
+    if (meanwhile) await elsewhere(meanwhile)
+    await press('channel-role-red')
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+  }
+  const lostBefore = 'channel visibility not saved: could not reach the server'
+  const allLit = () => has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
+  const savesNothing = async () => {
+    parts.length = 0
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, parts], [[], []])
+  }
+
+  for (const [what, after, shown, told] of [
+    ['everyone is lit as on the page', undefined, [true, false, false, false], lostBefore],
+    ['the role another owner picked since is lit alone', { roles: ['green'] }, [false, false, false, true], lostBefore],
+    ['the line goes when that repeat arrives after all', { roles: ['blue'] }, [false, false, true, false], '']
+  ] as [string, ByOther | undefined, boolean[], string][])
+    test(`a role she never touched goes dark when another owner opened the channel before the break, and her save sends nothing: ${what}, saved by ${by}`, async () => {
+      await openedBefore()
+      if (after) await elsewhere(after)
+      assert.deepEqual([allLit(), inWindow()], [shown, lostBefore])
+      await savesNothing()
+      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? shown : false, told, false])
+    })
+
+  for (const [when, meanwhile, after] of [
+    ['while the repeat was out', { roles: [], hidden: true }, undefined],
+    ['after it was lost', undefined, { roles: [], hidden: true }]
+  ] as [string, ByOther | undefined, ByOther | undefined][])
+    test(`a role she never touched goes dark when another owner opened the channel before the break and hid it ${when}, and her save asks, saved by ${by}`, async () => {
+      await openedBefore(meanwhile)
+      if (after) await elsewhere(after)
+      const none = [false, false, false, false]
+      assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [none, lostBefore, true])
+      for (let n = 0; n < 2; n += 1) {
+        await savesNothing()
+        assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [none, 'channel visibility not saved: pick everyone or a role', true])
+      }
+      await press('channel-role-green')
+      await save()
+      await pass(1000)
+      assert.deepEqual([puts.length, parts[0]?.add], [1, ['green']])
+    })
+
+  test(`everyone is lit and nothing is sent when another owner opens the channel again that was hidden while the repeat was out, saved by ${by}`, async () => {
+    await openedBefore({ roles: [], hidden: true })
+    await elsewhere({ roles: [], hidden: false })
+    assert.deepEqual([allLit(), inWindow()], [[true, false, false, false], lostBefore])
+    await savesNothing()
+    assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? [true, false, false, false] : false, lostBefore])
+  })
+
   for (const beside of [false, true])
     test(`everyone does not light by itself when the waiting role is unticked after the repeat was lost and another owner takes the last other one off, and her save asks${beside ? ' and stores the name beside it' : ''}, saved by ${by}`, async () => {
       const shown = () => has('channel-name') && lit('seers-everyone', 'role-red', 'role-green')
