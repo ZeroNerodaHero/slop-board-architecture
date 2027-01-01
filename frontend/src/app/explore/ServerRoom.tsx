@@ -1546,7 +1546,11 @@ function ChannelDialog({
       return false;
     }
     const isRenamed = nameOwed();
-    if (!isRenamed && !reworded) return true;
+    if (!isRenamed && !reworded) {
+      if (!own || own.name === clean) return true;
+      settle(['name'], typed);
+      return false;
+    }
     setSending(true);
     setStatus('');
     setRefused(null);
