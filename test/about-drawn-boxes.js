@@ -105,6 +105,37 @@ const heightKept = async (at, change, w) => {
   const { drawn, saved } = await narrowed(at, change, w);
   expect(drawn === saved, `the block is drawn ${drawn} rows and saved ${saved}`);
 };
+const formsKept = async (at) => {
+  const looks = (page) => page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map(({ style, firstElementChild }) => `${style.width} ${parseFloat(getComputedStyle(firstElementChild.querySelector('[data-size]') ?? firstElementChild).fontSize).toFixed(1)}`).join(', '));
+  const opened = async (page) => {
+    await page.waitForFunction((count) => [...document.querySelectorAll('[data-kind] .about-md')].filter(({ style }) => style.width && !style.display).length === count, at.blocks.length);
+    await wait(500);
+  };
+  await at.page.waitForLoadState('networkidle');
+  await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
+  await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
+  await opened(at.page);
+  await at.page.evaluate(() => {
+    window.bare = [];
+    const look = () => {
+      window.bare.push([...document.querySelectorAll('[data-kind] .about-md')].filter(({ style }) => !style.width).length);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const other = await at.context.newPage();
+  await other.goto(`${BASE}/about-me/billy`);
+  await opened(other);
+  await other.evaluate(() => localStorage.setItem('settings.textSize', '100'));
+  await other.reload();
+  await opened(other);
+  const fresh = await looks(other);
+  await other.close();
+  await until(async () => (await looks(at.page)) === fresh, 'the words look as on a new page');
+  const [frames, most] = await at.page.evaluate(() => [window.bare.length, Math.max(...window.bare)]);
+  expect(frames > 10, `only ${frames} frames were drawn`);
+  expect(most === 0, `${most} of ${at.blocks.length} texts stand without their fitted width for a frame`);
+};
 const FONT_MS = 4000;
 const WIDTHS = [800, 1280, 1920];
 const firstSaved = {};
@@ -587,6 +618,7 @@ const CASES = {
       const looks = () =>
         at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => [words, ...words.querySelectorAll('[data-size], h2')].map((one) => parseFloat(getComputedStyle(one).fontSize).toFixed(1)).join(' and ')).join(', '));
       const shown = () => at.page.locator('[data-kind] .about-md').nth(at.blocks.length - 1).waitFor();
+      await at.page.waitForLoadState('networkidle');
       await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
       await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
       await shown();
@@ -606,6 +638,18 @@ const CASES = {
       expect(large !== fresh, `the words are the same at both sizes: ${fresh}`);
       expect(now === fresh, `the words stay ${now}, a new page has ${fresh}`);
     }
+  },
+  'many long narrow texts while the text gets smaller': {
+    on: 'desktop',
+    cols: 32,
+    blocks: Array.from({ length: 60 }, (_, i) => block(`m${i}`, 1 + (i % 30), 1 + Math.floor(i / 30) * 8, 1, 8, `{2xl|${'Won moss '.repeat(60).trim()}}`)),
+    run: formsKept
+  },
+  'narrow blocks of many headings while the text gets smaller': {
+    on: 'desktop',
+    cols: 32,
+    blocks: Array.from({ length: 12 }, (_, i) => block(`m${i}`, 1 + i, 1, 1, 8, '# W\n'.repeat(2475))),
+    run: formsKept
   },
   'larger text behind the settings': {
     on: 'desktop',
@@ -681,12 +725,18 @@ const CASES = {
     cols: 32,
     blocks: thin(1),
     run: async (at) => {
-      await at.keys('tall', 'Alt+Shift+ArrowRight');
-      await narrowed(at, () => at.page.locator('#about-undo').click(), 1);
-      await narrowed(at, () => at.page.locator('#about-redo').click(), 2);
-      await at.keys('tall', 'Alt+Shift+ArrowLeft');
-      await narrowed(at, () => at.page.locator('#about-undo').click(), 2);
-      await narrowed(at, () => at.page.locator('#about-redo').click(), 1);
+      const keptAs = async (way, w, h) => {
+        const { saved } = await narrowed(at, () => at.page.locator(`#about-${way}`).click(), w);
+        expect(saved === h, `${way} to ${w} columns saves ${saved} rows, not ${h}`);
+      };
+      const first = at.blocks[0].h;
+      const wide = (await narrowed(at, () => at.keys('tall', 'Alt+Shift+ArrowRight'), 2)).saved;
+      await keptAs('undo', 1, first);
+      await keptAs('redo', 2, wide);
+      const thinner = await narrowed(at, () => at.keys('tall', 'Alt+Shift+ArrowLeft'), 1);
+      expect(thinner.saved === thinner.drawn, `the block is drawn ${thinner.drawn} rows and saved ${thinner.saved}`);
+      await keptAs('undo', 2, wide);
+      await keptAs('redo', 1, thinner.saved);
     }
   },
   'fonts that arrive late': {
