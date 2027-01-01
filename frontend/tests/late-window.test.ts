@@ -11422,6 +11422,21 @@ test('settings closed, the channel renamed by somebody else between two saves re
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], undefined, '#songs visibility and cooldown'])
 })
 
+for (const away of [false, true])
+  for (const [how, whys, title] of [
+    ['each for its own reason', ['not allowed', 'too long', 'name taken'], '#one visibility, cooldown and name'],
+    ['for one reason', ['not allowed', 'not allowed', 'not allowed'], '#one changes']
+  ] as const)
+    test(`settings closed, a channel's visibility, cooldown and name are refused ${how}: the title is ${title}${away ? ', behind its group on another page' : ''}`, async () => {
+      await openOne()
+      await savedLate(picksRole, picksCooldown(30), () => type('channel-name', 'news'))
+      await shut()
+      if (away) await move('/home')
+      let n = 0
+      await refusedNow([/^PUT /, () => says(403, { error: whys[n++] })])
+      assert.deepEqual(inNotice(), [[`group-action-error: not saved: ${[...new Set(whys)].join(', ')}`], away ? 'slop' : undefined, title])
+    })
+
 for (const closes of [false, true])
   test(`settings ${closes ? 'closed' : 'open'}, a channel's name saved first and its cooldown after it, neither stored: the cooldown stands before the name`, async () => {
     await openOne()

@@ -79,12 +79,28 @@ const ends = ({ answers, value }: Part, now: Owed | undefined): boolean => answe
 
 const together = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])];
 
+const partsOf = ({ whats, named = whats }: Unsaved): string[] => named;
+
+function eachOf(unsaved: Unsaved): string[] | null {
+  const parts = partsOf(unsaved);
+  const { whys, each = whys.length === 1 ? parts.map(() => whys[0] ?? '') : [] } = unsaved;
+  return each.length === parts.length ? each : null;
+}
+
+function eachTogether(now: Unsaved, next: Unsaved): string[] | null {
+  const [before, after] = [eachOf(now), eachOf(next)];
+  if (!before || !after) return null;
+  const why = new Map([...partsOf(now).map((part, i) => [part, before[i] ?? ''] as const), ...partsOf(next).map((part, i) => [part, after[i] ?? ''] as const)]);
+  return [...why.values()];
+}
+
 export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   if (!now) return next;
   const undone = [...(now.undone ?? []), ...(next.undone ?? [])];
   const of = (now.of ?? next.of) && { ...now.of, ...next.of };
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
-  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }) };
+  const each = named && of && eachTogether(now, next);
+  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(each && { each }) };
 }
 
 export function namedByChannel(unsaved: Unsaved): Unsaved {
@@ -100,11 +116,11 @@ export function namesOf(whats: string[]): string {
   return second ? `${first} and ${alike ? second.slice(group.length) : second}` : first;
 }
 
-export function partsText(whats: string[], each: string[]): { text: string; what: string } {
+function partsText(whats: string[], each: string[]): { text: string; what: string } {
   const [first = '', ...rest] = whats;
   const group = `${first.split(' ')[0]} `;
   const named = [first, ...rest.map((what) => (what.startsWith(group) ? what.slice(group.length) : what))];
-  return { text: `not saved: ${each.join(', ')}`, what: `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` };
+  return { text: `not saved: ${each.filter(Boolean).join(', ')}`, what: `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` };
 }
 
 const channelIn = (what: string): string => what.split(' ')[0] ?? '';
@@ -153,8 +169,14 @@ export function inPartOrder(unsaved: Unsaved): Unsaved {
   const parts = named ?? whats;
   if (!areOfOne(parts) || (!named && (channelIn(parts[0] ?? '') !== 'channel' || Object.keys(of).length > 1))) return unsaved;
   const ofEach = each?.length === parts.length ? byPart(parts, each) : null;
-  const reasons = ofEach ? together(ofEach.filter(Boolean), []) : byPart(parts, whys);
+  const reasons = ofEach ? together(ofEach.filter(Boolean), whys) : byPart(parts, whys);
   return { ...unsaved, whats: byPart(parts, whats), whys: reasons, ...(named && { named: byPart(parts, named) }), ...(ofEach && { each: ofEach }) };
+}
+
+export function partsTold(unsaved: Unsaved): { text: string; what: string } | null {
+  const { of, each = [] } = unsaved;
+  const parts = partsOf(unsaved);
+  return of && parts.length > 2 && each.length === parts.length && new Set(each.filter(Boolean)).size > 1 && areOfOne(parts) ? partsText(parts, each) : null;
 }
 
 function fieldsOf({ whats, named }: Unsaved): string {
@@ -197,7 +219,7 @@ export function refusalWords(told: Unsaved, away: boolean): { text: string; what
       presses.map(({ doing, what, asks, tries }) => tries ?? (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
       []
     );
-  if (presses.length === 0) return { text: unsavedText(unsaved), what: fieldsOf(unsaved) };
+  if (presses.length === 0) return partsTold(unsaved) ?? { text: unsavedText(unsaved), what: fieldsOf(unsaved) };
   const many = `${words(true).length} changes`;
   if (words(named).length > 2 && presses.some(({ asks, tries }) => asks ?? tries)) return { text: `${many}: ${unsaved.whys.join(', ')}`, ...(named && { lead: many }) };
   if (words(named).length > 2) return { text: unsavedText(unsaved), what: 'changes' };
