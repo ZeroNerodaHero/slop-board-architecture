@@ -41,6 +41,7 @@ export interface Part {
   by?: number;
   owed?: boolean;
   isLate?: true;
+  mayLand?: () => boolean;
   answers?: string;
   stored: () => boolean;
   untold?: (n: number) => void;
@@ -360,8 +361,8 @@ function settles(book: Book): { end: SavesEnd; endOf: (field: string) => SavesEn
     each: left.map((one) => one.why ?? ''),
     alone: book.presses === 1 && !left.some((one) => one.unsent)
   };
-  const late = left.filter((one) => one.isLate && one.why !== null);
-  if (late.length > 0) told.late = { unsaved: { whats: late.map((one) => one.what), whys: together(late.flatMap((one) => one.why ?? []), []), alone: false }, isOut: () => late.some((one) => !one.stored()) };
+  const late = left.filter((one) => (one.isLate || one.mayLand) && one.why !== null);
+  if (late.length > 0) told.late = { unsaved: { whats: late.map((one) => one.what), whys: together(late.flatMap((one) => one.why ?? []), []), alone: false }, isOut: () => late.some((one) => (one.isLate ? !one.stored() : one.mayLand?.())) };
   book.tell(told, Object.fromEntries(left.map((one) => [one.field, one.by])));
   const endOf = (of: Owed[]): SavesEnd => (of.length === 0 ? 'stored' : of.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored');
   return { end: endOf(left), endOf: (field) => endOf(left.filter((one) => one.field === field)) };
