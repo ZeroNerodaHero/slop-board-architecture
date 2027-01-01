@@ -2198,11 +2198,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     void readAgain(room).then((after) => same() && inOpen((now) => withStored(now, sent, left, after, false)));
   }
 
-  function showKept(press: ChannelDraft) {
+  function showKept(press: ChannelDraft): ChannelDraft | null {
     const before = openNow.current;
     setDraft((now) => (now && sameOpening(now, press) ? withKept(now, roomNow(room)) : now));
     const shown = openNow.current;
     asked.current = shown && before && sameOpening(before, press) && alikeChannel(before, press) ? { shown, at: timeNow() } : null;
+    return asked.current && shown;
   }
 
   const inRoom = (now: ChannelDraft): ChannelDraft => followed(settledOf(now), roomNow(room));
@@ -2211,7 +2212,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const now = openNow.current;
     if (!now || !sameOpening(now, open) || (!here.current && read.has(open.opening))) return false;
     const form = inRoom(now);
-    return stillAsks(form) || (!open.aside && seersPicked(form) === 'hidden');
+    return stillAsks(form) || (!open.aside && (form.picked?.seers === 'shown' || seersPicked(form) === 'hidden'));
   }
 
   function askedAgain(open: ChannelDraft) {
@@ -2479,7 +2480,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     }
     const clean = cleanName(open.name);
     const inOpen = inOpening(open);
-    const close = () => setDraft((now) => (now && withOwnAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, open, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
+    let drawn = open;
+    const close = () => setDraft((now) => (now && withOwnAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
     if (waited) {
       const before = last.current;
       if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open) && !open.forAll) {
@@ -2533,7 +2535,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && ((field === 'seers' && isHeldBack) || (isOwed[field] && !hasLanded(open, field, live, item))));
     const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
     const isMore = nameOwed(open, live, item, turn.pressed.n) || (!isVoice(item) && cooldownOwed(open, item));
-    const beside = orders && isMore && item.hidden === true && seersOwed(open, live, item) === 'pick';
+    const beside = orders && isMore && seersOwed(open, live, item) === 'pick';
     const aside = beside || (orders && open.aside === true && seersOwed(open, live, item) === null);
     const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !turnedDown.includes(field) && !(aside && field === 'seers')).forEach((field) => press.failed(err, field));
     last.current = { draft: open, saved: false, beside };
@@ -2545,10 +2547,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     try {
         const seers = orders ? seersOwed(open, live, item) : null;
         if (orders && seers === null && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
-        if (seers === 'pick' && !beside) {
-          showKept(open);
-          throw new Error(PICK_WHO);
+        if (seers === 'pick' && !(beside && item.hidden)) {
+          drawn = showKept(open) ?? open;
         }
+        if (seers === 'pick' && !beside) throw new Error(PICK_WHO);
         if (!isUnsent('seers') && !aside) await orLeft('seers', async () => {
           if (seers !== 'send') return;
           const { roles: kept, change: part } = seersAsked(open, live, item);
@@ -2599,7 +2601,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     } catch (err) {
       if (!cut.aborted) failed(err);
     } finally {
-      if (aside && !cut.aborted) tellQuestion(press, open);
+      if (aside && !cut.aborted) tellQuestion(press, drawn);
       if (!cut.aborted) {
         for (const field of turnedDown) press.failed(refusedOf(asked).get(field), field);
         tellUnsent(press, open, unsent);
