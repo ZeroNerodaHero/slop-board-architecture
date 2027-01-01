@@ -2685,8 +2685,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const cooldown = orders && !isVoice(item) ? owed.cooldown : undefined;
     const opens = asks && owed.seers?.roles.length === 0 && !owed.seers.change;
     const seers = orders && !opens ? owed.seers : undefined;
-    const waitsBarred = !orders && owed.seers === undefined && isWaiting(open, live);
-    const isHeldBack = waitsBarred && !isAllHeld(open, live, item);
+    const waiting = orders || owed.seers !== undefined ? undefined : [open, ...before.filter((one) => !sameOpening(one, open)).reverse()].find((one) => isWaiting(one, live) && !isAllHeld(one, live, item));
+    const isHeldBack = waiting !== undefined;
     const isSent = (field: ChannelField) => (field === 'seers' ? seers : cooldown) !== undefined;
     const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : isRefused(field) || (field === 'seers' && (isHeldBack || (unsure && !orders)))));
     const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
@@ -2724,15 +2724,14 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       return keptIds(stored ? roomNow(room) : live, stored ?? item);
     };
     const isWhole = (now: ChannelDraft) => !!now.cleared && now.cleared !== open.cleared && now.roles.length > 0;
-    const whole = (now: ChannelDraft) => ({ ...now, was: { ...now.was, roles: [...new Set([...now.was.roles.filter((id) => !now.roles.includes(id)), ...pageRoles()])] }, touched: now.roles });
+    const whole = (now: ChannelDraft) => ({ ...now, was: { ...now.was, roles: [...new Set([...now.was.roles.filter((id) => !now.roles.includes(id)), ...pageRoles()])] }, rests: undefined, touched: now.roles });
     const withSent = (draft: ChannelDraft, roles: string[]): ChannelDraft => {
-      const next = { ...draft, rests: undefined };
-      if (isWhole(next)) return whole(withSeers(next, roles, open.roles));
+      if (isWhole(draft)) return whole(withSeers({ ...draft, rests: undefined }, roles, open.roles));
       const lit = litOf();
-      if (lit === open.roles || next.roles !== open.roles) return withSeers(next, formRoles(roles), open.roles, unlit);
+      if (lit === open.roles || draft.roles !== open.roles) return withSeers(draft, formRoles(roles), open.roles, unlit);
       const stays = at.seers === before.length;
-      if (stays) return { ...withSeers(next, formRoles(roles), open.roles), roles: lit };
-      return resting(next, lit);
+      if (stays) return { ...withSeers(draft, formRoles(roles), open.roles), roles: lit };
+      return resting(draft, lit);
     };
     const resting = (next: ChannelDraft, lit: string[]): ChannelDraft => {
       const again = takenAgain();
@@ -2745,7 +2744,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       return seersChanged(next) || next.roles !== open.roles;
     };
     const aside = orders && open.aside === true && owed.seers === undefined && !unsure;
-    const asideBefore = !aside && !isRefused('seers') && owed.seers === undefined && !unsure && before.some((one) => one.aside && !sameOpening(one, open));
+    const asideBefore = !aside && !isHeldBack && !isRefused('seers') && owed.seers === undefined && !unsure && before.some((one) => one.aside && !sameOpening(one, open));
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
     const yields = !unsure && !isRefused('seers') && !carried('seers') && yieldsToOlder(open, live, item);
@@ -2760,7 +2759,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       answers: yields && !leavesOlder && part.field === 'seers' ? PICK_WHO : undefined
     }));
     const isOwnLost = orders && !unsure && owed.seers === undefined && !isRefused('seers') && isFollowing(open) && seersOwed(open, live, item) === null && mayLandLate(open);
-    press.owes(isHeldBack ? parts.map(heldBack(open)) : aside || asideBefore || (asks && (item.hidden || (unlit && !carried('seers')))) ? parts.map(asQuestion) : isOwnLost ? parts.map((part) => (part.field === 'seers' ? asLate(part, open) : part)) : parts);
+    press.owes(waiting ? parts.map(heldBack(waiting)) : aside || asideBefore || (asks && (item.hidden || (unlit && !carried('seers')))) ? parts.map(asQuestion) : isOwnLost ? parts.map((part) => (part.field === 'seers' ? asLate(part, open) : part)) : parts);
     if (isOwnLost) keepsOlder(press, open);
     for (const field of landed) press.done(field);
     if (answered && !isOwnLost) press.done('seers');
