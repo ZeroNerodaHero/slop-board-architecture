@@ -23134,6 +23134,31 @@ for (const [when, starts] of PRESSED_HIDDEN)
           slow = null
           await sendsEveryone()
         })
+    for (const how of ['in turn', 'at once'])
+      for (const by of ['the keys', 'the button'])
+        for (const isOut of [false, true])
+          test(`everyone pressed ${when} ${isOut ? 'while a name is out and saved before its answer goes out after the name' : 'goes out with a name saved after it'} when another owner ${what} before that save, ${how}, saved by ${by}`, async () => {
+            const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+            await starts()
+            slow = /^PUT |^PATCH /
+            storing = true
+            const names = async () => {
+              type('channel-name', 'solo')
+              await save()
+            }
+            const rest = async () => {
+              await press('channel-seers-everyone')
+              await opensIt()
+              await (isOut ? save() : names())
+            }
+            await (isOut ? names() : rest())
+            const later = async () => void (isOut && (await rest()))
+            await (how === 'at once' ? heldTwice(later) : later())
+            await answerAll()
+            await pass(1000)
+            assert.deepEqual([[...new Set(puts)].sort(), room.roles.flatMap((one) => one.channels)], [isOut ? ['one "solo"', 'solo/roles []'] : ['one "solo"', 'one/roles []'], []])
+            assert.deepEqual([has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [by === 'the keys' && [true, false, false], ''])
+          })
     test(`everyone pressed ${when} and not saved yet stays lit and is sent when another owner ${what}`, async () => {
       await starts()
       await press('channel-seers-everyone')
