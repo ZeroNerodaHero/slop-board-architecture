@@ -568,6 +568,31 @@ CASES['channel visibility: a role taken back in a hidden channel while its save 
   same([await mark(), it.at.came.length], ['only helpers', 1], 'what the row reads after cancel, and the saves that came');
   if (!it.phone) same(await it.page.locator('p#group-manage-error').textContent(), '', 'the line once its question was cancelled');
 };
+CASES['channel visibility: the question of a save she left for another tab is a notice over settings that names the channel'] = async (it) => {
+  it.at.room.channels[1].hidden = true;
+  await it.into('channels');
+  await says(it, [['seers', {}]]);
+  await it.page.locator('#channel-open-music', { hasText: 'hidden' }).waitFor();
+  await it.press('#channel-open-music');
+  it.at.slow = 'on its way';
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  if (it.phone) await it.page.goBack();
+  await it.into('roles');
+  await it.page.locator('#channel-form').waitFor({ state: 'detached' });
+  it.at.slow = null;
+  it.at.held.splice(0)[0]();
+  const notice = it.page.locator('#group-action-error');
+  await notice.filter({ hasText: 'pick everyone or a role' }).waitFor();
+  await wait(300);
+  if (process.env.SHOT) await it.page.screenshot({ path: `${process.env.SHOT}-${it.phone ? 390 : 1280}.png` });
+  same([(await notice.innerText()).includes('#music visibility'), await it.page.locator('#group-manage').isVisible(), await it.page.locator('#group-manage-error', { hasText: 'visibility' }).count()], [true, true, 0], 'whether the notice names the channel, settings are up, and the lines about it');
+  await it.press('#group-action-error button:text-is("ok")');
+  await notice.waitFor({ state: 'detached' });
+};
 CASES['a late ban: older than the last read of the group it changes nothing, a newer one takes the member off the list'] = async (it) => {
   const { room } = it.at;
   const shown = async (want, what) => {

@@ -16500,3 +16500,64 @@ for (const how of ['in turn', 'at once'])
         assert.deepEqual([rolePuts(), has('channel-name'), propsAt('channel-role-blue')['aria-pressed'], propsAt('channel-save').disabled], [[], true, true, false])
       })
     }
+
+const answeredBesideRead = async () => {
+  await askedOverEveryone()
+  await press('channel-role-blue')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-blue')
+  puts.length = 0
+  slow = /^PUT /
+}
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves, name] of [['name', () => nameAndSave('solo'), 'solo'], ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one']] as const) {
+    test(`a question about a lost answer to one she read is told after cancel once the ${what} beside it is through, ${how}`, async () => {
+      await answeredBesideRead()
+      await saves()
+      await press('channel-cancel')
+      if (how === 'at once') breaksOnce()
+      await answerAll()
+      assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), stage.shown], [[], false, `#${name} visibility not saved: pick everyone or a role`, []])
+    })
+    test(`a question about a lost answer to one she read is told by a notice once settings are closed, over a ${what}, ${how}`, async () => {
+      await answeredBesideRead()
+      await saves()
+      await shut()
+      if (how === 'at once') breaksOnce()
+      await answerAll()
+      await pass(400)
+      assert.deepEqual([rolePuts(), stage.shown], [[], ['group-action-error: not saved: pick everyone or a role']])
+      assert.equal(whats.at(-1), `#${name} visibility`)
+    })
+    for (const read of [false, true])
+      test(`a question she never saw is a notice that names the channel when she is on another tab of settings once the ${what} is through, ${how}${read ? ', after one she read' : ''}`, async () => {
+        if (read) await answeredBesideRead()
+        else {
+          byOther({ hidden: true })
+          await openOne()
+          await press('channel-role-red')
+          await saveLost('roles', NO_ANSWER[0]![1])
+          await press('channel-role-red')
+          puts.length = 0
+          slow = /^PUT /
+        }
+        await saves()
+        await press('manage-tab-roles')
+        if (how === 'at once') breaksOnce()
+        await answerAll()
+        await pass(400)
+        assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', ['group-action-error: not saved: pick everyone or a role']])
+        assert.equal(whats.at(-1), `#${name} visibility`)
+      })
+  }
+for (const how of ['in turn', 'at once'])
+  test(`a question she read stays untold on another tab of settings, ${how}`, async () => {
+    await askedOverEveryone()
+    slow = /^PUT /
+    await nameAndSave('solo')
+    await press('manage-tab-roles')
+    if (how === 'at once') breaksOnce()
+    await answerAll()
+    await pass(400)
+    assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', []])
+  })

@@ -2572,6 +2572,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
     if (cleanName(held.name) !== held.from) renamedIn.current.add(held.opening);
+    if (seersOwed(held, room, draftItem) === 'send') read.delete(held.opening);
     const ends = pressing(held);
     const key = lineOf(held);
     const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
@@ -2586,6 +2587,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (lineAsks.current !== null) read.add(lineAsks.current);
       const told = next && { ...next, alone: false, of: titled(held, draftItem, channelTitle(called.here() ?? called.last(), draftItem)), ...(isGone && { page: true as const }) };
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
+      if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
       tell(told && isApart ? namedByChannel(told) : told);
     };
     void saveInTurn(key, tellOfIt, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
