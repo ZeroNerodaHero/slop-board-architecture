@@ -3359,6 +3359,53 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([rolePuts(), inWindow(), isDone()], [['one/roles []'], '', true])
   })
 
+  for (const how of ['in turn', 'at once'])
+    for (const given of [true, false])
+      test(`a waiting role is ${given ? 'not told once another owner gave it' : 'told as not allowed'} when a name is saved ${how} after the power is gone, saved by ${by}`, async () => {
+        await repeatLost(['red', 'blue', 'green'], false)
+        if (given) await elsewhere({ roles: ['red', 'green'] })
+        await mayOrder(false)
+        if (how === 'at once') slow = /^PUT /
+        puts.length = 0
+        type('channel-name', 'news')
+        await save()
+        if (how === 'at once') {
+          breaksOnce()
+          await answerAll()
+        }
+        await pass(1000)
+        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], given ? '' : 'channel visibility not saved: not allowed'])
+      })
+
+  const ENDS: [string, () => Promise<void>][] = [
+    ['another owner gives it', () => elsewhere({ roles: ['green', 'blue'] })],
+    ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })],
+    ['another owner deletes it from the group', async () => {
+      room = { ...room, roles: room.roles.filter((one) => one.id !== 'blue') }
+      heard({ what: 'unrole', id: 'blue', channels_changed: true })
+      await pass(300)
+    }]
+  ]
+  for (const how of ['in turn', 'at once'])
+    for (const [what, change] of ENDS)
+      test(`a waiting role is not told when ${what} while the name is out ${how} after the power is gone, saved by ${by}`, async () => {
+        await roleWaits()
+        await mayOrder(false)
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await save()
+        if (how === 'at once') {
+          breaksOnce()
+          const held = waits.splice(0)
+          for (const { go } of held) go()
+          await pass(300)
+        }
+        await change()
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], ''])
+      })
+
   test(`a heard role pressed off and on stays lit when another owner takes it off, and is sent, saved by ${by}`, async () => {
     await repeatLost(['red', 'blue', 'green'], false)
     await elsewhere({ roles: ['green', 'blue'] })
