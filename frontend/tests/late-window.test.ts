@@ -1355,7 +1355,7 @@ test('what a failed channel save did not bring over is sent again', async () => 
   await press('channel-role-red')
   await press('channel-cooldown-15')
   for (const [what, sent] of [
-    [/\/roles$/, ['one/roles ["red"]']],
+    [/\/(roles|cooldown)$/, ['one/roles ["red"]', 'one/cooldown 15']],
     [/\/cooldown$/, ['one/roles ["red"]', 'one/cooldown 15']],
     [null, ['one/cooldown 15']]
   ] as const) {
@@ -5001,7 +5001,7 @@ for (const ends of ['stored', 'refused'] as const)
     await pass(1000)
     lost = null
     const told = JSON.stringify(store.get(waitingAtom))
-    assert.deepEqual([windowSent().map(({ name }) => name), /broke/.test(told), /not your channel/.test(told)], ends === 'stored' ? [['newer'], false, false] : [[], true, true])
+    assert.deepEqual([windowSent().map(({ name }) => name), /broke/.test(told), /not your channel/.test(told)], ends === 'stored' ? [['newer'], false, false] : [['newer'], false, true])
   })
 
 test('settings: the same rename pressed again after a newer one of the channel window is told when it is left for somebody else', async () => {
@@ -5371,12 +5371,102 @@ test('settings: a cooldown the server refused stays told when the next save was 
   assert.equal(inWindow(), "channel cooldown not saved: you can't set a channel's cooldown")
 })
 
+const SEERS_NO = "you can't say who sees a channel"
+for (const [what, answers, sent, words] of [
+  ['who sees it is refused', [403], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], SEERS_NO],
+  ['the cooldown is refused', [200, 403], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], SEERS_NO],
+  ['both are refused, each for its own reason', [403, 400], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], `${SEERS_NO}, reason 2`],
+  ['who sees it is refused and the cooldown breaks', [403, 500], ['one/roles ["red"]', 'one/cooldown 30'], `${SEERS_NO}, reason 2`],
+  ['who sees it breaks', [500], ['one/roles ["red"]'], SEERS_NO],
+  ['the channel is gone', [404], ['one/roles ["red"]'], SEERS_NO],
+  ['the channel has changed', [409], ['one/roles ["red"]'], SEERS_NO]
+] as const)
+  test(`settings: of who sees a channel, its cooldown and its name what can still be saved goes out: ${what}`, async () => {
+    await openOne()
+    await picksRole()
+    await picksCooldown(30)()
+    let n = 0
+    lost = [/^PUT /, () => {
+      const status = answers[n] ?? 200
+      n += 1
+      return status === 200 ? says(200, { channel: 'one', roles: ['red'], cooldown: 30 }) : says(status, { error: n === 1 || what === 'the cooldown is refused' ? SEERS_NO : `reason ${n}`, ...(status === 409 && { code: 'channel_changed' }) })
+    }]
+    await nameAndSave('news')
+    await pass(1000)
+    lost = null
+    assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[...sent], true, words])
+  })
+
+test('settings: who sees a channel that was changed somewhere else beside a refused name is told as not allowed when it is held back later in the same line', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await saveKey()
+  await picksRole()
+  await nameKeyed('news')
+  lost = [ROLES_PUT, saveLeft]
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  lost = null
+  await mayOrder(false)
+  await nameKeyed('second')
+  lost = [PUT_ONE, () => {
+    lost = null
+    return says(409, { error: 'name taken' })
+  }]
+  await answerAll()
+  await pass(1000)
+  assert.equal(inWindow(), 'channel visibility not saved: not allowed')
+})
+
+test('settings: a stored cooldown follows another owner after who sees the channel was refused', async () => {
+  await openOne()
+  await picksCooldown(30)()
+  await saveKey()
+  await elsewhere({ cooldown: 30 })
+  await picksRole()
+  lost = [ROLES_PUT, () => says(403, { error: SEERS_NO })]
+  await saveKey()
+  await pass(1000)
+  lost = null
+  await elsewhere({ cooldown: 60 })
+  assert.deepEqual([lit('cooldown-30', 'cooldown-60', 'role-red'), keys.save!.dirty], [[false, true, true], true])
+})
+
+test('settings: a stored role follows another owner after the cooldown was refused', async () => {
+  await openOne()
+  await picksRole()
+  await saveKey()
+  await elsewhere({ roles: ['red'] })
+  await picksCooldown(30)()
+  lost = [/\/cooldown$/, () => says(403, { error: SEERS_NO })]
+  await saveKey()
+  await pass(1000)
+  lost = null
+  await elsewhere({ roles: ['blue'] })
+  assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-30'), keys.save!.dirty], [[false, true, true], true])
+})
+
+test('settings: who sees a channel that is refused although the page holds it stored already counts as stored', async () => {
+  await openOne()
+  await picksRole()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await elsewhere({ roles: ['red'] })
+  lost = [ROLES_PUT, () => says(403, { error: SEERS_NO })]
+  await answerAll()
+  lost = null
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [['one/roles ["red"]', 'one "news"'], false, '', []])
+})
+
 test('settings: who sees a channel refused by the server keeps its reason when the next save was pressed without the power, and a cooldown that was never sent does not get it', async () => {
   await openOne()
   slow = /^PUT /
   await picksRole()
-  await picksCooldown(30)()
   await submit('channel-name')
+  await picksCooldown(30)()
   await mayOrder(false)
   await nameAndSave('news')
   lost = [/\/roles$/, () => says(403, { error: "you can't say who sees a channel" })]

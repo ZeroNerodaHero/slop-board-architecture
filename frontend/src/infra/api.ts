@@ -52,6 +52,11 @@ export function leftUnwritten(err: unknown): boolean {
   return !!data && typeof data === 'object' && 'code' in data && data.code === 'save_left';
 }
 
+export function aboutTheChannel(err: unknown): boolean {
+  const data: unknown = err instanceof ApiError && err.data;
+  return statusOf(err) === 404 || (!!data && typeof data === 'object' && 'code' in data && data.code === 'channel_changed');
+}
+
 export const LEFT_WORDS = 'changed somewhere else';
 
 interface PartsLeft {

@@ -37,6 +37,7 @@ import {
   api,
   canEditChannel,
   type Channel,
+  aboutTheChannel,
   CHANNEL_CAP,
   type ChannelKind,
   type GroupBan,
@@ -2182,13 +2183,24 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     };
     const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(turn.pressed, field) });
     const left: ChannelField[] = [];
+    const turnedDown: ChannelField[] = [];
     let why: unknown = null;
+    let answered: ChannelField = 'seers';
     const orLeft = async (field: ChannelField, sent: () => Promise<unknown>) => {
+      answered = field;
       try {
         await sent();
         press.done(field);
       } catch (err) {
         const quiet = err instanceof Overtaken && !cut.aborted;
+        if (!leftUnwritten(err) && !quiet && (field === 'seers' || field === 'cooldown') && refusedForSure(err) && !aboutTheChannel(err)) {
+          const now = channelOf(roomNow(room).channels, open);
+          if (!now || !hasLanded(open, field, roomNow(room), now)) {
+            turnedDown.push(field);
+            return press.failed(err, field);
+          }
+          return press.done(field);
+        }
         if (!leftUnwritten(err) && !quiet) throw err;
         left.push(field);
         if (quiet) press.overtaken(field);
@@ -2198,7 +2210,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const isOwed = { seers: seersOwed(open, live, item) !== null, cooldown: !isVoice(item) && cooldownOwed(open, item) };
     const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && isOwed[field] && !hasLanded(open, field, live, item));
     const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
-    const failed = (err: unknown) => (['seers', 'cooldown', 'name'] as const).filter((field) => !isUnsent(field)).forEach((field) => press.failed(err, field));
+    const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !turnedDown.includes(field)).forEach((field) => press.failed(err, field));
     last.current = { draft: open, saved: false };
     setSaving({ stay, draft: open });
     press.owes(channelParts(open, live, item));
@@ -2222,7 +2234,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           );
         });
         if (!same()) return;
-        if (!left.includes('seers') && !isUnsent('seers'))
+        if (!left.includes('seers') && !turnedDown.includes('seers') && !isUnsent('seers'))
           inOpen((now) => (seers === null && !open.picked?.seers && now.picked?.seers ? now : withSeers(now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden))));
         const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
         if (!isUnsent('cooldown')) await orLeft('cooldown', async () => {
@@ -2238,14 +2250,14 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           );
         });
         if (!same()) return;
-        if (!left.includes('cooldown') && !isUnsent('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
+        if (!left.includes('cooldown') && !turnedDown.includes('cooldown') && !isUnsent('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         await orLeft('name', async () => {
           if (clean !== open.from) await rename(open.from, clean, open.uid, turnOf('name'));
         });
         if (why !== null) failed(why);
         else {
-          last.current = { draft: open, saved: unsent.length === 0 };
-          if (!stay) close();
+          last.current = { draft: open, saved: unsent.length === 0 && turnedDown.length === 0 };
+          if (!stay && turnedDown.length === 0) close();
         }
         if (left.length > 0 && same()) showStored(open, left);
         if (left.includes('name')) return;
