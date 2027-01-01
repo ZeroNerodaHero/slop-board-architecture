@@ -4203,6 +4203,7 @@ for (const by of ['the keys', 'the button']) {
     await savesOnce([false, true, false, true], { add: ['green', 'red'], remove: [] })
   })
 
+  const rolesKept = () => room.roles.filter((one) => (one.channels as string[]).includes('one')).map((one) => one.id).sort()
   const openedBefore = async (meanwhile?: ByOther, heardFirst = false) => {
     withThree({ roles: ['red', 'blue'] })
     await openOne()
@@ -4450,6 +4451,60 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? bare : false, ''])
     })
 
+  for (const left of ['her', 'the page'] as const) {
+    test(`everyone pressed in a form left dark by ${left} while a name is saved stays lit, and the form stays open, saved by ${by}`, async () => {
+      await leftDark(left)
+      type('channel-name', 'news')
+      slow = /^PUT /
+      puts.length = 0
+      await submit('channel-name')
+      await press('channel-seers-everyone')
+      await answerAll()
+      assert.deepEqual([allLit(), keys.save!.dirty, puts.some((one) => one.endsWith('/roles []'))], [[true, false, false, false], true, false])
+      puts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts().map((one) => one.split(' ')[1]), inWindow(), has('channel-name')], [['[]'], '', by === 'the keys'])
+    })
+  }
+
+  for (const when of ['before', 'after'])
+    test(`everyone pressed while the last role is taken off is not put out when that is stored, and is saved ${when} it is stored without a question, saved by ${by}`, async () => {
+      await leftDark('her')
+      storing = true
+      slow = /^PUT /
+      puts.length = 0
+      await save()
+      await press('channel-seers-everyone')
+      if (when === 'before') await saveKey()
+      await answerAll()
+      assert.deepEqual([allLit(), inWindow()], [[true, false, false, false], ''])
+      if (when === 'after') await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts().map((one) => one.split(' ')[1]), inWindow()], [['["blue"]', '[]'], ''])
+      assert.deepEqual([rolesKept(), room.channels.find((one) => one.name === 'one')!.hidden ?? false], [[], false])
+    })
+
+  for (const when of ['before the break', 'while the repeat is out'])
+    test(`the last role taken off that the page shows as hidden ${when} is asked about when it gets no answer, and is not sent again, saved by ${by}`, async () => {
+      await leftDark('her')
+      slow = /^PUT /
+      await save()
+      const seen = () => elsewhere({ roles: [], hidden: true })
+      if (when === 'before the break') await seen()
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      if (when !== 'before the break') await seen()
+      lost = [/^PUT /, noLink]
+      await answerAll()
+      lost = null
+      const PICKS = 'channel visibility not saved: pick everyone or a role'
+      assert.deepEqual([darkForm(), inWindow()], [DARK, PICKS])
+      await savesNothing()
+      assert.deepEqual([darkForm(), inWindow()], [DARK, PICKS])
+    })
+
   const addStillOut = async (hidden = true) => {
     withThree({ roles: ['red', 'blue'] })
     await openOne()
@@ -4576,7 +4631,6 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual([rolePuts(), puts.length], [[], 1])
       })
 
-  const rolesKept = () => room.roles.filter((one) => (one.channels as string[]).includes('one')).map((one) => one.id).sort()
   const hiddenAfterLost = async (adds: boolean) => {
     const pressed = adds ? ['red', 'green'] : ['red']
     withThree({ roles: ['red', 'blue'] })
