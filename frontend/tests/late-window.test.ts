@@ -7682,7 +7682,7 @@ test('everyone saved again after the question stays wanted when that save gets n
   assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
   puts.length = 0
   await nameAndSave('solo')
-  assert.deepEqual(puts.sort(), ['one "solo"', 'one/roles []'])
+  assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red')], [['one "solo"'], true, [true, false]])
 })
 
 test('after the question in a channel another owner opened meanwhile the form follows that owner to the role in doubt, and a name saved alone sends only the name', async () => {
@@ -20356,6 +20356,150 @@ for (const [how, goes] of [GONE[0]!, EDIT_GONE])
     await pass(1000)
     assert.match(JSON.stringify([stage.shown, inWindow()]), /not allowed/)
   })
+
+const QUESTION_ANSWERS = [['pressing save once more', async () => {}], ['everyone', () => press('channel-seers-everyone')]] as const
+const seenAt = (save_seq: number) => {
+  room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) }
+}
+for (const [answer, gives] of QUESTION_ANSWERS)
+  test(`the question answered by ${answer} carries the number the page had when it asked, and another owner's role nobody heard stays`, async () => {
+    seenAt(7)
+    await askedOverEveryone()
+    turns.length = 0
+    await gives()
+    await saveLost('roles', () => {
+      byOther({ roles: ['blue'], hidden: false })
+      return says(409, { error: 'changed somewhere else', code: 'save_left' })
+    })
+    await pass(1000)
+    assert.deepEqual([puts, turns.map((turn) => (turn as { seen?: number }).seen)], [['one/roles []'], [7]])
+    assert.deepEqual([has('channel-name'), inWindow(), lit('seers-everyone', 'role-blue')], [true, 'channel visibility not saved: changed somewhere else', [false, true]])
+  })
+
+for (const [when, heardFirst, seen] of [
+  ['before', false, 7],
+  ['after', true, 9]
+] as const)
+  test(`everyone pressed ${when} the page hears another owner's role carries the number ${heardFirst ? 'of that role' : 'from before it'}`, async () => {
+    seenAt(7)
+    await askedOverEveryone()
+    turns.length = 0
+    if (!heardFirst) await press('channel-seers-everyone')
+    seenAt(9)
+    await elsewhere({ roles: ['blue'], hidden: false })
+    if (heardFirst) await press('channel-seers-everyone')
+    await submit('channel-name')
+    assert.deepEqual([puts, [...new Set(turns.map((turn) => (turn as { seen?: number }).seen))]], [['one/roles []'], [seen]])
+  })
+
+for (const [answer, gives] of QUESTION_ANSWERS)
+  for (const page of ['kept to another owner', 'open to everyone'])
+    for (const how of ['in turn', 'at once'])
+      for (const [what, saves, sent] of [
+        ['name', () => nameAndSave('solo'), 'one "solo"'],
+        ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/cooldown 15']
+      ] as const)
+        test(`the question answered by ${answer} and left without an answer, the page ${page}: a ${what} saved ${how} sends only the ${what}, and the next save the answer`, async () => {
+          await askedOverEveryone()
+          await gives()
+          await saveLost('roles', NO_ANSWER[0]![1])
+          const why = inWindow()
+          await elsewhere({ roles: page === 'open to everyone' ? [] : ['blue'], hidden: false })
+          puts.length = 0
+          if (how === 'at once') slow = /^PUT /
+          await saves()
+          if (how === 'at once') {
+            breaksOnce()
+            await answerAll()
+            slow = null
+          }
+          await pass(1000)
+          assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow(), lit('seers-everyone', 'role-blue')], [[sent], true, why, [true, false]])
+          puts.length = 0
+          await submit('channel-name')
+          assert.deepEqual([puts.length, rolePuts().length, has('channel-name')], [1, 1, false])
+        })
+
+for (const [answer, gives] of QUESTION_ANSWERS)
+  test(`a name saved behind the question's answer by ${answer} goes out alone when that answer is lost, and the answer goes again with the next save after a break`, async () => {
+    await askedOverEveryone()
+    await gives()
+    slow = /^PUT /
+    await submit('channel-name')
+    await nameAndSave('solo')
+    lost = [/roles$/, () => says(503, { error: 'broke' })]
+    await answerAll()
+    lost = null
+    await pass(1000)
+    const why = inWindow()
+    assert.deepEqual([puts, has('channel-name'), lit('seers-everyone')], [['one/roles []', 'one "solo"'], true, [true]])
+    assert.match(why, /^channel visibility not saved: ./)
+    puts.length = 0
+    slow = /^PUT /
+    await submit('channel-name')
+    breaksOnce()
+    await answerAll()
+    assert.deepEqual([rolePuts().length, has('channel-name')], [2, false])
+  })
+
+test('settings: a role taken off and ticked again is sent when both saves were lost, another owner opened the channel and then gave it a role', async () => {
+  withThree({ roles: ['green'] })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-green')
+  await pickAndSave('channel-role-green')
+  lost = [/roles$/, noLink]
+  for (let i = 0; i < 4; i += 1) {
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+  }
+  lost = null
+  slow = null
+  await pass(1000)
+  await elsewhere({ roles: [] })
+  await elsewhere({ roles: ['blue'] })
+  assert.deepEqual([has('channel-name'), lit('role-green')], [true, [true]])
+  puts.length = 0
+  parts.length = 0
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([rolePuts(), parts.at(-1)], [['one/roles ["green","blue"]'], { add: ['green'], remove: [] }])
+})
+
+test("settings: everyone given as the answer to a question kept from before cancel carries the number the page had when it asked, and goes again as the whole list over another owner's role", async () => {
+  byOther({ hidden: true })
+  seenAt(7)
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await nameAndSave('news')
+  breaksOnce()
+  await answerAll()
+  slow = null
+  assert.match(inWindow(), /pick everyone or a role$/)
+  await pass(600)
+  await press('channel-seers-everyone')
+  seenAt(9)
+  await elsewhere({ roles: ['blue'], hidden: false })
+  puts.length = 0
+  parts.length = 0
+  turns.length = 0
+  slow = /\/roles$/
+  await submit('channel-name')
+  lost = [/\/roles$/, () => {
+    lost = [/\/roles$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    return noLink()
+  }]
+  await answerAll()
+  lost = null
+  await pass(1000)
+  const seen = (turns as { seen?: number }[]).map((turn) => turn.seen)
+  assert.deepEqual([rolePuts(), parts.flatMap((part) => part ?? []), seen[0]], [['one/roles []', 'one/roles []'], [], 7])
+  assert.deepEqual([has('channel-name'), inWindow(), lit('seers-everyone', 'role-blue')], [true, 'channel visibility not saved: changed somewhere else', [false, true]])
+})
 
 const UNSAVED_PICKS: [string, () => Promise<unknown>, boolean][] = [
   ['settings ask who sees it', () => askedOverEveryone(), true],
