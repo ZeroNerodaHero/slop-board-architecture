@@ -170,6 +170,13 @@ async function open(browser, phone, from, inWindow) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
+  const out = new Map();
+  const broke = [];
+  const pathOf = (one) => `${one.method()} ${new URL(one.url()).pathname}`;
+  page.on('request', (one) => out.set(one, pathOf(one)));
+  page.on('requestfinished', (one) => out.delete(one));
+  page.on('requestfailed', (one) => out.delete(one) && broke.push(`${pathOf(one)} ${one.failure()?.errorText}`));
+  page.on('pageerror', (e) => broke.push(e.message));
   const asked = [];
   const told = [];
   page.on('console', (line) => line.text().startsWith('told: ') && told.push(line.text()));
@@ -180,7 +187,9 @@ async function open(browser, phone, from, inWindow) {
   if (from) await page.goto(`${at.url.replace('127.0.0.1', 'localhost')}/${from}`);
   const entries = await page.evaluate(() => history.length);
   await page.goto(`${at.url}/groups/garden${inWindow ? '' : '?manage'}`);
-  await page.locator(inWindow ? '#group-drawer-open:not([disabled]):visible, #group-channels:visible' : '#manage-tab-bans').first().waitFor();
+  await page.locator(inWindow ? '#group-drawer-open:not([disabled]):visible, #group-channels:visible' : '#manage-tab-bans').first().waitFor().catch((e) => {
+    throw new Error(`the page did not open, nothing was pressed yet; still out: ${[...out.values()].join(', ') || 'nothing'}; broke: ${broke.join(', ') || 'nothing'}; ${e.message}`);
+  });
   const until = async (read, want, what) => {
     const end = Date.now() + 4000;
     while (JSON.stringify(read()) !== JSON.stringify(want) && Date.now() < end) await wait(20);
