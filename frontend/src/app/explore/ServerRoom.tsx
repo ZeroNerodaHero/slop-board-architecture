@@ -137,6 +137,8 @@ import {
   lineInSight,
   nameGroup,
   noticeClosed,
+  namesUp,
+  NO_NAMES,
   noticeOf,
   pressedAgain,
   NOTHING_TOLD,
@@ -144,8 +146,8 @@ import {
   type PressError,
   pageErrorOf,
   pageRefusalOf,
-  retitled,
   toldNow,
+  withNames,
   settingsNoticeAtom,
   type Refusal,
   tellAfterLeaving,
@@ -724,8 +726,8 @@ export function ServerPage({ server }: { server: string }) {
   const ownError = pageErrorOf(front, server);
   const actionError = ownError?.error ?? '';
   const refusal = pageRefusalOf(front, server);
-  const titlesUp = useTitlesAt([refusal?.id], channelTitles(room));
-  const refused = refusal && { ...refusal, unsaved: retitled(refusal.unsaved, titlesUp) };
+  const pageNames = useNamesUp(refusal?.unsaved ?? null, refusal?.id, channelTitles(room));
+  const refused = refusal && { ...refusal, unsaved: withNames(refusal.unsaved, pageNames) };
   const setActionError = (text: string) => {
     if (here.current) tellPageError(server, text);
   };
@@ -2211,11 +2213,11 @@ function ManageBodySkeleton() {
 
 const channelTitles = (room: GroupRoom | null | undefined): Titles => Object.fromEntries((room?.channels ?? []).flatMap((item) => (item.uid ? [[item.uid, channelTitle(item.name, item)]] : [])));
 
-function useTitlesAt(up: readonly unknown[], titles: Titles): Titles {
-  const [kept, setKept] = useState({ up, titles });
-  if (kept.up.every((one, i) => one === up[i])) return kept.titles;
-  setKept({ up, titles });
-  return titles;
+function useNamesUp(drawn: Unsaved | null, id: number | undefined, titles: Titles): Titles {
+  const [up, setUp] = useState({ id, names: NO_NAMES });
+  const names = namesUp(up.id === id ? up.names : NO_NAMES, drawn, titles);
+  if (names !== up.names || id !== up.id) setUp({ id, names });
+  return names;
 }
 
 function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: string } {
@@ -2364,16 +2366,15 @@ function ManageDialog({
     </p>
   );
   const waits = useAtomValue(frontAtom) !== null && phone;
-  const isUp = !waits && noticeOf(told, phone).unsaved !== null;
-  const titlesUp = useTitlesAt([isUp, told.line.unsaved, told.form?.unsaved], titles);
-  const owed = noticeOf(toldNow(told, titlesUp), phone);
-  const notice = waits ? NOTHING_TOLD.line : owed;
+  const notice = waits ? NOTHING_TOLD.line : noticeOf(told, phone);
+  const drawn = notice.error ? null : notice.unsaved;
+  const names = useNamesUp(drawn, undefined, titles);
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
   useLayoutEffect(() => {
     store.set(settingsNoticeAtom, noticeUp);
     return () => store.set(settingsNoticeAtom, false);
   }, [noticeUp]);
-  const inNotice = wordsOf(notice.unsaved, false);
+  const inNotice = wordsOf(drawn && withNames(drawn, names), false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
   const run: Run = async (work, doing = 'saved', what, afterClose) => {
