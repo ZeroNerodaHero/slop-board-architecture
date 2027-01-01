@@ -123,9 +123,6 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
   const topCount = Math.max(1, Math.min(pics.length, Math.floor(w / 150)))
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'border-2')} data-size={place.size}>
-      <span className="flex shrink-0 items-baseline justify-between gap-2 border-b border-primaryStroke px-2 py-0.5 font-code text-[10px] leading-4 text-textTertiary">
-        <span style={{ color: item.color }}>/{item.board}/</span>
-      </span>
       <span className={cn('flex min-h-0 flex-1 gap-3 overflow-hidden p-2', tall ? 'flex-col' : 'flex-row')}>
         {pics.length && tall ? <Strip item={item} pics={pics} count={topCount} className="w-full shrink-0" style={{ height: topH }} /> : null}
         {pics.length && !tall ? (

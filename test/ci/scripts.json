@@ -113,6 +113,7 @@
     { "script": "attach-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 50, "webkit": 40 } },
     { "script": "picked-video", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": { "chromium": 13, "webkit": 40 } },
     { "script": "video-stop", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "intel": ["webkit"], "seconds": { "chromium": 20, "webkit": 30 } },
+    { "script": "bulletin-board-name", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 75 } },
     { "script": "board-plus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 30 } },
     { "script": "phone-bulletin-header", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 5, "webkit": 10 } },
     { "script": "phone-picture", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 240, "webkit": 260 } },

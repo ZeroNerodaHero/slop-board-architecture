@@ -7275,6 +7275,13 @@
   ],
   "removed": [
     {
+      "id": "bulletin-card-top-name",
+      "name": "board name at the top of large bulletin cards",
+      "what": "A row that held only the board's name. The name is still in the bottom row, next to the replies and views.",
+      "date": "2027-01-01",
+      "pr": 3454
+    },
+    {
       "id": "news-post-page",
       "name": "separate page for each news post",
       "what": "One post alone, with newer and older buttons. Links to a post now open all news at that post.",
