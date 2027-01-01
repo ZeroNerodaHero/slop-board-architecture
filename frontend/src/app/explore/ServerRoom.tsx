@@ -130,6 +130,7 @@ import {
   errorText,
   frontAtom,
   groupPageUp,
+  inPlace,
   lineInSight,
   nameGroup,
   noticeClosed,
@@ -2283,13 +2284,10 @@ function ManageDialog({
     if (next === null) return hush();
     if (next.over) return setTold((now) => withoutUnsaved(now, next, phone));
     if (!here.current || next.page) return onUnsaved(namedByChannel(next));
-    const inForm = form.current && next.of && Object.hasOwn(next.of, form.current.key) ? form.current.opening : undefined;
+    const open = form.current;
     const sights = { line: lineInSight(line.current), form: lineInSight(formLine.current, line.current?.parentElement) };
     const alone = next.alone && shownTab.current === tab;
-    setTold((now) => {
-      const at = now.line.error || now.line.unsaved ? now.form : inForm;
-      return { ...withUnsaved(now, { ...next, alone }, at !== undefined && at === inForm ? sights.form : sights.line), form: at };
-    });
+    setTold((now) => withUnsaved(now, { ...next, alone }, open, sights));
   };
   const heardOf = (kind: keyof Refusal) => () => setTold((now) => noticeClosed(now, kind, phone));
   const goneOf = (kind: keyof Refusal) => () => {
@@ -2297,17 +2295,20 @@ function ManageDialog({
     if (!heldBack) heardOf(kind)();
   };
 
-  const { error, unsaved } = told.line;
+  const shown = inPlace(told, opening);
+  const { error, unsaved } = shown.line;
   const inLine = wordsOf(unsaved, !error);
   const lineText = [error?.why, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ');
-  const inForm = opening !== null && told.form === opening;
+  const inForm = wordsOf(shown.form?.unsaved ?? null, true);
+  const formText = inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text;
+  const isInFormAlone = formText !== '' && lineText === '';
   const keepForm = useCallback((next: OpenForm | null) => {
     form.current = next;
     setOpening(next?.opening ?? null);
   }, []);
   const lineIn = (longest: string) => (
-    <p ref={formLine} id={inForm ? 'group-manage-error' : undefined} aria-live={told.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
-      {inForm && lineText}
+    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={told.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
+      {formText}
     </p>
   );
   const owed = noticeOf(told, phone);
@@ -2368,8 +2369,10 @@ function ManageDialog({
       }}
       onClose={(event) => {
         if (event.target !== event.currentTarget) return;
-        const late = told.line.unsaved && lateOf(told.line.unsaved);
-        if (late) onUnsaved(late);
+        for (const unsaved of [told.line.unsaved, told.form?.unsaved]) {
+          const late = unsaved && lateOf(unsaved);
+          if (late) onUnsaved(late);
+        }
         onClose();
       }}
       className={cn(
@@ -2476,8 +2479,8 @@ function ManageDialog({
                   >
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
-                  <p ref={line} id={inForm ? undefined : 'group-manage-error'} aria-live={told.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
-                    {!inForm && lineText}
+                  <p ref={line} id={isInFormAlone ? undefined : 'group-manage-error'} aria-live={told.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
+                    {lineText}
                   </p>
                 </>
               )}
