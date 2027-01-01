@@ -34,6 +34,17 @@ const BARE = [
   card(5, { image: undefined, url: HOST, site: 'the very long name of a newspaper from a very long town', title: 'short' }),
   card(5, { image: undefined, title: 'w'.repeat(180) })
 ];
+const FAR = 'paypal.com.signin.secure-session-check.account-77.xn--bcher-kva.and-many-more-words-in-between.check.evil.example';
+const PAGE_NAME = 'the very long name of a newspaper from a very long town far away from here';
+const ADDRESSES = [
+  { host: FAR, site: 'paypal.com', cut: true },
+  { host: FAR, site: PAGE_NAME, cut: true },
+  { host: FAR, site: 'x', cut: true },
+  { host: 'short.example', site: PAGE_NAME },
+  { host: 'short.example', site: 'short news' },
+  { host: 'short.example', site: 'x' },
+  { host: 'short.example' }
+];
 const LONG = Array.from({ length: 30 }, (_, i) => post(i + 1, `comment ${i + 1} with ${'a few more words '.repeat(1 + (i % 4))}${i % 3 ? '' : STORY}`));
 
 const club = {
@@ -171,7 +182,76 @@ const besideHide = (page) =>
     })
   );
 
+const addresses = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-link-embed]')].map((el) => {
+      const edges = (box) => ({ left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width });
+      const [chip, domain] = ['site', 'domain'].map((part) => el.querySelector(`[data-embed-${part}]`));
+      const row = chip.parentElement;
+      const style = getComputedStyle(row);
+      const text = document.createTreeWalker(domain, NodeFilter.SHOW_TEXT).nextNode();
+      const part = (from) => {
+        const range = document.createRange();
+        range.setStart(text, from);
+        range.setEnd(text, text.length);
+        return edges(range.getBoundingClientRect());
+      };
+      const name = chip.lastElementChild;
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const dots = domain.querySelector('[aria-hidden]');
+      getSelection().selectAllChildren(domain);
+      const copied = getSelection().toString().trim();
+      getSelection().removeAllRanges();
+      const edge = row.getBoundingClientRect().right - parseFloat(style.paddingRight);
+      return {
+        edge,
+        room: edge - chip.getBoundingClientRect().left,
+        box: edges(domain.getBoundingClientRect()),
+        whole: part(0),
+        end: part(Math.max(0, text.length - 'evil.example'.length)),
+        chip: edges(chip.getBoundingClientRect()),
+        icon: edges(chip.querySelector('svg').getBoundingClientRect()),
+        name: { box: edges(name.getBoundingClientRect()), text: edges(range.getBoundingClientRect()) },
+        dots: dots && edges(dots.getBoundingClientRect()),
+        words: domain.textContent,
+        copied
+      };
+    })
+  );
+
 const TESTS = {};
+for (const width of [1440, 390, 320])
+  for (const where of ['thread', 'chat'])
+    TESTS[`${width} wide: a card in a ${where} always shows the end of its address`] = async (start) => {
+      const cards = ADDRESSES.map(({ host, site }) => card(5, { image: undefined, url: `https://${host}/log-in`, site, title: 'log in' }));
+      const { page } = await start(where === 'chat' ? { width, chat: cards } : { width, posts: cards.map((one, i) => post(i + 1, one.url, [], { card: one })) });
+      const all = await addresses(page);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/addresses-${width}-${where}.png` });
+      expect(all.length === ADDRESSES.length, `${all.length} cards`);
+      for (const [i, one] of all.entries()) {
+        const { host, cut } = ADDRESSES[i];
+        const narrow = one.icon.right - one.chip.left + 4 + one.name.text.width + 7 + 8 + one.whole.width > one.room;
+        const say = (what) => `card ${i + 1}: ${what} ${JSON.stringify(one)}`;
+        const tight = one.room < 140;
+        expect(one.end.right <= one.box.right + 0.1 && (tight ? one.box.width > 35 : one.end.left >= one.box.left - 0.1), say('the end of the address is cut'));
+        expect(!tight || (width === 320 && where === 'chat'), say('the card has less room than it should'));
+        expect(Math.abs(one.end.right - one.edge) < 0.6, say('the address left its right edge'));
+        expect(one.words === host && (width < 768 || one.copied === host), say('the address reads as other words'));
+        expect(one.icon.width >= 11.9 && one.icon.left >= one.chip.left && one.icon.right <= one.chip.right, say('the globe is cut'));
+        const shown = one.dots && one.dots.top < one.box.bottom - 1 && one.dots.bottom > one.box.top + 1;
+        if (tight) continue;
+        if (cut) {
+          expect(shown && Math.abs(one.dots.top - one.box.top) < 0.6 && Math.abs(one.dots.left - one.box.left) < 0.6, say('no dots stand before the cut address'));
+          expect(one.name.box.width >= Math.min(20, one.name.text.width - 0.1), say('no letters of the name are left'));
+        } else {
+          expect(one.whole.left >= one.box.left - 0.1 && !shown, say('a short address is cut'));
+          if (narrow) expect(one.name.box.width > 20 && one.box.left - one.chip.right < 8.6, say('the name lost more room than it had to'));
+          else expect(one.name.box.width >= one.name.text.width - 0.1 && one.chip.right < one.box.left, say('a name with room is cut'));
+        }
+      }
+    };
+
 for (const width of [1440, 390]) {
   TESTS[`${width} wide: pictures, the text, the player with its still, then the card`] = async (start) => {
     const { page, state } = await start({ width, posts: SHOWN });
