@@ -1909,7 +1909,7 @@ function withArrived(draft: ChannelDraft, item: Channel, roles: string[]): Chann
   if (!waits && !seers) return draft;
   return {
     ...draft,
-    ...(seers && { opened: opensTo(draft, item, roles), unhides: false, sentOver: undefined }),
+    ...(seers && { opened: opensTo(draft, item, roles), unhides: false, cleared: undefined, sentOver: undefined }),
     ...(seers && !draft.lent?.length && { lent: undefined, given: undefined, touched: undefined, emptied: undefined }),
     was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
     tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? [] : tried.seers },
