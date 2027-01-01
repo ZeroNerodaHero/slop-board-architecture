@@ -3061,7 +3061,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       seers &&
         whileOut(from('seers'), savedInRoom(
           server,
-          setChannelRoles(server, item.name, listSent(from('seers'), seers.roles, live, item), item.uid, seers.change, turnOf('seers')),
+          setChannelRoles(server, item.name, listSent(from('seers'), seers.change && seers.roles.length === 0 && (open.picked?.seers || !carried('seers')) ? open.roles : seers.roles, live, item), item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
         )).then((end) => (noteStored(from('seers'), turnOf('seers').pressed.n), dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
