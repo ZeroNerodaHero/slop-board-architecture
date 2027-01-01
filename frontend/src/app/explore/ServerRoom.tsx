@@ -1585,9 +1585,13 @@ function ChannelDialog({
       setBase((now) => fields.reduce((next, field) => withField(next, saved, field), now));
       settle(fields, typed);
     } else
-      for (const err of end.errors.map((err) => (err instanceof Unknown ? new Unknown(`save ${named(err)}`, new Error(err.why)) : err)))
-        if (here.current) setStatus(messageOf(err));
-        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', whatNotSaved(named(err), Object.keys(edit), err), err, undefined, true));
+      for (const err of end.errors) {
+        const title = named(err);
+        const channel = here.current ? title : (now.uid ?? title);
+        const told = err instanceof Unknown ? new Unknown(`save ${channel}`, new Error(err.why)) : err;
+        if (here.current) setStatus(messageOf(told));
+        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', whatNotSaved(channel, Object.keys(edit), err), told, undefined, { [channel]: title }));
+      }
     setSending(false);
     return end.saved !== null;
   }

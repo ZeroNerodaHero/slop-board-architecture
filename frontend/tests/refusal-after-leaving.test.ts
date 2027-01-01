@@ -294,7 +294,7 @@ test('two saves of one channel name it once, with both parts, or alone when one 
 })
 
 test('fields of channels told after settings closed: one channel is named once, two are both named, more parts are changes', () => {
-  const save = (channel: string, ...parts: string[]) => namedByChannel({ whats: parts.map((part) => `channel ${part}`), whys: ['not allowed'], alone: true, of: [channel] })
+  const save = (channel: string, ...parts: string[]) => namedByChannel({ whats: parts.map((part) => `channel ${part}`), whys: ['not allowed'], alone: true, of: { [channel]: channel } })
   const all = (saves: ReturnType<typeof refused>[]) => saves.reduce((now, next) => withMore(now, next))
   const what = (...saves: ReturnType<typeof refused>[]) => refusalWords(all(saves), false).what
   const away = (...saves: ReturnType<typeof refused>[]) => refusalWords(all(saves), true).what
@@ -303,10 +303,23 @@ test('fields of channels told after settings closed: one channel is named once, 
   assert.equal(what(save('#music', 'visibility', 'cooldown', 'name')), '#music changes')
   assert.equal(what(save('#music', 'cooldown'), save('#songs', 'name')), '#music cooldown not saved and #songs name')
   assert.equal(what(save('#music', 'cooldown'), save('#songs', 'visibility', 'name')), 'changes')
-  assert.equal(what(save('#music', 'cooldown'), refused('about')), 'channel cooldown and about')
-  assert.equal(what(refused('about'), save('#music', 'cooldown')), 'about and channel cooldown')
+  assert.equal(what(save('#music', 'cooldown'), refused('about')), '#music cooldown not saved and about')
+  assert.equal(what(refused('about'), save('#music', 'cooldown')), 'about not saved and #music cooldown')
   assert.equal(away(save('#music', 'cooldown'), refused('about')), '#music cooldown not saved and about')
   assert.equal(away(save('#music', 'cooldown'), refused('about'), refused('color')), 'changes')
+})
+
+test('a channel renamed between two saves that are not stored is named once, by the name it has now', () => {
+  const part = (title: string, what: string) => namedByChannel({ whats: [`channel ${what}`], whys: ['not allowed'], alone: true, of: { u2: title } })
+  const save = (title: string, what: string) => undone('saved', what, new Error('no answer'), undefined, { u2: title })
+  const unknown = (title: string) => undone('saved', 'u2', new Unknown('save u2', new Error('no answer')), undefined, { u2: title })
+  for (const away of [false, true]) {
+    assert.equal(refusalWords(withMore(part('#music', 'cooldown'), part('#songs', 'visibility')), away).what, '#songs cooldown and visibility')
+    assert.equal(refusalWords(withMore(part('#music', 'cooldown'), part('#songs', 'cooldown')), away).what, '#songs cooldown')
+    assert.equal(refusalWords(withMore(save('#music', 'u2 about'), save('#songs', 'u2 name')), away).lead, '#songs about and name not saved')
+    assert.equal(refusalWords(withMore(save('#music', 'u2'), save('#songs', 'u2 name')), away).lead, '#songs not saved')
+    assert.equal(refusalWords(withMore(unknown('#music'), unknown('#songs')), away).text, 'save #songs: no answer')
+  }
 })
 
 test('a field and a press of one group are two notices, in the order they came, on its page and after it', () => {

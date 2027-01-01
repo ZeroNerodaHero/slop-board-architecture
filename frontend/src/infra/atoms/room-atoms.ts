@@ -479,7 +479,7 @@ const channelKey = (server: string, channel: string): string => `${server}/${cha
 
 export function hearChannelName(server: string, channel: string, name: string, seq?: number): void {
   const heard = namesHeard.get(channelKey(server, channel));
-  if (heard && (seq ?? Infinity) >= (heard.seq ?? 0)) Object.assign(heard, { name, seq: seq ?? heard.seq });
+  if (heard && (seq ?? 0) >= (heard.seq ?? 0)) Object.assign(heard, { name, seq: seq ?? heard.seq });
 }
 
 export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {

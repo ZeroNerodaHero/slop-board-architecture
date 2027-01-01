@@ -9303,7 +9303,7 @@ test('channel window: a rename left unwritten is not told behind a doubt that wa
   lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
   third!.go()
   await pass(1500)
-  assert.match(toldNow(), /no answer here.*save #one/)
+  assert.deepEqual(store.get(waitingAtom).map((one) => 'unsaved' in one && refusalWords(one.unsaved, true).text).at(-1), 'save #one: no answer here')
   lost = leftBehind()
   first!.go()
   await pass(1500)
@@ -9804,6 +9804,15 @@ test('channel window: closed and the page left, an older answer that comes late 
   called.stop()
 })
 
+test('channel window: closed and the page left, an answer without a number does not replace a name heard with one', async () => {
+  await arrive('/groups/slop')
+  const called = followChannelName('slop', 'one', 'one')
+  await move('/home')
+  const names = [['songs', undefined], ['news', 5], ['one', undefined]] as const
+  assert.deepEqual(names.map(([name, seq]) => (hearChannelName('slop', 'one', name, seq), called.last())), ['songs', 'news', 'news'])
+  called.stop()
+})
+
 test('settings closed and the page left, a cooldown refused behind a rename that is stored, the group cannot be read: the title has the new name', async () => {
   await openOne()
   await savedLate(() => type('channel-name', 'news'))
@@ -9823,6 +9832,66 @@ for (const away of [false, true])
     if (away) await move('/home')
     await refusedNow(leftBehind())
     assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not saved: changed somewhere else'], away ? 'slop' : undefined, '#one about and name not saved'])
+  })
+
+for (const away of [false, true])
+  test(`channel window: closed, the channel renamed by somebody else between two saves that are not stored: it is named once, as it is called now${away ? ', behind its group on another page' : ''}`, async () => {
+    await editLate()
+    await pressAgain('name', 'news')
+    await shutOne(SHUT.edit)
+    const [first, second] = waits.splice(0)
+    slow = null
+    lost = leftBehind()
+    first!.go()
+    await settle()
+    await theyRename()
+    if (away) flushSync(() => go('/home'))
+    second!.go()
+    await pass(500)
+    lost = null
+    assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not saved: changed somewhere else'], away ? 'slop' : undefined, '#songs about and name not saved'])
+  })
+
+test('settings closed, the channel renamed by somebody else between two saves refused behind an open notice: the next notice names it once, as it is called now', async () => {
+  const again = async () => {
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+  }
+  await openField('group-about')
+  type('group-about', 'words')
+  slow = /^PUT /
+  await submit('group-about')
+  await shut()
+  await refusedNow()
+  await again()
+  await press('channel-open-one')
+  await savedLate(picksCooldown(30))
+  await shut()
+  await refusedNow()
+  await theyRename()
+  await again()
+  await press('channel-open-songs')
+  await savedLate(picksRole)
+  await shut()
+  await refusedNow()
+  assert.equal(whats.at(-1), 'about')
+  closeNotice()
+  await settle()
+  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], undefined, '#songs cooldown and visibility'])
+})
+
+for (const away of [false, true])
+  test(`settings closed, a channel's cooldown and the group's about refused in one notice: the channel is named and the about stands apart${away ? ', behind the group on another page' : ''}`, async () => {
+    await openOne()
+    await savedLate(picksCooldown(30))
+    await press('manage-tab-about')
+    type('group-about', 'words')
+    await submit('group-about')
+    await shut()
+    if (away) await move('/home')
+    await refusedNow()
+    assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], away ? 'slop' : undefined, 'about not saved and #one cooldown'])
   })
 
 test('channel window: an older rename the api leaves unwritten behind a newer one is not told', async () => {
