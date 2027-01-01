@@ -18230,3 +18230,49 @@ for (const how of ['in turn', 'at once'])
         await pass(300)
         assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, `#${sent} visibility not saved: pick everyone or a role`])
       })
+
+const QUESTION_OVER: [string, 'hidden' | 'open', () => Promise<unknown>][] = [
+  ['the role that got no answer is stored', 'hidden', () => elsewhere({ roles: ['red'], hidden: false })],
+  ['another owner opens the channel', 'hidden', () => elsewhere({ roles: [], hidden: false })],
+  ['another owner keeps the channel to a role', 'hidden', () => elsewhere({ roles: ['blue'], hidden: false })],
+  ['the channel is deleted', 'hidden', channelDeleted],
+  ['another owner keeps the open channel to a role', 'open', () => elsewhere({ roles: ['blue'], hidden: false })],
+  ['another owner hides the open channel', 'open', () => elsewhere({ roles: [], hidden: true })],
+  ['the open channel is deleted', 'open', channelDeleted]
+]
+const cancelledQuestion = async (from: 'hidden' | 'open', how: string, by: string, change: () => unknown, refuses = false) => {
+  await (from === 'hidden' ? redLeftInDoubt() : redOnAndOff())
+  slow = /^PUT /
+  await change()
+  await (by === 'the keys' ? saveKey() : submit('channel-name'))
+  await press('channel-cancel')
+  if (how === 'at once') await heldTwice(async () => undefined)
+  if (refuses) lost = [/^PUT /, () => says(409, { error: 'name taken' })]
+  await answerAll()
+  await pass(300)
+  lost = null
+}
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the keys', 'the button']) {
+    for (const [news, from, ends] of QUESTION_OVER)
+      test(`settings: the line of a question that was cancelled goes when ${news}, a cooldown saved ${how} by ${by}`, async () => {
+        await cancelledQuestion(from, how, by, () => press('channel-cooldown-15'))
+        assert.equal(inWindow(), '#one visibility not saved: pick everyone or a role')
+        await ends()
+        await pass(300)
+        assert.equal(inWindow(), '')
+      })
+    test(`settings: the line of a question that was cancelled stays when another owner changes only the cooldown, a name saved ${how} by ${by}`, async () => {
+      await cancelledQuestion('hidden', how, by, () => type('channel-name', 'solo'))
+      await elsewhere({ cooldown: 30 })
+      await pass(300)
+      assert.equal(inWindow(), '#solo visibility not saved: pick everyone or a role')
+    })
+    test(`settings: a refused name keeps its line when the cancelled question beside it is over, saved ${how} by ${by}`, async () => {
+      await cancelledQuestion('hidden', how, by, () => type('channel-name', 'solo'), true)
+      assert.equal(inWindow(), '#one visibility and name not saved: pick everyone or a role, name taken')
+      await elsewhere({ roles: ['blue'], hidden: false })
+      await pass(300)
+      assert.equal(inWindow(), '#one name not saved: name taken')
+    })
+  }

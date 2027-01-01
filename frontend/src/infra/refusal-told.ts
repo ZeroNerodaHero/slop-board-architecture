@@ -77,7 +77,9 @@ export function lineInSight(line: HTMLElement | null, scrolls = line?.parentElem
 
 function without(unsaved: Unsaved | null, { whats, whys }: Unsaved): Unsaved | null {
   if (!unsaved || !whys.every((why) => unsaved.whys.includes(why))) return unsaved;
-  const left = { ...unsaved, whats: unsaved.whats.filter((what) => !whats.includes(what)), whys: unsaved.whys.filter((why) => !whys.includes(why)), alone: false };
+  const stays = <T,>(all: readonly T[]): T[] => all.filter((_, i) => !whats.includes(unsaved.whats[i] ?? ''));
+  const { named, each } = unsaved;
+  const left = { ...unsaved, whats: stays(unsaved.whats), whys: unsaved.whys.filter((why) => !whys.includes(why)), alone: false, ...(named && { named: stays(named) }), ...(each && { each: stays(each) }) };
   return left.whats.length > 0 && left.whys.length > 0 ? left : null;
 }
 
