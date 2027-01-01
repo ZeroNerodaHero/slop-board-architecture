@@ -5426,6 +5426,49 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual(stage.shown, [])
       })
 
+  const GREEN = [false, false, false, true]
+  const BOTH = [false, false, true, true]
+  for (const [then, first, next, shown, part, kept] of [
+    ['and her save adds her own role alone', ['role-blue'], [], BOTH, { add: ['blue'], remove: [] }, ['blue', 'green']],
+    ['and her save takes it off once she unticks it', ['role-blue'], ['role-green'], [false, false, true, false], { add: ['blue'], remove: ['green'] }, ['blue']],
+    ['and everyone she presses after it opens the channel', ['role-blue'], ['seers-everyone'], [true, false, false, false], null, []],
+    ['also when everyone was lit because she took the last role off', ['role-red'], [], GREEN, { add: [], remove: ['red'] }, ['green']]
+  ] as [string, string[], string[], boolean[], { add: string[]; remove: string[] } | null, string[]][])
+    for (const starts of [() => addStillOut(false, 7), allCarried])
+      test(`a role a lost save of hers may still add lights as soon as her page hears it on the channel, before her save, ${then}, when ${starts === allCarried ? 'every request of hers carried its number' : 'the first request carried no number'}, saved by ${by}`, async () => {
+        await starts()
+        storing = true
+        const isRedOff = first.includes('role-red')
+        if (isRedOff) {
+          numbered(8)
+          await elsewhere({ roles: ['red'] })
+        }
+        for (const id of first) await press(`channel-${id}`)
+        numbered(9)
+        await elsewhere({ roles: isRedOff ? ['red', 'green'] : ['green'] })
+        assert.deepEqual(allLit(), isRedOff ? GREEN : BOTH)
+        for (const id of next) await press(`channel-${id}`)
+        assert.deepEqual(allLit(), shown)
+        parts.length = 0
+        puts.length = 0
+        await save()
+        await pass(1000)
+        assert.deepEqual([rolePuts().length, parts.filter(Boolean), rolesKept(), inWindow()], [1, part ? [part] : [], kept, ''])
+        if (by === 'the keys') assert.deepEqual(allLit(), shown)
+      })
+
+  test(`a role a lost save of hers may still add does not light over the everyone she pressed, saved by ${by}`, async () => {
+    await addStillOut(false, 7)
+    storing = true
+    await press('channel-seers-everyone')
+    numbered(8)
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual(allLit(), [true, false, false, false])
+    await save()
+    await pass(1000)
+    assert.deepEqual([rolesKept(), inWindow()], [[], ''])
+  })
+
   for (const [why, answer] of NO_ANSWER)
     test(`the line of a role ticked in a save that ended with ${why}, and unticked, stays when another owner opens the channel, and is told when settings are closed, saved by ${by}`, async () => {
       const told = `not saved: ${why === 'a 503' ? 'database error' : 'could not reach the server'}`
