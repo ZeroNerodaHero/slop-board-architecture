@@ -9066,6 +9066,51 @@ for (const own of [false, true])
     assert.deepEqual([puts, inWindow()], [['news "second"'], ''])
   })
 
+test('settings: everyone and then the role again, saved while everyone from before cancel is out, keeps the channel to that role when both are sent at once', async () => {
+  byOther({ roles: ['red'] })
+  const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), () => pickAndSave('channel-seers-everyone', 'channel-role-red'))
+  byOther({ roles: [] })
+  await goAll(held)
+  await answeredInOrder()
+  await pass(500)
+  assert.deepEqual([rolePuts(), parts.at(-1), has('channel-name'), inWindow()], [['one/roles []', 'one/roles ["red"]'], { add: ['red'], remove: [] }, false, ''])
+})
+
+for (const [how, answer, told] of [['stored', null, ''], ['refused', () => says(403, { error: 'not your channel' }), 'channel name not saved: not your channel']] as const)
+  test(`settings: everyone and then the role again, saved with a name that is ${how}, keeps the channel to that role when everyone from before cancel is sent at once with it`, async () => {
+    byOther({ roles: ['red'] })
+    const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), async () => {
+      type('channel-name', 'news')
+      await pickAndSave('channel-seers-everyone', 'channel-role-red')
+    })
+    byOther({ roles: [] })
+    if (answer) lost = [PUT_ONE, answer]
+    await goAll(held)
+    await answeredInOrder()
+    await pass(500)
+    assert.deepEqual([rolePuts().map((put) => put.split(' ')[1]), parts.at(-1), has('channel-name'), inWindow()], [['[]', '["red"]'], { add: ['red'], remove: [] }, told !== '', told])
+  })
+
+for (const by of ['the save keys', 'the button'])
+  test(`settings: everyone and then the role again stays lit when everyone from before cancel, saved with ${by}, is stored before she saves, and the save keeps the channel to that role`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await (by === 'the button' ? submit('channel-name') : saveKey())
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await press('channel-seers-everyone')
+    await press('channel-role-red')
+    byOther({ roles: [] })
+    await answeredInOrder()
+    await pass(500)
+    assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow()], [true, [false, true], ''])
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual([rolePuts(), parts.at(-1), has('channel-name'), inWindow()], [['one/roles []', 'one/roles ["red"]'], { add: ['red'], remove: [] }, false, ''])
+  })
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
