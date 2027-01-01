@@ -1251,7 +1251,8 @@
       "how": [
         "A pdf shows its pages.",
         "A text file has line numbers and a copy button.",
-        "Both have a download button."
+        "Both have a download button.",
+        "One that could not load has a try again button."
       ],
       "also": [
         "pdf viewer",

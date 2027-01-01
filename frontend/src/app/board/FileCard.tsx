@@ -1,8 +1,10 @@
 import { RiCheckLine, RiCloseLine, RiDownloadLine, RiFileCopyLine } from '@remixicon/react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
 
-import { fileSize, paintPdfDoc, readText } from '@/app/board/files'
+import { FileGone, fileSize, paintPdfDoc, readText } from '@/app/board/files'
+import { Failed } from '@/app/home/phone-lists'
 import type { PostFile } from '@/contracts/model'
+import { copyInside } from '@/infra/copy-text'
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote'
 import { SHEET_DIALOG } from '@/shared-components/MobileSheet'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -11,20 +13,48 @@ import { cn } from '@/utils/cn'
 const ICON =
   'flex h-7 w-7 items-center justify-center rounded-control border border-transparent text-textSecondary outline-none hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none'
 
-function useText(src: string): string | null {
-  const [text, setText] = useState<string | null>('')
+type Miss = 'removed' | 'failed'
+
+const missOf = (err: unknown): Miss => (err instanceof FileGone ? 'removed' : 'failed')
+
+interface Read {
+  text: string
+  miss: Miss | null
+}
+
+const WAITING: Read = { text: '', miss: null }
+
+function useText(src: string): Read & { again: () => void } {
+  const [read, setRead] = useState(WAITING)
+  const [turn, setTurn] = useState(0)
   useEffect(() => {
     let dead = false
     readText(src)
-      .catch(() => null)
+      .then(
+        (text): Read => ({ text, miss: null }),
+        (err: unknown): Read => ({ text: '', miss: missOf(err) })
+      )
       .then((next) => {
-        if (!dead) setText(next)
+        if (!dead) setRead(next)
       })
     return () => {
       dead = true
     }
-  }, [src])
-  return text
+  }, [src, turn])
+  const again = () => {
+    setRead(WAITING)
+    setTurn(turn + 1)
+  }
+  return { ...read, again }
+}
+
+function Missing({ miss, again }: { miss: Miss; again: () => void }) {
+  if (miss === 'removed') return <MediaGoneNote why="removed" className="m-0 self-center px-4 py-3 text-sm" />
+  return (
+    <div className="flex min-h-0 flex-1 flex-col justify-center">
+      <Failed id="file-failed" words="could not load" retry={again} />
+    </div>
+  )
 }
 
 function Download({ src, name }: { src: string; name: string }) {
@@ -38,20 +68,20 @@ function Download({ src, name }: { src: string; name: string }) {
 }
 
 function Copy({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<boolean | null>(null)
   const timer = useRef(0)
   useEffect(() => () => window.clearTimeout(timer.current), [])
   return (
-    <Tooltip content="copy">
+    <Tooltip content={copied === false ? 'could not copy' : 'copy'} open={copied === false}>
       <button
         type="button"
         aria-label="copy"
         className={ICON}
-        onClick={() => {
-          void navigator.clipboard.writeText(text).then(() => {
-            setCopied(true)
+        onClick={(e) => {
+          void copyInside(text, e.currentTarget.closest('dialog')).then((ok) => {
+            setCopied(ok)
             window.clearTimeout(timer.current)
-            timer.current = window.setTimeout(() => setCopied(false), 1200)
+            timer.current = window.setTimeout(() => setCopied(null), 1200)
           })
         }}
       >
@@ -93,16 +123,16 @@ function FileDialog({ title, onClose, children }: { title: string; onClose: () =
 }
 
 function TextView({ file, onClose }: { file: PostFile; onClose: () => void }) {
-  const text = useText(file.src)
-  const lines = (text ?? '').split('\n')
+  const { text, miss, again } = useText(file.src)
+  const lines = text.split('\n')
   return (
     <FileDialog title={file.name} onClose={onClose}>
       <div className="mb-2 flex justify-end gap-1">
-        {text !== null && <Copy text={text} />}
+        {!miss && <Copy text={text} />}
         <Download src={file.src} name={file.name} />
       </div>
-      {text === null ? (
-        <MediaGoneNote why="removed" className="m-0 self-center px-4 py-3 text-sm" />
+      {miss ? (
+        <Missing miss={miss} again={again} />
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto font-code text-xs leading-5">
           {lines.map((line, i) => (
@@ -119,27 +149,28 @@ function TextView({ file, onClose }: { file: PostFile; onClose: () => void }) {
 
 function PdfPages({ src }: { src: string }) {
   const ref = useRef<HTMLDivElement | null>(null)
-  const [gone, setGone] = useState(false)
+  const [miss, setMiss] = useState<Miss | null>(null)
+  const [turn, again] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {
     const host = ref.current
     if (!host) return
     let dead = false
     host.replaceChildren()
-    setGone(false)
-    paintPdfDoc(src, host).catch(() => {
+    setMiss(null)
+    paintPdfDoc(src, host).catch((err: unknown) => {
       if (dead) return
       host.replaceChildren()
-      setGone(true)
+      setMiss(missOf(err))
     })
     return () => {
       dead = true
       host.replaceChildren()
     }
-  }, [src])
+  }, [src, turn])
   return (
     <>
-      {gone && <MediaGoneNote why="removed" className="m-0 self-center px-4 py-3 text-sm" />}
-      <div ref={ref} className="min-h-0 flex-1 overflow-y-auto" />
+      {miss && <Missing miss={miss} again={again} />}
+      <div ref={ref} className={cn('min-h-0 flex-1 overflow-y-auto', miss === 'failed' && 'hidden')} />
     </>
   )
 }
