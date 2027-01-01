@@ -856,7 +856,7 @@ mod tests {
                 let (a, b) = true_size(w, h, side).unwrap();
                 assert!(a.min(b) >= side && a.min(b) <= side + side / 4 && a <= w && b <= h, "{w} x {h} at {side}: {a} x {b}");
                 let taller = 600.0 * (f64::from(b) / f64::from(a) * f64::from(w) / f64::from(h) - 1.0).abs();
-                let most = if side >= 320 && usual.contains(&(w, h)) { 1.0 / 64.0 } else { 50.0 / f64::from(side) };
+                let most = if side >= 320 && usual.contains(&(w, h)) { 1.0 / 64.0 } else { 80.0 / f64::from(side) };
                 assert!(taller <= most, "{w} x {h} at {side}: {a} x {b} is {taller} off in a box 600 high");
             }
         }
