@@ -3107,7 +3107,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const left = withoutDeleted(open, room);
     const isLess = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
     const gone = isLess && losesHers(open, room) ? { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE), closes: true } : undefined;
-    const shown: ChannelDraft = { ...(isLess ? left : open), ...UNTAPPED, nameShown: undefined, isRefused: undefined, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const shown: ChannelDraft = { ...(isLess ? { ...left, gone } : open), ...UNTAPPED, nameShown: undefined, isRefused: undefined, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
     if (isPick || isGone || isLess || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
@@ -3121,7 +3121,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (open.lostPick) setDraft((now) => now && { ...now, lostPick: undefined });
     held.lostPick = undefined;
     const tellsGone = allHeld(lineOf(held)).length > 0 && (seersOwed(held, room, draftItem) === null || (held.roles.length > 0 && seersPicked(held) === held.gone?.rest));
-    if (open.gone && !tellsGone) setDraft((now) => now && { ...now, gone: undefined });
+    if (open.gone && !tellsGone) setDraft((now) => now && { ...now, gone });
     if (!tellsGone) held.gone = gone;
     if (open.picked?.seers === true && seersPicked(open) === 'everyone') {
       const savedAll = everyoneSaved();
