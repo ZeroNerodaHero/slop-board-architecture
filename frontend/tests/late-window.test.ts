@@ -12933,6 +12933,45 @@ for (const by of ['the keys', 'the button'] as const)
         assert.deepEqual([keptNow(), isHiddenNow(), inWindow(), stage.shown], [ends, false, '', []])
       })
 
+const STORED_THEN_THEIRS: [string, string[], string[], 'roles' | 'cooldown', ByOther, string[], number, string[], string[]][] = [
+  ['a role added', [], ['role-red', 'cooldown-30'], 'roles', { roles: ['blue'] }, ['blue'], 30, ['green'], []],
+  ['a role taken off', ['red', 'blue'], ['role-blue', 'cooldown-30'], 'roles', { roles: ['red', 'blue'] }, ['red', 'blue'], 30, ['green'], []],
+  ['a cooldown', [], ['cooldown-30'], 'cooldown', { cooldown: 60 }, [], 60, ['green'], []]
+]
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['in turn', 'at once'] as const)
+    for (const [what, starts, picks, part, theirs, shows, cooldown, add, remove] of STORED_THEN_THEIRS)
+      test(`settings: ${what} that is stored while the rest of that save is out is not shown or sent again over another owner's change in the form opened again, ${at}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        storing = true
+        withThree({ roles: starts })
+        await openOne()
+        slow = /^PUT /
+        for (const id of picks) await press(`channel-${id}`)
+        if (part === 'cooldown') type('channel-name', 'news')
+        await save()
+        if (at === 'at once') {
+          breaksOnce()
+          waits.splice(0)[0]!.go()
+          await pass(300)
+        }
+        const i = waits.findIndex(({ ask }) => ask.endsWith(`/${part}`))
+        waits.splice(i, 1)[0]!.go()
+        await pass(300)
+        assert.equal(waits.length, 1)
+        await elsewhere(theirs)
+        await press('channel-cancel')
+        await press('channel-open-one')
+        assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), lit(`cooldown-${cooldown}`)], [['red', 'blue', 'green'].map((id) => shows.includes(id)), [true]])
+        puts.length = 0
+        parts.length = 0
+        await press('channel-role-green')
+        await save()
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts, puts.filter((put) => put.includes(`/${part} `)).length], [[{ add, remove }], part === 'roles' ? 1 : 0])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')

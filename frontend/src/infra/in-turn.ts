@@ -59,9 +59,9 @@ export function lastHeld<P>(key: string): P | undefined {
   return last?.holds?.() as P | undefined;
 }
 
-export function allHeld<P>(key: string): P[] {
+export function allHeld<P>(key: string): { held: P; n: number }[] {
   const line = lines.get(key);
-  return [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press?.holds ? [press.holds() as P] : []));
+  return [line?.out, ...(line?.waiting ?? [])].flatMap((press) => (press?.holds ? [{ held: press.holds() as P, n: press.pressed.n }] : []));
 }
 
 const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: () => sentOnceMore(line, press), pressed: press.pressed, late: waited });
