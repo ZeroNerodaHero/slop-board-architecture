@@ -3579,7 +3579,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const was = storedParts.get(lineOf(press));
     if ((was?.[field]?.n ?? -1) >= n) return;
     storedParts.set(lineOf(press), { ...was, [field]: { n, press, last: Math.max(n, ...allHeld(lineOf(press)).map((one) => one.n)) } });
-    if (field === 'seers' && seersPicked(press) !== 'hidden') for (const hears of storedHears) hears(press);
+    if (field === 'seers' && (seersPicked(press) !== 'hidden' || channelOf(roomNow(room).channels, press)?.hidden === false)) for (const hears of storedHears) hears(press);
   }
 
   function teachesOthers(press: ChannelDraft) {

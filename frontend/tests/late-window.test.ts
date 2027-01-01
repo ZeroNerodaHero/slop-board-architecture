@@ -17196,6 +17196,47 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       if (stays) assert.deepEqual([look(), lit('role-red'), keys.save!.dirty], [true, [true], false])
     })
 
+{
+  const numbered = (save_seq: number) => {
+    room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
+  }
+  for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+    for (const cancels of [true, false])
+      test(`settings: red taken off in an earlier opening, stored while another owner's blue keeps the channel shown, is not taken off once more when they give it back and green is saved in the form opened again ${cancels ? 'between the two answers' : 'before both answers'}, saved by ${by}`, async () => {
+        storing = true
+        withThree({ roles: [], hidden: true })
+        numbered(7)
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-red')
+        numbered(8)
+        await elsewhere({ roles: ['blue'], hidden: false })
+        await saveKey()
+        await press('channel-role-red')
+        await press('channel-cooldown-15')
+        await save()
+        if (!cancels) {
+          await press('channel-cancel')
+          await press('channel-open-one')
+        }
+        await goAll(waits.splice(0, 1), 300)
+        if (cancels) {
+          if (has('channel-name')) await press('channel-cancel')
+          await press('channel-open-one')
+        }
+        await goAll(waits.splice(0, 1), 300)
+        assert.deepEqual([keptNow(), lit('role-blue', 'role-red', 'role-green')], [['blue'], [true, false, false]])
+        numbered(12)
+        await elsewhere({ roles: ['blue', 'red'] })
+        await press('channel-role-green')
+        const sent = parts.length
+        await save()
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts.slice(sent), keptNow(), inWindow(), stage.shown], [[{ add: ['green'], remove: [] }], ['blue', 'green', 'red'], '', []])
+      })
+}
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
