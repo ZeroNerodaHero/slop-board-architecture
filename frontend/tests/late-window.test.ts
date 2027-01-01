@@ -19201,7 +19201,7 @@ for (const [where, told] of [
   ['as a notice over the page', async () => shut()]
 ] as const)
   for (const [what, fill] of [['cooldown', picksCooldown(30)], ['visibility', picksRole]] as const)
-    test(`a refused ${what} told ${where} takes the channel's new name when another owner renames it`, async () => {
+    test(`a refused ${what} told ${where} ${where.startsWith('as a notice') ? 'keeps its words' : 'takes the new name'} when another owner renames the channel`, async () => {
       await openOne()
       await savedLate(fill)
       await told()
@@ -19210,10 +19210,10 @@ for (const [where, told] of [
       const names = () => (isLine ? inWindow() : namedNow())
       assert.deepEqual(names(), isLine ? `#one ${what} not saved: not allowed` : [true, `#one ${what}`])
       await renamedTo('theirs')
-      assert.deepEqual(names(), isLine ? `#theirs ${what} not saved: not allowed` : [true, `#theirs ${what}`])
+      assert.deepEqual(names(), isLine ? `#theirs ${what} not saved: not allowed` : [true, `#one ${what}`])
     })
 for (const on of ['settings', 'the page'])
-  test(`a question told as a notice over ${on} takes the channel's new name when another owner renames it`, async () => {
+  test(`a question told as a notice over ${on} keeps its words when another owner renames the channel`, async () => {
     await askedOverHidden()
     slow = /^PUT /
     await nameAndSave('solo')
@@ -19224,5 +19224,17 @@ for (const on of ['settings', 'the page'])
     room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'theirs' } : one)) } as never
     heard({ what: 'channel_renamed', channel: 'solo', name: 'theirs', uid: 'one' })
     await pass(300)
-    assert.deepEqual([first, whats.at(-1)], ['#solo visibility', '#theirs visibility'])
+    assert.deepEqual([first, whats.at(-1)], ['#solo visibility', '#solo visibility'])
   })
+test('a refused cooldown told as a notice over the page after another owner renamed the channel carries the new name and keeps it', async () => {
+  await openOne()
+  await savedLate(picksCooldown(30))
+  await shut()
+  await renamedTo('theirs')
+  await refusedNow()
+  assert.deepEqual(namedNow(), [true, '#theirs cooldown'])
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'songs' } : one)) } as never
+  heard({ what: 'channel_renamed', channel: 'theirs', name: 'songs', uid: 'one' })
+  await pass(300)
+  assert.deepEqual([...namedNow(), stage.shown.length], [true, '#theirs cooldown', 1])
+})

@@ -717,7 +717,8 @@ export function ServerPage({ server }: { server: string }) {
   const ownError = pageErrorOf(front, server);
   const actionError = ownError?.error ?? '';
   const refusal = pageRefusalOf(front, server);
-  const refused = refusal && { ...refusal, unsaved: retitled(refusal.unsaved, channelTitles(room)) };
+  const titlesUp = useTitlesAt([refusal?.id], channelTitles(room));
+  const refused = refusal && { ...refusal, unsaved: retitled(refusal.unsaved, titlesUp) };
   const setActionError = (text: string) => {
     if (here.current) tellPageError(server, text);
   };
@@ -2201,6 +2202,13 @@ function ManageBodySkeleton() {
 
 const channelTitles = (room: GroupRoom | null | undefined): Titles => Object.fromEntries((room?.channels ?? []).flatMap((item) => (item.uid ? [[item.uid, channelTitle(item.name, item)]] : [])));
 
+function useTitlesAt(up: readonly unknown[], titles: Titles): Titles {
+  const [kept, setKept] = useState({ up, titles });
+  if (kept.up.every((one, i) => one === up[i])) return kept.titles;
+  setKept({ up, titles });
+  return titles;
+}
+
 function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: string } {
   if (told === null) return { text: '' };
   const unsaved = inPartOrder(told);
@@ -2313,7 +2321,8 @@ function ManageDialog({
     if (!heldBack) heardOf(kind)();
   };
 
-  const named = toldNow(told, channelTitles(room));
+  const titles = channelTitles(room);
+  const named = toldNow(told, titles);
   const shown = inPlace(named, openForm);
   const { error } = shown.line;
   const inLine = lineParts(shown).map((part, _, all) => {
@@ -2333,8 +2342,10 @@ function ManageDialog({
       {formText}
     </p>
   );
-  const owed = noticeOf(named, phone);
   const waits = useAtomValue(frontAtom) !== null && phone;
+  const isUp = !waits && noticeOf(told, phone).unsaved !== null;
+  const titlesUp = useTitlesAt([isUp, told.line.unsaved, told.form?.unsaved], titles);
+  const owed = noticeOf(toldNow(told, titlesUp), phone);
   const notice = waits ? NOTHING_TOLD.line : owed;
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
   useLayoutEffect(() => {
