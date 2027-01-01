@@ -13158,3 +13158,90 @@ for (const own of ['the first save of the form opened again', 'a later save of t
     await answerAll()
     assert.ok(puts.slice(1).includes('one/roles ["red"]'))
   })
+
+for (const how of ['in turn', 'at once'])
+  for (const leaves of ['cancel', 'closing settings'])
+    for (const [what, change, name] of [
+      ['name', async () => type('channel-name', 'solo'), 'solo'],
+      ['cooldown', () => press('channel-cooldown-15'), 'one']
+    ] as const)
+      test(`a question she never saw is told after ${leaves} once the ${what} beside it is through, ${how}`, async () => {
+        byOther({ hidden: true })
+        await openOne()
+        await press('channel-role-red')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-role-red')
+        await change()
+        slow = /^PUT /
+        puts.length = 0
+        await submit('channel-name')
+        assert.doesNotMatch(inWindow(), /pick everyone or a role/)
+        if (leaves === 'cancel') await press('channel-cancel')
+        else await shut()
+        if (how === 'at once') breaksOnce()
+        await answerAll()
+        assert.deepEqual(rolePuts(), [])
+        if (leaves === 'cancel') assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, `#${name} visibility not saved: pick everyone or a role`, []])
+        else assert.deepEqual(stage.shown, ['group-action-error: not saved: pick everyone or a role'])
+      })
+
+test('everyone saved, cancelled and not sent again over a hiding is told, with the channel named', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  await press('channel-role-red')
+  puts.length = 0
+  slow = /^PUT /
+  await submit('channel-name')
+  await press('channel-cancel')
+  await elsewhere({ roles: [], hidden: true })
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles []'], false, '#one visibility not saved: pick everyone or a role'])
+})
+
+for (const how of ['in turn', 'at once'])
+  for (const opens of ["everyone's", 'hidden'])
+    for (const up of [false, true])
+      test(`her own everyone stored while a name is out keeps the form of a channel that was ${opens} open and asks${up ? ' once more' : ''}, ${how}`, async () => {
+        if (opens === 'hidden') byOther({ hidden: true })
+        await openOne()
+        if (opens !== 'hidden') await elsewhere({ roles: [], hidden: true })
+        await press('channel-seers-everyone')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-role-red')
+        await press('channel-role-red')
+        if (up) {
+          await submit('channel-name')
+          await pass(600)
+        }
+        puts.length = 0
+        slow = /^PUT /
+        await nameAndSave('solo')
+        await elsewhere({ roles: [], hidden: false })
+        if (how === 'at once') breaksOnce()
+        await answerAll()
+        assert.deepEqual([rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red')], [[], true, [true, false]])
+        assert.match(inWindow(), /pick everyone or a role$/)
+        await pass(600)
+        await submit('channel-name')
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
+      })
+
+for (const saves of ['the keys', 'the button'])
+  test(`a question of a cancelled form stays in the line when the form opened again is saved by ${saves}`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await submit('channel-name')
+    await press('channel-role-red')
+    await press('channel-role-red')
+    await submit('channel-name')
+    await press('channel-cancel')
+    await press('channel-open-one')
+    type('channel-name', 'news')
+    await (saves === 'the keys' ? saveKey() : submit('channel-name'))
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name')], [['one/roles []', 'one "news"'], saves === 'the keys'])
+    assert.equal(inWindow(), `${saves === 'the keys' ? 'channel' : '#news'} visibility not saved: pick everyone or a role`)
+  })

@@ -24,7 +24,7 @@ export interface Undone {
   named?: boolean;
 }
 
-export type Tell = (unsaved: Unsaved | null) => void;
+export type Tell = (unsaved: Unsaved | null, by?: Record<string, number>) => void;
 
 export interface Part {
   field: string;
@@ -302,7 +302,7 @@ function settles(book: Book): SavesEnd {
   const missing = owed.filter((one) => (book.known.has(one.field) ? book.known.get(one.field) !== one.value : !one.stored()));
   const left = missing.length > 0 ? missing : owed.filter((one) => one.already && !book.known.has(one.field));
   if (left.length === 0) return 'stored';
-  book.tell({
+  const told: Unsaved = {
     whats: together(
       left.map((one) => one.what),
       []
@@ -313,7 +313,8 @@ function settles(book: Book): SavesEnd {
     ),
     each: left.map((one) => one.why ?? ''),
     alone: book.presses === 1 && !left.some((one) => one.unsent)
-  });
+  };
+  book.tell(told, Object.fromEntries(left.map((one) => [one.field, one.by])));
   return left.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored';
 }
 
