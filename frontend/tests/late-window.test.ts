@@ -2153,7 +2153,7 @@ test('a role saved before cancel stays beside another one picked in the form ope
   await goAll(held)
   assert.deepEqual(lit('role-red', 'role-blue'), [true, true])
   await submit('channel-name')
-  assert.deepEqual([puts.at(-1), parts.at(-1)], ['one/roles ["red","blue"]', { add: ['red', 'blue'], remove: [] }])
+  assert.deepEqual([puts.at(-1), parts.at(-1)], ['one/roles ["red","blue"]', { add: ['blue'], remove: [] }])
 })
 
 test("another owner's role stays when a role is taken away beside it before cancel and another one is picked in the form opened again", async () => {
@@ -16109,6 +16109,39 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
           assert.deepEqual([parts, keptNow(), isHiddenNow(), inWindow()], [[{ add: ['red'], remove: [] }], theirs === 'stays' ? ['green', 'red'] : ['red'], false, ''])
           assert.equal(has('channel-name') && keys.save!.dirty, false)
         })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const mirror of [false, true])
+    for (const mode of ['goes next', 'is sent at once with it', 'is sent at once with it as the page is left'] as const)
+      test(`settings: the form opened again learns that a list saved before cancel is stored, also when she ticked a role before the answer and her own name, which ${mode}, is still out, and its next save does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since, saved by ${by}`, async () => {
+        storing = true
+        withThree(mirror ? { roles: ['red', 'blue'] } : {})
+        await openOne()
+        slow = /^PUT /
+        await press(mirror ? 'channel-role-blue' : 'channel-role-red')
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        type('channel-name', 'news')
+        await save()
+        if (mode === 'is sent at once with it') {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+        } else if (mode !== 'goes next') {
+          globalThis.dispatchEvent(new Event('pagehide'))
+          waits.splice(0, 1)
+        }
+        await pass(300)
+        await press('channel-role-green')
+        await goAll(waits.splice(0, 1), 300)
+        assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['one'])
+        await save()
+        await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+        const n = parts.length
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts.slice(n), inWindow()], [[{ add: ['green'], remove: [] }], ''])
+      })
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {

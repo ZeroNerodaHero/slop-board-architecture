@@ -3307,7 +3307,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   function teachesOthers(press: ChannelDraft) {
-    setDraft((now) => (now && !sameOpening(now, press) && lineOf(now) === lineOf(press) && now.onItsWay?.seers && !now.picked?.seers ? withStart(now, press) : now));
+    setDraft((now) => (now && !sameOpening(now, press) && lineOf(now) === lineOf(press) && now.onItsWay?.seers && seersPicked(now) !== 'hidden' ? withStart(now, press) : now));
   }
 
   function tellReplaced(press: Press, item: Channel, refused: [ChannelField, ChannelDraft][]) {
