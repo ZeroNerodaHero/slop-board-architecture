@@ -3291,9 +3291,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const item = channelOf(now.channels, held);
     if (!form || !sameOpening(form, held) || !item || (caretNow()?.start ?? null) !== null) return;
     const kept = keptIds(now, item);
-    const hasLanded = [...lostLists.values()].some((all) => all.some((one) => one.line === lineOf(held) && (one.list.change?.add ?? one.list.roles).some((id) => kept.includes(id))));
     const isHers = nameOwed(form, now, item) || cooldownOwed(form, item) || seersPicked(form) !== seersWord(kept, item.hidden) || isWaiting(form, now);
-    if (!hasLanded && !isHers) closeForm(form, () => null);
+    if (!isHers) closeForm(form, () => null);
   }
 
   function dropOlderDoubts(stored: ChannelDraft) {
