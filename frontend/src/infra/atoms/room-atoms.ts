@@ -477,11 +477,13 @@ interface NameHeard {
 }
 
 const namesHeard = new Map<string, NameHeard>();
+let namesCounted = 0;
+const nextCount = (): number => (namesCounted += 1);
 const channelKey = (server: string, channel: string): string => `${server}/${channel}`;
 
 export const timesNameHeard = (server: string, channel: string): number => namesHeard.get(channelKey(server, channel))?.times ?? 0;
 
-const noteName = (heard: NameHeard, name: string, seq?: number) => Object.assign(heard, { name, seq: seq ?? heard.seq, isCounted: seq !== undefined, times: heard.times + 1 });
+const noteName = (heard: NameHeard, name: string, seq?: number) => Object.assign(heard, { name, seq: seq ?? heard.seq, isCounted: seq !== undefined, times: name === heard.name ? heard.times : nextCount() });
 
 export function hearChannelName(server: string, channel: string, name: string, seq?: number, timesBeforeRead?: number): void {
   const heard = namesHeard.get(channelKey(server, channel));
@@ -494,7 +496,7 @@ export function hearChannelName(server: string, channel: string, name: string, s
 export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {
   const key = channelKey(server, uid ?? from);
   const here = () => channelNameHere(server, uid);
-  const heard = namesHeard.get(key) ?? { name: from, times: 0, isCounted: false, followers: 0, stop: () => undefined };
+  const heard = namesHeard.get(key) ?? { name: from, times: nextCount(), isCounted: false, followers: 0, stop: () => undefined };
   if (heard.followers === 0) {
     namesHeard.set(key, heard);
     const hear = () => {
