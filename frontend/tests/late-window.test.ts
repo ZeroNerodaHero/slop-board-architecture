@@ -12084,29 +12084,49 @@ test('settings closed, the read before a waiting cooldown has an older number, a
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#tunes cooldown'])
 })
 
-test('settings closed, the page is opened and left again with the old name while the read before a waiting cooldown is out, and other news changes the group: the refused cooldown has the name of that read', async () => {
-  const reads = await waitingRead()
-  room = oneIs('one')
-  await move('/groups/slop')
-  await pass(500)
-  heard({ what: 'channel_about', channel: 'one', about: 'other words', uid: 'one' })
-  await pass(500)
-  await move('/home')
-  await readAnswers(reads, 'songs')
-  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
-  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#songs cooldown'])
-})
+for (const seq of [undefined, 9] as const)
+  test(`settings closed, a channel is renamed and renamed back while the read before a waiting cooldown is out, and the page was open after both${seq ? ', with numbers' : ''}: the refused cooldown has the name the page heard, not the one of that read`, async () => {
+    const reads = await waitingRead()
+    room = oneIs('one', seq)
+    await move('/groups/slop')
+    await pass(500)
+    await move('/home')
+    await readAnswers(reads, 'songs', seq && 8)
+    await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+    assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#one cooldown'])
+  })
 
-test('settings closed, a channel is renamed and renamed back while the read before a waiting cooldown is out, and the page was open after both: the refused cooldown does not take the older number of that read', async () => {
-  const reads = await waitingRead()
-  room = oneIs('one', 9)
-  await move('/groups/slop')
-  await pass(500)
-  await move('/home')
-  await readAnswers(reads, 'songs', 8)
-  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
-  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#one cooldown'])
-})
+const ABOUT_NEWS = { what: 'channel_about', channel: 'one', about: 'other words', uid: 'one' }
+for (const [news, change, title] of [
+  ['only the about of the channel is changed', ABOUT_NEWS, '#songs not deleted'],
+  ['news names it otherwise', { what: 'channel_renamed', channel: 'one', name: 'tunes', uid: 'one' }, '#tunes not deleted'],
+  ['news names it as before', { what: 'channel_renamed', channel: 'one', name: 'one', uid: 'one' }, '#one not deleted']
+] as const)
+  test(`settings closed, a delete broken off reads the group, and ${news} before the page is left and the read answers: the notice says ${title}`, async () => {
+    await inChannels()
+    await press('channel-open-one')
+    await press('channel-delete')
+    slow = /^DELETE /
+    say('manage-channel-delete-one')
+    await settle()
+    await shut()
+    lost = [/^DELETE /, () => says(502, { error: 'no answer here' })]
+    const [late] = waits.splice(0)
+    slow = GROUP_READ
+    late!.go()
+    await pass(2_000)
+    const reads = waits.splice(0)
+    assert.deepEqual(reads.map(({ ask }) => ask.replace(/\?.*/, '')), ['GET /api/groups/slop'])
+    heard(change as never)
+    await pass(100)
+    await move('/home')
+    room = oneIs('songs')
+    for (const { go: answer } of reads) answer()
+    slow = null
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not deleted: no answer here'], 'slop', title])
+  })
 
 test('a read that began while a channel was followed before does not name it once it is followed again', async () => {
   await arrive('/groups/slop')

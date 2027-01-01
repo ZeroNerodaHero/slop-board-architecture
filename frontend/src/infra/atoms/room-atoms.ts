@@ -485,13 +485,19 @@ export const timesNameHeard = (server: string, channel: string): number => names
 
 const noteName = (heard: NameHeard, name: string, seq?: number) => Object.assign(heard, { name, seq: seq ?? heard.seq, isCounted: seq !== undefined, times: name === heard.name ? heard.times : nextCount() });
 
+function nameHeard(server: string, channel: string): void {
+  const heard = namesHeard.get(channelKey(server, channel));
+  if (heard) heard.times = nextCount();
+}
+
 export function hearChannelName(server: string, channel: string, name: string, seq?: number, timesBeforeRead?: number): void {
   const heard = namesHeard.get(channelKey(server, channel));
   if (!heard) return;
   const isLater = (seq ?? 0) >= (heard.seq ?? 0);
-  const areCounted = seq !== undefined && heard.isCounted;
-  const isNewest = timesBeforeRead === undefined || areCounted ? isLater : heard.times === timesBeforeRead;
-  if (isNewest) noteName(heard, name, seq);
+  const isNewest = timesBeforeRead === undefined ? isLater : heard.times === timesBeforeRead || (seq !== undefined && heard.isCounted && isLater);
+  if (!isNewest) return;
+  noteName(heard, name, seq);
+  nameHeard(server, channel);
 }
 
 export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {
@@ -601,6 +607,7 @@ function hearRenameEarly(from: string, to: string): void {
 }
 
 function hearRename(room: GroupRoom, from: string, to: string, uid?: string): void {
+  nameHeard(room.name, uid ?? from);
   const rename = `${room.name}/${from}/${to}`;
   const has = (name: string) => (room.channels ?? []).some((c) => c.name === name) && !takenByAnother(room.channels, name, uid);
   if (from === to || (rename === lastRename && !has(from))) return;
@@ -770,6 +777,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     findServerChat(server)?.mayRead(reads(room));
     findServerChat(server)?.maySay(room.mine);
     store.set(roomAtom, room);
+    for (const { uid, name } of room.channels ?? []) nameHeard(server, uid ?? name);
     store.set(roomErrorAtom, '');
     if (before?.name === server && nameReused(before, room)) store.set(roomGoneAtom, false);
     if (before?.name === server && !samePins(before.pins, room.pins)) store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
