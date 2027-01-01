@@ -3704,6 +3704,30 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([rolePuts().map((put) => put.split(' ')[1]), inWindow(), isDone()], [['["blue"]'], '', true])
     })
 
+  for (const from of ['an open channel', 'a channel kept to another role', 'a lost second try'])
+    for (const saved of [false, true])
+      test(`roles picked after everyone in ${from} are exactly what is kept when another owner gives a role later${saved ? ' and takes one of them off again' : ''}, saved by ${by}`, async () => {
+        if (from === 'a lost second try') await repeatLost(['red', 'green'], false)
+        else {
+          withThree({ roles: from.startsWith('an') ? [] : ['red', 'green'] })
+          await openOne()
+        }
+        await press('channel-role-red')
+        await press('channel-seers-everyone')
+        for (const id of ['red', 'blue']) await press(`channel-role-${id}`)
+        await elsewhere({ roles: from.startsWith('an') ? ['green'] : ['red', 'green'] })
+        assert.deepEqual([...lit('seers-everyone'), ...shown(), keys.save!.dirty], [false, true, true, false, true])
+        room = { ...room, roles: [...room.roles, role('yellow')] }
+        await elsewhere({ roles: ['green', 'yellow'] })
+        assert.deepEqual([...shown(), ...lit('role-yellow'), keys.save!.dirty], [true, true, false, false, true])
+        if (saved) await elsewhere({ roles: ['yellow'] })
+        parts.length = 0
+        await save()
+        await pass(1000)
+        const { add, remove } = parts.at(-1) ?? { add: [], remove: [] }
+        assert.deepEqual([[...add].sort(), remove.includes('yellow'), remove.includes('green') || saved, [...seers.at(-1)!].sort(), inWindow(), isDone()], [['blue', 'red'], true, true, ['blue', 'red'], '', true])
+      })
+
   const ENDS: [string, () => Promise<void>][] = [
     ['another owner gives it', () => elsewhere({ roles: ['green', 'blue'] })],
     ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })]
