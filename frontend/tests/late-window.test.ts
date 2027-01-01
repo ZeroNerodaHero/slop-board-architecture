@@ -9191,6 +9191,98 @@ for (const byKey of [false, true])
     assert.deepEqual([puts, windowSent()], [['garden/cooldown 30'], []])
   })
 
+const savesOldNameBehindNews = async () => {
+  await openOne()
+  slow = /^PUT /
+  type('channel-name', 'news')
+  await press('channel-cooldown-30')
+  await saveKey()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  type('channel-name', 'on')
+  type('channel-name', 'one')
+  await saveKey()
+  windowSent()
+  waits.splice(0)[0]!.go()
+  await pass(500)
+}
+for (const [when, told] of [['before its answer', ['news']], ['and then the old one, both before their answers', ['news', 'one']], ['never', []]] as const)
+  test(`settings: the old name saved over her own waiting rename stays in the box, that rename is heard ${when}`, async () => {
+    await savesOldNameBehindNews()
+    for (const [i, from] of ['one', 'news'].entries()) {
+      if (told[i]) await heardRenamed(from, told[i])
+      assert.equal(propsAt('channel-name').value, 'one')
+      waits.splice(0).forEach((one) => one.go())
+      await pass(500)
+    }
+    slow = null
+    assert.deepEqual([windowSent().map(({ name }) => name), propsAt('channel-name').value, keys.save!.dirty, inWindow()], [['news', 'one'], 'one', false, ''])
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual([windowSent(), has('channel-name')], [[], false])
+  })
+
+test('settings: the old name saved behind a cooldown is sent with the next save although her own lost rename is heard meanwhile', async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveLost('one', () => says(503, { error: 'database error' }))
+  await pass(12_000)
+  await press('channel-cancel')
+  await press('channel-open-one')
+  slow = /\/cooldown$/
+  await press('channel-cooldown-30')
+  await saveKey()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  type('channel-name', 'on')
+  type('channel-name', 'one')
+  await saveKey()
+  windowSent()
+  await heardRenamed('one', 'news')
+  assert.equal(propsAt('channel-name').value, 'one')
+  await press('channel-cooldown-15')
+  await submit('channel-name')
+  slow = null
+  waits.splice(0).forEach((one) => one.go())
+  await pass(1000)
+  assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name'), inWindow()], [['one'], false, ''])
+})
+
+for (const when of ['before', 'after'] as const)
+  test(`settings: another owner's rename heard ${when} her own older one went out moves the box over the old name she saved, both saves are left and told, and a name typed then is sent over it`, async () => {
+    room = counted()
+    await openOne()
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await press('channel-cooldown-30')
+    await saveKey()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    type('channel-name', 'on')
+    type('channel-name', 'one')
+    await saveKey()
+    windowSent()
+    const cooldownStored = async () => {
+      waits.splice(0)[0]!.go()
+      await pass(500)
+    }
+    if (when === 'after') await cooldownStored()
+    room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'garden', save_seq: 9 } : one)) } as typeof room
+    heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 9 })
+    await settle()
+    assert.equal(propsAt('channel-name').value, 'garden')
+    if (when === 'before') await cooldownStored()
+    lost = [/^PUT .*\/channels\/\w+$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    const seen = wholePuts.splice(0).map(({ body }) => [body.name, (body as { turn: { seen: number } }).turn.seen])
+    await answeredInOrder()
+    seen.push(...wholePuts.splice(0).map(({ body }) => [body.name, (body as { turn: { seen: number } }).turn.seen]))
+    lost = null
+    assert.deepEqual([seen, propsAt('channel-name').value, keys.save!.dirty, inWindow()], [[['news', 7], ['one', 7]], 'garden', false, 'channel name not saved: changed somewhere else'])
+    await nameAndSave('second')
+    await pass(500)
+    assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name')], [['second'], false])
+  })
+
 for (const touched of ['before', 'while'] as const)
   for (const byKey of [false, true])
     test(`settings: a name touched and put back ${touched} a cooldown save is out follows another owner's rename, and the next save does not send it${byKey ? ', by key' : ''}`, async () => {

@@ -2258,11 +2258,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (isSecond && (!isMore || (!isOther && alikeChannel(before, open)))) return;
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
     const isPick = (open.picked?.seers === 'shown' || isResting(open)) && !isAside && seersOwed(open, room, draftItem) === 'send';
-    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const keepsSaved = open.nameTouched === 'at rest' && nameOwed(open, room, draftItem);
+    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(keepsSaved && { nameTouched: 'over a save' as const }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
-    if (isPick || isGone || open.tapped || open.tappedWait) setDraft(isGone ? { ...shown, rests: undefined } : shown);
+    if (isPick || isGone || open.tapped || open.tappedWait || keepsSaved) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
-      ? { ...open, ...UNTAPPED, aside: true, picked: { ...open.picked, seers: undefined } }
+      ? { ...shown, aside: true, picked: { ...open.picked, seers: undefined } }
       : isAnswer(shown)
         ? { ...shown, forAll: true }
         : { ...shown };
