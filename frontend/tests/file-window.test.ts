@@ -21,7 +21,7 @@ registerHooks({
 })
 
 const code = { here: true }
-const windows = globalThis as unknown as { press: (() => void) | null; copies: (e: object) => void; painted: number }
+const windows = globalThis as unknown as { press: (() => void) | null; copies: () => void; painted: number }
 
 await setStage(
   [
@@ -45,6 +45,7 @@ Object.assign(globalThis, {
 const { createElement } = await import('react')
 const { FileView } = await import('../src/app/board/FileCard.tsx')
 
+document.getSelection = () => null
 const made = document.createElement.bind(document)
 document.createElement = ((name: string) => {
   if (name === 'canvas') windows.painted += 1
@@ -124,7 +125,7 @@ test('a refused copy says so for a moment and throws nothing', async () => {
   const clipboard = { writeText: () => Promise.reject(new DOMException('refused', 'NotAllowedError')) }
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard })
   await open('text', good)
-  windows.copies({ currentTarget: { closest: () => null } })
+  windows.copies()
   await pass(200)
   assert.deepEqual(stage.shown, ['could not copy'])
   await pass(1500)
