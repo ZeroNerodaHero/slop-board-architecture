@@ -741,7 +741,7 @@ const PARTS_TOLD = {
 for (const [part, picks] of Object.entries(PARTS_TOLD))
   for (const away of [false, true])
     CASES[`channel ${part}: refused once settings are closed${away ? ' and the group was left for home' : ''}: the notice names the channel`] = async (it) => {
-      it.at.ends = ['refused'];
+      it.at.ends = picks.map(() => 'refused');
       await it.fromList();
       await it.into('channels', 'channel-name', 'channel-open-music');
       for (const pick of picks) await it.press(pick);
@@ -755,7 +755,10 @@ for (const [part, picks] of Object.entries(PARTS_TOLD))
         await it.gone('group-manage');
       }
       const path = it.path();
-      await it.answer();
+      for (const [i] of picks.entries()) {
+        if (i) await it.out(1);
+        await it.answer();
+      }
       const title = `${away ? 'garden · ' : ''}#music ${part} not saved`;
       await heard(it, new RegExp(`^${title} not allowed$`));
       await it.named(title, 'not allowed');
@@ -872,7 +875,7 @@ for (const what of ['about', 'channel name']) {
     await it.room();
     const path = it.path();
     await it.answer();
-    await heard(it, new RegExp(`^${what} not saved not allowed$`));
+    await heard(it, new RegExp(`^${toldAs(what, true)} not saved not allowed$`));
     await closes(it, 'ok', path);
     await it.leaves(true);
     await wait(SILENT_MS);
