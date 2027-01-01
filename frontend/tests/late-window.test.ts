@@ -18014,6 +18014,33 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         })
 }
 
+for (const [part, why, line] of [
+  ['role', 'changed somewhere else', '#one visibility not saved'],
+  ['role', 'no such role', '#one visibility not saved'],
+  ['cooldown', 'changed somewhere else', '#one cooldown not saved'],
+  ['name', 'changed somewhere else', '#one name not saved']
+] as const)
+  test(`settings: the line about a ${part} saved before cancel, ${why}, moves to the top when the untouched form opened again is closed by its button`, async () => {
+    await openOne()
+    slow = /^PUT /
+    if (part === 'name') type('channel-name', 'news')
+    else await press(part === 'role' ? 'channel-role-red' : 'channel-cooldown-15')
+    await saveKey()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    if (why === 'no such role') room = { ...room, roles: room.roles.filter(({ id }) => id !== 'red') }
+    lost = [/^PUT /, () => (why === 'no such role' ? says(404, { error: why, code: 'role_gone' }) : says(409, { error: why, code: 'save_left' }))]
+    await answerAll()
+    await pass(500)
+    lost = null
+    const own = line.replace('#one', 'channel')
+    assert.deepEqual([has('channel-name'), inWindow()], [true, `${own}: ${why}`])
+    puts.length = 0
+    await submit('channel-name')
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, `${line}: ${why}`, []])
+  })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
