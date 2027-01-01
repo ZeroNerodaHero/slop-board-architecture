@@ -41,6 +41,7 @@ function inOrder(at) {
     at.done.push(...Object.entries(body).map((part) => JSON.stringify(part)));
     if (path.endsWith('/automod')) return [200, at.store(method, path, body)[2]];
     const splits = place.endsWith('channels/*');
+    at.lefts += left.length;
     if (left.length && (!splits || left.length === asked)) return [409, { error: 'changed somewhere else', code: 'save_left' }];
     const [what, news, done] = Object.keys(body).length || left.length ? at.store(method, path, { uid, ...body }) : [null, null, {}];
     seen();
@@ -56,6 +57,7 @@ async function standIn() {
   at.breaks = null;
   at.came = [];
   at.done = [];
+  at.lefts = 0;
   at.told = 0;
   at.onLogOut = () => undefined;
   at.unsaid = [];
@@ -332,7 +334,7 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS)) {
       same(now(it.at.room), 'theirs', 'what is stored');
     };
   }
-  CASES[`${what}: a press after the page was loaded again stays, also when the older one is stored in between`] = async (it) => {
+  CASES[`${what}: a press after the page was loaded again stays, also when the older one ${what === 'channel name' ? 'comes' : 'is stored'} in between`] = async (it) => {
     it.at.slow = 'begun';
     await it.into(tab, row);
     await it.write(id, 'one');
@@ -349,14 +351,16 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS)) {
     it.at.held.splice(0)[0]();
     await it.until(() => [it.at.held.length, now(it.at.room)], [1, 'two'], 'the press that waited is on its way');
     older[0]();
-    await it.until(() => now(it.at.room), 'one', 'the older press is stored in between');
+    if (what === 'channel name') await it.until(() => [it.at.lefts, now(it.at.room)], [1, 'two'], 'the older press is left unwritten');
+    else await it.until(() => now(it.at.room), 'one', 'the older press is stored in between');
     it.at.held.splice(0)[0]();
     await it.until(() => now(it.at.room), 'three', 'what is stored');
     older[1]();
     await wait(100);
     same(now(it.at.room), 'three', 'what is stored after the older press came once more');
+    if (what === 'channel name') same([it.at.lefts, it.told], [2, []], 'presses left unwritten, and what is told');
   };
-  CASES[`${what}: a copy of the tab saves for itself, and the newer press of the two stays`] = async (it) => {
+  CASES[`${what}: a copy of the tab saves for itself, and ${what === 'channel name' ? 'a press that had not heard its save is told' : 'the newer press of the two stays'}`] = async (it) => {
     await it.into(tab, row);
     await it.write(id, 'one');
     await it.until(() => now(it.at.room), 'one', 'what is stored first');
@@ -383,11 +387,18 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS)) {
     const [waited, newer] = it.at.held.splice(0);
     it.at.slow = null;
     newer();
+    if (what === 'channel name') {
+      await it.until(() => [it.at.lefts, now(it.at.room)], [1, 'two'], 'the press of the tab that had not heard the copy is left unwritten');
+      await it.until(() => it.told.some((words) => words.includes('channel name not saved') && words.includes('changed somewhere else')), true, 'the first tab tells it');
+      waited();
+      await it.until(() => now(it.at.room), 'three', 'the press of the copy is stored');
+      await wait(150);
+      return same([it.at.lefts, now(it.at.room)], [1, 'three'], 'presses left unwritten, and what is stored at the end');
+    }
     await it.until(() => now(it.at.room), 'four', 'the newer press is stored');
     waited();
     await wait(150);
     same(now(it.at.room), 'four', 'what is stored after the older press of the copy');
-    if (what === 'channel name') return;
     await copy.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' }).first().waitFor();
     const ok = copy.locator('#group-manage-notice-ok, #group-manage-error-ok');
     if (await ok.count()) await its.press(`#${await ok.first().getAttribute('id')}`);
