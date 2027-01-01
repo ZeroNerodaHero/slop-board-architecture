@@ -12279,6 +12279,31 @@ for (const by of ['the keys', 'the button'] as const)
         assert.deepEqual([has('channel-name'), inWindow()], [true, `channel visibility not saved: ${why}`])
       })
 
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['in turn', 'at once'] as const) {
+    test(`settings: a save that has nothing to send leaves the line of another channel, ${at}, saved by ${by}`, async () => {
+      await openOne()
+      slow = /^PUT .*\/one\//
+      await pickAndSave('channel-cooldown-15')
+      await press('channel-cancel')
+      await press('channel-open-two')
+      lost = [/two\/cooldown$/, () => says(403, { error: 'not allowed' })]
+      await pickAndSave('channel-cooldown-30')
+      await pass(300)
+      lost = null
+      const line = 'channel cooldown not saved: not allowed'
+      assert.equal(inWindow(), line)
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await (by === 'the keys' ? saveKey() : submit('channel-name'))
+      assert.equal(inWindow(), line)
+      if (at === 'at once') breaksOnce()
+      await answeredInOrder()
+      await pass(1000)
+      assert.deepEqual([inWindow(), puts.at(-1)], [line, 'one/cooldown 15'])
+    })
+  }
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
