@@ -6185,7 +6185,7 @@ for (const [over, starts] of QUESTIONS) {
   test(`the form that asks about ${over} closes at once when the power to answer is gone, and says so`, async () => {
     await starts()
     if (over === 'a role in doubt') byOther({ roles: [], hidden: false })
-    await mayOrder(false)
+    await mayOrder(false, false)
     assert.deepEqual([has('channel-name'), inWindow(), puts], [false, 'channel visibility not saved: not allowed', []])
   })
 
@@ -6193,7 +6193,7 @@ for (const [over, starts] of QUESTIONS) {
     await starts()
     slow = /^PUT /
     await nameAndSave('solo')
-    await mayOrder(false)
+    await mayOrder(false, false)
     assert.deepEqual([has('channel-name'), inWindow()], [false, 'channel visibility not saved: not allowed'])
     await answerAll()
     assert.deepEqual([puts, inWindow()], [['one "solo"'], 'channel visibility not saved: not allowed'])
@@ -9366,8 +9366,8 @@ test('settings: a cooldown put back is sent when the one sent at once got no ans
   assert.deepEqual([puts.sort(), stage.shown, inWindow()], [['news/cooldown 0', 'one "news"', 'one/cooldown 30'], [], ''])
 })
 
-const mayOrder = async (channels: boolean) => {
-  room = { ...room, perms: { ...room.perms, channels } }
+const mayOrder = async (channels: boolean, isMaker = true) => {
+  room = { ...room, perms: { ...room.perms, channels }, ...(!isMaker && { channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, can_edit: false, can_delete: false } : one)) }) }
   heard({ what: 'seers' })
   await pass(300)
 }
@@ -18459,4 +18459,32 @@ for (const [when, starts, what, news, shows, stays] of ANSWER_OVER) {
       await pass(300)
       assert.deepEqual([rolePuts(), inWindow()], [[], ''])
     })
+}
+
+for (const [over, starts] of QUESTIONS) {
+  const KEEPS = 'channel visibility not saved: not allowed'
+  for (const by of ['the keys', 'the button'])
+    test(`the one who made the channel keeps the form that asks about ${over} and her typed name when the power to answer is gone, and the name is saved by ${by}`, async () => {
+      await starts()
+      if (over === 'a role in doubt') byOther({ roles: [], hidden: false })
+      puts.length = 0
+      type('channel-name', 'solo')
+      await mayOrder(false)
+      assert.deepEqual([has('channel-name'), propsAt('channel-name').value, propsAt('channel-name').disabled ?? false, has('channel-seers-everyone'), inWindow(), puts], [true, 'solo', false, false, KEEPS, []])
+      await pass(600)
+      assert.equal(inWindow(), KEEPS)
+      await (by === 'the keys' ? saveKey() : submit('channel-name'))
+      await pass(300)
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], by === 'the keys', ''])
+    })
+  test(`the one who made the channel keeps the form that asks about ${over} when the power to answer is gone while a name is out`, async () => {
+    await starts()
+    puts.length = 0
+    slow = /^PUT /
+    await nameAndSave('solo')
+    await mayOrder(false)
+    assert.deepEqual([has('channel-name'), inWindow()], [true, KEEPS])
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], false, KEEPS])
+  })
 }
