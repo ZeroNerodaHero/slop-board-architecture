@@ -2357,6 +2357,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const unanswered = useRef(new Map<string, unknown>());
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
   const storedSeers = useRef(new Map<string, StoredSeers>());
+  const answeredAt = useRef(new Map<string, Partial<Record<'cooldown' | 'name', number>>>());
   const asked = useRef<{ shown: ChannelDraft; isOther?: boolean } | null>(null);
   const clickedAt = useRef(0);
   const here = useWindowUp();
@@ -2466,8 +2467,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0, hidden: item.hidden };
     const made: ChannelDraft = { opening: opened(), from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, closed: item.hidden, was, tried: UNTRIED };
     const key = lineOf(made);
-    const held = allHeld<ChannelDraft>(key).map((one) => withGiven(withStood(one), room, item));
-    const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), [], room, item));
+    const presses = allHeld<ChannelDraft>(key);
+    const held = presses.map(({ held: one, n }) => withAnswered(withGiven(withStood(one), room, item), n, item));
+    const numbers = presses.map(({ n }) => n);
+    const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), numbers, room, item, storedSeers.current.get(key)));
     const { owed: shown = {}, at: { seers: from } = {} } = so.at(-1) ?? {};
     const lists = so.flatMap(({ owed: { seers } }) => (seers ? [withPart(was.roles, seers)] : []));
     const cooldowns = so.flatMap(({ owed: { cooldown } }) => cooldown ?? []);
@@ -2736,6 +2739,20 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (refusedForSure(err) && !leftUnwritten(err)) refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
   }
 
+  function noteAnswered(press: ChannelDraft, field: 'cooldown' | 'name', n: number) {
+    const was = answeredAt.current.get(lineOf(press));
+    if ((was?.[field] ?? 0) < n) answeredAt.current.set(lineOf(press), { ...was, [field]: n });
+  }
+
+  function withAnswered(press: ChannelDraft, n: number, item: Channel): ChannelDraft {
+    const at = answeredAt.current.get(lineOf(press));
+    return {
+      ...press,
+      ...(n <= (at?.name ?? 0) && { name: item.name, typed: false }),
+      ...(n <= (at?.cooldown ?? 0) && { picked: { ...press.picked, cooldown: undefined }, was: { ...press.was, cooldown: press.cooldown }, tried: { ...press.tried, cooldown: [] } })
+    };
+  }
+
   function noteStored(press: ChannelDraft, n: number) {
     const was = storedSeers.current.get(lineOf(press));
     if (!was || was.n < n) storedSeers.current.set(lineOf(press), { n, press });
@@ -2869,15 +2886,15 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           setChannelRoles(server, item.name, listSent(from('seers'), seers.roles, live, item), item.uid, seers.change, turnOf('seers')),
           () => false,
           ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
-        )).then((end) => (dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
+        )).then((end) => (noteStored(from('seers'), turnOf('seers').pressed.n), dropOlderDoubts(from('seers')), end)).then(() => asks || done('seers')(), orLeft('seers')),
       cooldown !== undefined &&
         savedInRoom(
           server,
           api.setChannelCooldown(server, item.name, cooldown, item.uid, turnOf('cooldown')),
           (change) => change.what === 'channel_cooldown' && change.channel === item.name && change.cooldown === cooldown,
           ({ seq }) => ({ what: 'channel_cooldown', channel: item.name, uid: item.uid, cooldown, seq })
-        ).then(done('cooldown'), orLeft('cooldown')),
-      name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(done('name'), orLeft('name'))
+        ).then((end) => (noteAnswered(from('cooldown'), 'cooldown', turnOf('cooldown').pressed.n), end)).then(done('cooldown'), orLeft('cooldown')),
+      name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(() => noteAnswered(from('name'), 'name', turnOf('name').pressed.n)).then(done('name'), orLeft('name'))
     ]);
     if (seers && ends[1].status === 'fulfilled' && !left.includes('seers')) {
       noteStored(from('seers'), turnOf('seers').pressed.n);
@@ -3199,6 +3216,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
             ),
             (tried) => ({ ...tried, cooldown: [...tried.cooldown, open.cooldown] })
           );
+          noteAnswered(open, 'cooldown', turn.pressed.n);
         });
         if (!same()) return;
         if (!left.includes('cooldown') && !turnedDown.includes('cooldown') && !isUnsent('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
