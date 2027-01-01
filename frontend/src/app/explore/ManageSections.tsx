@@ -2257,13 +2257,22 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (refusedForSure(seersEnd.reason)) return next;
         const again = takenAgain();
         if (!carried('seers') && at.seers !== before.length && again.length > 0) {
-          const after = keptIds(live, item).filter((id) => !seers.change?.remove.includes(id));
-          const inDoubt = { ...next, tried: { ...next.tried, seers: [...now.tried.seers.filter((word) => word !== seersWord(from('seers').roles)), seersWord([...new Set([...after, ...(seers.change?.add ?? [])])])] } };
-          if (next.roles !== open.roles) return inDoubt;
+          const off = seers.change?.remove ?? [];
+          const own = now.tried.seers.filter((word) => word !== seersWord(from('seers').roles));
+          const doubtOf = (ids: string[]) => ({ ...next.tried, seers: [...own, seersWord([...new Set([...ids.filter((id) => !off.includes(id)), ...(seers.change?.add ?? [])])])] });
+          const before = keptIds(live, item);
           const stored = channelOf(roomNow(room).channels, open);
-          const page = stored ? keptIds(roomNow(room), stored) : after;
+          if (next.roles !== open.roles) {
+            if (seersPicked(next) === 'everyone') return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(from('seers').roles), seersEnd) } };
+            const held = stored ? keptIds(roomNow(room), stored) : before;
+            const theirs = held.filter((id) => ![...open.was.roles, ...open.roles, ...next.roles].includes(id));
+            return { ...next, roles: [...next.roles, ...theirs], was: { ...next.was, roles: [...new Set([...next.was.roles, ...theirs])] }, tried: doubtOf(held) };
+          }
+          const page = stored ? keptIds(roomNow(room), stored) : before;
           const lit = [...new Set([...page, ...again])];
-          return { ...inDoubt, roles: lit, rests: lit, was: { ...next.was, roles: page, hidden: false, theirs: false } };
+          const inDoubt = doubtOf(page);
+          const arrived = !page.some((id) => again.includes(id));
+          return { ...next, tried: arrived ? inDoubt : { ...inDoubt, seers: [...inDoubt.seers, seersWord(page)] }, roles: lit, rests: lit, was: { ...next.was, roles: page.filter((id) => !again.includes(id)), hidden: false, theirs: false } };
         }
         return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
       });
@@ -2274,7 +2283,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     }
     const asStored = (draft: ChannelDraft): ChannelDraft => {
       const now = withEarlier(draft, (field) => field !== 'name' && isSent(field) && carried(field) && !left.includes(field));
-      const next = { ...now, was: { ...now.was, cooldown: cooldown ?? (isLanded('cooldown') ? open.cooldown : now.was.cooldown) }, tried: { seers: (!owed.seers && !open.picked?.seers) || keptBack.includes('seers') ? now.tried.seers : [], cooldown: keptBack.includes('cooldown') ? now.tried.cooldown : [] } };
+      const next = { ...now, was: { ...now.was, cooldown: cooldown ?? (isLanded('cooldown') ? open.cooldown : now.was.cooldown) }, tried: { seers: (!owed.seers && (!open.picked?.seers || isResting(draft))) || keptBack.includes('seers') ? now.tried.seers : [], cooldown: keptBack.includes('cooldown') ? now.tried.cooldown : [] } };
       if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
       if (isLanded('seers')) return withSeers(next, open.roles, open.roles);
       if (seers && isLater(next)) return withLater(next);
