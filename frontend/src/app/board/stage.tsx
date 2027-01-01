@@ -157,7 +157,7 @@ export function BoardStage() {
             <PhoneThreadBones />
           ) : board ? (
             <PhoneBoardUnder key={searchPlace} place={searchPlace} page={board}>
-              <PhoneBoard key={location.key} place={`${searchPlace} ${location.key}`} hue={board.hue} loading={!listReady} failed={!!listFailure} cards={phoneCards} total={source.length} unloaded={archive && archived.unloaded} more={archive && archived.more} next={archived.next} />
+              <PhoneBoard key={location.key} place={`${searchPlace} ${location.key}`} hue={board.hue} threads={archive ? board.archived : board.threads} loading={!listReady} failed={!!listFailure} cards={phoneCards} total={source.length} unloaded={archive && archived.unloaded} more={archive && archived.more} next={archived.next} />
             </PhoneBoardUnder>
           ) : (
             <PhoneBoardBones />
@@ -208,7 +208,7 @@ export function BoardStage() {
         searchMin={searchMin}
       >
         <div className={STAGE}>
-          <BoardBones open={open} archive={archive} />
+          <BoardBones open={open} archive={archive} threads={board && (archive ? board.archived : board.threads)} />
         </div>
         {failure && (
           <BoardError

@@ -9,61 +9,40 @@ import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { HideWordsButton } from '@/app/board/prefs'
+import { SideBones } from '@/app/board/side-bones'
 import { SideSearch } from '@/app/board/side-search'
+import {
+  type Band,
+  bandAt,
+  bandNext,
+  fitListWidth,
+  layoutOf,
+  LIST_W_MAX,
+  LIST_W_MIN,
+  type ListVariant,
+  manualVariant,
+  saveListWidth,
+  SIDE_BAR,
+  SIDE_BODY,
+  SIDE_FRAME,
+  SIDE_LINK,
+  SIDE_PICTURE,
+  SIDE_TITLE,
+  type SideLayout,
+  sideList,
+  sideRow,
+  storedListWidth
+} from '@/app/board/side-shape'
 import { FoundText } from '@/app/search/Marked'
 import type { Board, ThreadCard } from '@/contracts/model'
-import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { signPieces, useSigns } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 import { counted, shortCount } from '@/utils/count'
 
-type ListVariant = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
-type Band = 'a' | 'e' | 'f2' | 'f3'
-
-const EDGE_A = 240
-const EDGE_E = 340
-const EDGE_F = 440
-const BAND_HYST = 8
-
-function bandAt(width: number): Band {
-  if (width < EDGE_A) return 'a'
-  if (width < EDGE_E) return 'e'
-  if (width < EDGE_F) return 'f2'
-  return 'f3'
-}
-
-function bandNext(width: number, prev: Band): Band {
-  const up = (band: Band): Band => {
-    if (band === 'a' && width >= EDGE_A) return up('e')
-    if (band === 'e' && width >= EDGE_E) return up('f2')
-    if (band === 'f2' && width >= EDGE_F) return 'f3'
-    return band
-  }
-  const down = (band: Band): Band => {
-    if (band === 'f3' && width < EDGE_F - BAND_HYST) return down('f2')
-    if (band === 'f2' && width < EDGE_E - BAND_HYST) return down('e')
-    if (band === 'e' && width < EDGE_A - BAND_HYST) return 'a'
-    return band
-  }
-  return down(up(prev))
-}
-
-function manualVariant(raw: string | null): ListVariant | null {
-  if (raw === 'a' || raw === 'b' || raw === 'c' || raw === 'd' || raw === 'e' || raw === 'f') return raw
-  return null
-}
-
 function useManualVariant(): ListVariant | null {
   const [params] = useSearchParams()
   return manualVariant(params.get('list'))
-}
-
-function layoutOf(manual: ListVariant | null, band: Band): { variant: ListVariant; cols: 2 | 3 } {
-  if (manual) return { variant: manual, cols: manual === 'f' && band === 'f3' ? 3 : 2 }
-  if (band === 'a') return { variant: 'a', cols: 2 }
-  if (band === 'e') return { variant: 'e', cols: 2 }
-  return { variant: 'f', cols: band === 'f3' ? 3 : 2 }
 }
 
 const CardStats = memo(function CardStats({ card, now }: { card: ThreadCard; now: number }) {
@@ -167,8 +146,8 @@ const ThreadRow = memo(function ThreadRow({
   now: number
 }) {
   const [params] = useSearchParams()
-  const list = params.get('list')
-  const keep = list === 'a' || list === 'b' || list === 'c' || list === 'd' || list === 'e' || list === 'f' ? `?list=${list}` : ''
+  const list = manualVariant(params.get('list'))
+  const keep = list ? `?list=${list}` : ''
   const count = (
     <span className="shrink-0 text-xs tabular-nums text-textTertiary" role="img" aria-label={counted(card.replies, 'reply', 'replies')}>
       {card.replies}
@@ -203,17 +182,18 @@ const ThreadRow = memo(function ThreadRow({
   if (variant === 'e') {
     return link(
       cn(
-        'flex min-w-0 flex-col overflow-hidden rounded-card border outline-none focus-visible:border-primaryBlue',
+        SIDE_LINK.e,
+        'outline-none focus-visible:border-primaryBlue',
         active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
       ),
       <>
         {(card.thumb || card.video) && (
-          <span className="relative block aspect-[8/5] w-full overflow-hidden bg-background">
+          <span className={cn(SIDE_PICTURE.e, 'bg-background')}>
             <LeadThumb src={card.thumb} video={card.video} side={320} />
             <CardStats card={card} now={now} />
           </span>
         )}
-        <span className="flex items-start px-1.5 py-1">
+        <span className={SIDE_TITLE.e}>
           {title('min-w-0 w-full line-clamp-2 text-sm font-normal leading-4 text-textPrimary')}
         </span>
       </>
@@ -222,22 +202,23 @@ const ThreadRow = memo(function ThreadRow({
   if (variant === 'f') {
     return link(
       cn(
-        'flex min-w-0 flex-col gap-1 rounded-card border p-0.5 outline-none focus-visible:border-primaryBlue',
+        SIDE_LINK.f,
+        'outline-none focus-visible:border-primaryBlue',
         active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
       ),
       <>
         {card.thumb || card.video ? (
-          <span className="relative block aspect-square w-full overflow-hidden rounded-card bg-background">
+          <span className={cn(SIDE_PICTURE.f, 'bg-background')}>
             <LeadThumb src={card.thumb} video={card.video} side={320} />
             <CardStats card={card} now={now} />
           </span>
         ) : (
-          <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
+          <span className={cn(SIDE_PICTURE.f, 'flex items-center justify-center bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary')}>
             <span className="line-clamp-4">{words ? <FoundText text={card.subject} words={words} anywhere /> : signPieces(card.subject)}</span>
             <CardStats card={card} now={now} />
           </span>
         )}
-        <span className="flex items-start px-0.5">
+        <span className={SIDE_TITLE.f}>
           {title('min-w-0 w-full line-clamp-2 text-xs font-normal leading-4 text-textPrimary')}
         </span>
       </>
@@ -246,11 +227,12 @@ const ThreadRow = memo(function ThreadRow({
   if (variant === 'b') {
     return link(
       cn(
-        'flex h-6 min-w-0 items-center gap-1.5 rounded-control border px-1 outline-none focus-visible:border-primaryBlue',
+        SIDE_LINK.b,
+        'outline-none focus-visible:border-primaryBlue',
         active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
       ),
       <>
-        <span className="relative h-5 w-5 shrink-0 overflow-hidden rounded-control border border-primaryStroke bg-background">
+        <span className={cn(SIDE_PICTURE.b, 'border border-primaryStroke bg-background')}>
           <LeadThumb src={card.thumb} video={card.video} side={160} mark={null} />
         </span>
         {title('min-w-0 flex-1 truncate text-xs font-normal text-textPrimary')}
@@ -261,7 +243,8 @@ const ThreadRow = memo(function ThreadRow({
   if (variant === 'c') {
     return link(
       cn(
-        'flex min-w-0 flex-col gap-0.5 rounded-control border-l-2 px-1.5 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+        SIDE_LINK.c,
+        'outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
         active ? 'border-l-primaryBlue' : 'border-l-transparent hover:bg-backgroundTertiary'
       ),
       <>
@@ -273,7 +256,8 @@ const ThreadRow = memo(function ThreadRow({
   if (variant === 'd') {
     return link(
       cn(
-        'flex min-w-0 items-baseline gap-1 rounded-control px-1 py-1 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
+        SIDE_LINK.d,
+        'outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue',
         active ? 'text-primaryBlue' : 'text-textPrimary'
       ),
       <>
@@ -285,7 +269,8 @@ const ThreadRow = memo(function ThreadRow({
   }
   return link(
     cn(
-      'flex min-w-0 items-start gap-2 rounded-control border px-1.5 py-1 outline-none focus-visible:border-primaryBlue',
+      SIDE_LINK.a,
+      'outline-none focus-visible:border-primaryBlue',
       active ? 'border-primaryBlue' : 'border-transparent hover:border-primaryStroke'
     ),
     <>
@@ -301,33 +286,23 @@ function ThreadSidebarList({
   drawn,
   total,
   currentSlug,
-  variant,
-  cols
+  layout
 }: {
   board: string
   list: BoardCards
   drawn: DrawnCard[]
   total: number | null
   currentSlug: string
-  variant: ListVariant
-  cols: 2 | 3
+  layout: SideLayout
 }) {
   const now = useNow()
   return (
     <div className="flex flex-col gap-2">
       {list.cards.length === 0 && <NoThreads id="thread-list-empty" total={total} search={list} className="py-8 text-xs" />}
-      <ul
-        className={cn(
-          variant === 'f' && (cols === 3 ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-2 gap-1.5'),
-          variant === 'e' && 'flex flex-col gap-2',
-          variant !== 'e' && variant !== 'f' && 'flex flex-col',
-          (variant === 'b' || variant === 'd') && 'gap-0',
-          (variant === 'a' || variant === 'c') && 'gap-0.5'
-        )}
-      >
+      <ul className={sideList(layout)}>
         {drawn.map(({ card, hidden, words }) => (
-          <li key={card.slug} hidden={hidden} className={variant === 'd' ? 'border-b border-primaryStroke last:border-b-0' : undefined}>
-            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={words} />
+          <li key={card.slug} hidden={hidden} className={sideRow(layout.variant)}>
+            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={layout.variant} now={now} words={words} />
           </li>
         ))}
       </ul>
@@ -346,43 +321,6 @@ function useSideCards(list: BoardCards, board: string, currentSlug: string, navR
   const { drawn, grow } = useDrawnCards(list, board, board, Math.ceil(window.innerHeight / ROW_LEAST), currentSlug)
   useLayoutEffect(() => nearEnd(navRef.current, grow), [grow])
   return { drawn, near: () => nearEnd(navRef.current, grow) }
-}
-
-export function SideBones() {
-  return (
-    <div className="flex flex-col gap-2">
-      {Array.from({ length: 16 }, (_, i) => (
-        <Bone key={i} className="h-[26px] w-full" />
-      ))}
-    </div>
-  )
-}
-
-const LIST_W_KEY = 'board.threadListWidth'
-const LIST_W_MIN = 200
-const LIST_W_MAX = 480
-const LIST_W_DEFAULT = 290
-
-function fitListWidth(w: number): number {
-  return Math.round(Math.min(LIST_W_MAX, Math.max(LIST_W_MIN, w)))
-}
-
-export function storedListWidth(): number {
-  try {
-    const v = Number(localStorage.getItem(LIST_W_KEY))
-    if (Number.isFinite(v) && v > 0) return fitListWidth(v)
-  } catch {
-    return LIST_W_DEFAULT
-  }
-  return LIST_W_DEFAULT
-}
-
-function saveListWidth(w: number) {
-  try {
-    localStorage.setItem(LIST_W_KEY, String(w))
-  } catch {
-    return
-  }
 }
 
 function useMeasuredBand(ref: { readonly current: HTMLElement | null }, initial: number) {
@@ -605,7 +543,7 @@ export function ThreadSidebar({
       aria-label={`/${board.slug}/ threads`}
       className={cn(
         'flex min-h-0 w-full min-w-0 flex-col',
-        !catalog && 'h-full overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary'
+        !catalog && ['h-full overflow-hidden', SIDE_FRAME]
       )}
     >
       {catalog ? (
@@ -616,6 +554,7 @@ export function ThreadSidebar({
       <nav
         ref={navRef}
         aria-label="threads"
+        data-bone-room
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('a')) fromList.current = true
         }}
@@ -627,7 +566,7 @@ export function ThreadSidebar({
               <BoardHead board={board} spin={false} />
             </div>
             <div data-list-start>
-              <div className="sticky top-0 z-30 flex items-center gap-1 bg-backgroundSecondary px-2 pb-3 pt-1">
+              <div className={cn('sticky top-0 z-30', SIDE_BAR)}>
                 <SideSearch
                   key={board.slug}
                   place={board.slug}
@@ -639,11 +578,11 @@ export function ThreadSidebar({
                 />
                 <HideWordsButton id="board-side-filter" />
               </div>
-              <div className="px-1 pb-1">
+              <div className={SIDE_BODY}>
                 {loading ? (
-                  <SideBones />
+                  <SideBones layout={laid} width={width} threads={board.threads} />
                 ) : (
-                  <ThreadSidebarList board={board.slug} list={list} drawn={drawn} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} />
+                  <ThreadSidebarList board={board.slug} list={list} drawn={drawn} total={total} currentSlug={currentSlug} layout={laid} />
                 )}
               </div>
             </div>

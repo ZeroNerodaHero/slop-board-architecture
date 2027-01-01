@@ -73,6 +73,7 @@ const nodeOf = (name: string): FakeNode => {
     querySelector: () => null,
     querySelectorAll: () => [],
     contains: () => false,
+    closest: () => null,
     getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, width: 0, height: 0 }),
     focus: nothing,
     addEventListener: nothing,

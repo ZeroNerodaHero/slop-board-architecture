@@ -15,6 +15,7 @@ import { plainSnippet } from '@/app/board/post-format'
 import { postMedia } from '@/app/board/post-media'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { PhonePost, PhoneThreadHead } from '@/app/board/phone-thread'
+import { POST, POST_TEXT, postPad } from '@/app/board/shapes'
 import { PhoneThreadBones, ThreadBones } from '@/app/board/skeleton'
 import { SharePost } from '@/app/board/share-post'
 import { ThreadFound, useThreadCovered } from '@/app/board/thread-search'
@@ -171,8 +172,9 @@ const PostLine = memo(function PostLine({
       ref={pressRef}
       {...pressHandlers}
       className={cn(
-        'group/line relative scroll-mt-[var(--page-top)] border-b border-primaryStroke last:border-b-0 [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
-        op ? 'py-2' : 'py-1.5',
+        POST,
+        'group/line relative scroll-mt-[var(--page-top)] [-webkit-touch-callout:none] [@media(hover:none)]:select-none',
+        postPad(op),
         pressed && 'bg-primaryStroke/15'
       )}
     >
@@ -242,7 +244,7 @@ const PostLine = memo(function PostLine({
             </div>
           )}
           {post.text && (
-            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] break-words text-sm leading-relaxed text-textPrimary">
+            <div className={cn(POST_TEXT, 'text-textPrimary')}>
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}

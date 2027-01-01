@@ -4,6 +4,7 @@ import type { BoardCards, DrawnCard } from '@/app/board/board-search'
 import { BoardHead, NoThreads } from '@/app/board/catalog'
 import { boardColor, useArchive } from '@/app/board/data'
 import { failureOf } from '@/app/board/failure'
+import { LIST } from '@/app/board/shapes'
 import { ThreadRow } from '@/app/board/thread-row'
 import { useViewPrefs } from '@/app/board/view-prefs'
 import { Failed } from '@/app/home/phone-lists'
@@ -19,7 +20,7 @@ function BoardList({ list, drawn, color, total, onPicture }: { list: BoardCards;
     <>
       {list.cards.length === 0 && <NoThreads id="board-list-empty" total={total} search={list} className="mt-1" />}
       {drawn.length > 0 && (
-        <ul id="board-list" className="flex min-h-0 flex-1 flex-col gap-2 pb-6 max-md:gap-1.5">
+        <ul id="board-list" className={cn('min-h-0 flex-1', LIST)}>
           {drawn.map(({ card, hidden, words }) => (
             <li key={card.slug} hidden={hidden}>
               <ThreadRow card={card} hidden={hidden} color={color} words={words} onOpen={onPicture} />

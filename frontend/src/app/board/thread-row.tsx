@@ -6,6 +6,7 @@ import { type DrawnCard, drawnLine } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
+import { LIST_FOOT, LIST_LAST, LIST_LEAD, LIST_REPLY, LIST_ROW, LIST_TEXT, LIST_THUMB } from '@/app/board/shapes'
 import { FoundText } from '@/app/search/Marked'
 import type { LastReply, ThreadCard } from '@/contracts/model'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
@@ -110,7 +111,7 @@ const Thumb = memo(function Thumb({ src, video = false, size, onOpen }: { src: s
 
 function Reply({ reply, opAt, onOpen }: { reply: LastReply; opAt: number; onOpen: (src: string) => void }) {
   return (
-    <div className="flex min-w-0 gap-2 rounded-card border border-primaryStroke bg-background px-2 py-1">
+    <div className={LIST_REPLY}>
       {(reply.thumb || reply.video) && <Thumb src={reply.thumb} video={reply.video} size="mt-0.5 h-10 w-10" onOpen={onOpen} />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 text-xs leading-4 max-md:gap-x-1.5">
@@ -128,7 +129,7 @@ function Reply({ reply, opAt, onOpen }: { reply: LastReply; opAt: number; onOpen
 
 const Foot = memo(function Foot({ card }: { card: ThreadCard }) {
   return (
-    <div className="mt-[5px] flex items-center gap-2.5 text-xs tabular-nums text-textTertiary max-md:gap-2">
+    <div className={cn(LIST_FOOT, 'text-xs tabular-nums text-textTertiary')}>
       <span role="img" aria-label={counted(card.replies, 'reply', 'replies')} className="inline-flex shrink-0 items-center gap-1">
         <RiChat3Line aria-hidden size={12} />
         r: {card.replies}
@@ -153,7 +154,7 @@ const LastReplies = memo(function LastReplies({ card, onOpen }: { card: ThreadCa
   if (last.length === 0) return null
   const omitted = Math.max(0, card.replies - last.length)
   return (
-    <div className="ml-[94px] mt-1.5 flex flex-col gap-1 max-md:ml-0 max-md:mt-2">
+    <div className={LIST_LAST}>
       {omitted > 0 && <span className="px-2 text-[11px] text-textTertiary">{`${counted(omitted, 'reply', 'replies')} omitted. click to view.`}</span>}
       {last.map((reply) => (
         <Reply key={reply.no} reply={reply} opAt={card.createdAt} onOpen={onOpen} />
@@ -168,7 +169,8 @@ function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; o
   return (
     <article
       className={cn(
-        'group relative rounded-card border border-l-[3px] border-primaryStroke bg-backgroundSecondary py-2 pl-[9px] pr-2.5 hover:border-secondaryStroke hover:bg-backgroundTertiary max-md:p-2',
+        LIST_ROW,
+        'group hover:border-secondaryStroke hover:bg-backgroundTertiary',
         card.sticky ? 'border-l-caution hover:border-l-caution' : 'border-l-secondaryStroke hover:border-l-[color:var(--board)]'
       )}
       style={{ ['--board' as string]: color }}
@@ -179,8 +181,8 @@ function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; o
         aria-label={card.subject || `no.${card.opNum}`}
         className="absolute inset-0 rounded-[inherit] outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
       />
-      <div className="flex items-start gap-2.5">
-        <Thumb src={card.thumb} video={card.video} size="h-[84px] w-[84px] max-md:h-16 max-md:w-16" onOpen={onOpen} />
+      <div className={LIST_LEAD}>
+        <Thumb src={card.thumb} video={card.video} size={LIST_THUMB} onOpen={onOpen} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-[18px] max-md:gap-x-1.5">
             {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{words ? <FoundText text={card.subject} words={words} anywhere /> : signPieces(card.subject)}</span>}
@@ -202,7 +204,7 @@ function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; o
               </span>
             )}
           </div>
-          {text && <Words text={text} words={words} className="mt-[3px] line-clamp-4 text-[13px] leading-[19px] text-textPrimary max-md:line-clamp-3" />}
+          {text && <Words text={text} words={words} className={cn(LIST_TEXT, 'line-clamp-4 text-textPrimary max-md:line-clamp-3')} />}
           <Foot card={card} />
         </div>
       </div>

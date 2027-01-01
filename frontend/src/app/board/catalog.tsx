@@ -9,6 +9,7 @@ import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useLostPicture } from '@/app/board/lost-picture'
 import { greenLine, opLines } from '@/app/board/post-format'
+import { CATALOG_GRID } from '@/app/board/shapes'
 import { CARD_MARK, FoundText } from '@/app/search/Marked'
 import { TOP_VIEW } from '@/infra/page-snap'
 import type { Board, ThreadCard } from '@/contracts/model'
@@ -19,7 +20,7 @@ import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
 
-export { greenLine, opLines }
+export { CATALOG_GRID, greenLine, opLines }
 
 export function OpText({ text, most, draw }: { text: string; most?: number; draw?: (line: string, signs: Signs) => ReactNode }) {
   const bound = useMemo(() => previewBound(text), [text])
@@ -45,8 +46,6 @@ export function NoThreads({ id, total, search, className }: { id: string; total:
     </p>
   )
 }
-
-export const CATALOG_GRID = 'grid grid-cols-2 gap-x-1 gap-y-3 min-[420px]:grid-cols-3 lg:grid-cols-6'
 
 const BoardTile = memo(
   function BoardTile({ card, color, words, line }: DrawnCard & { color: string; line?: string | null }) {
