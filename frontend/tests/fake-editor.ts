@@ -564,6 +564,7 @@ Object.assign(globalThis, {
   CSS: { escape: (name: string) => name },
   MutationObserver: class {
     observe() {}
+    takeRecords = () => [];
     disconnect() {}
   },
   ResizeObserver: class {
