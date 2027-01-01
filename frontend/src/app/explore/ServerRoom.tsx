@@ -131,6 +131,7 @@ import {
   frontAtom,
   groupPageUp,
   inPlace,
+  lineParts,
   lineInSight,
   nameGroup,
   noticeClosed,
@@ -2298,9 +2299,12 @@ function ManageDialog({
   };
 
   const shown = inPlace(told, openForm);
-  const { error, unsaved } = shown.line;
-  const inLine = wordsOf(unsaved, !error);
-  const lineText = [error?.why, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ');
+  const { error } = shown.line;
+  const inLine = lineParts(shown).map((part, _, all) => {
+    const { text, what } = wordsOf(part, !error && all.length === 1);
+    return what ? `${what} ${text}` : text;
+  });
+  const lineText = [error?.why, inLine.join('; ')].filter(Boolean).join(', ');
   const inForm = wordsOf(shown.form?.unsaved ?? null, true);
   const formText = inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text;
   const isInFormAlone = formText !== '' && lineText === '';

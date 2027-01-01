@@ -16911,3 +16911,111 @@ for (const how of ['in turn', 'at once'])
         await keepsEveryone({ ...news, roles: [...news.roles] })
       })
   }
+
+const twoSavesOut = async () => {
+  await inChannels()
+  await press('channel-open-two')
+  slow = /\/two\//
+  await press('channel-role-red')
+  await submit('channel-name')
+  await press('channel-cancel')
+  byOther({ hidden: true })
+  heard({ what: 'seers' })
+  await pass(300)
+  await press('channel-open-one')
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-blue')
+  await saveLost('one/roles', NO_ANSWER[0]![1])
+  await press('channel-role-blue')
+  slow = /^PUT /
+  await nameAndSave('solo')
+}
+const answersFor = async (channel: string, answer: [RegExp, () => Response] | null) => {
+  lost = answer
+  const theirs = waits.filter(({ ask }) => ask.includes(channel))
+  waits = waits.filter(({ ask }) => !ask.includes(channel))
+  assert.ok(theirs.length > 0)
+  for (const { go } of theirs) go()
+  await pass(600)
+  lost = null
+}
+const TWO_LOST: [RegExp, () => Response] = [/\/two\/roles$/, () => says(502, { error: 'no answer here' })]
+const ASKS_ONE = 'channel visibility not saved: pick everyone or a role'
+const LOST_TWO = '#two visibility not saved: no answer here'
+const LOST_ALONE = 'channel visibility not saved: no answer here'
+for (const first of ['one', 'two'])
+  for (const ends of ['cancel', 'the page'])
+    test(`the question about a channel and another channel not saved are told apart, and ${ends} ends only the question, #${first} told first`, async () => {
+      await twoSavesOut()
+      if (first === 'two') {
+        await answersFor('two', TWO_LOST)
+        assert.equal(inWindow(), LOST_TWO)
+      }
+      await answersFor('one', null)
+      if (first === 'one') {
+        assert.equal(inWindow(), ASKS_ONE)
+        await answersFor('two', TWO_LOST)
+      }
+      assert.deepEqual([inWindow(), inOpenForm()], [LOST_TWO, ASKS_ONE])
+      if (ends === 'cancel') await press('channel-cancel')
+      else {
+        room = { ...room, roles: room.roles.map((one) => (one.id === 'blue' ? { ...one, channels: [room.channels.find(({ uid, name }) => (uid ?? name) === 'one')!.name] } : one)) as never }
+        heard({ what: 'seers' })
+        await pass(300)
+      }
+      assert.equal(inWindow(), ends === 'cancel' ? LOST_ALONE : LOST_TWO)
+    })
+for (const first of ['one', 'two'])
+  for (const ends of ['nothing', 'a press on another channel'])
+    test(`a cancelled question and another channel not saved stand apart in one line, ${ends} after it, #${first} told first`, async () => {
+      await twoSavesOut()
+      await press('channel-cancel')
+      const asks = '#solo visibility not saved: pick everyone or a role'
+      const tells = async (who: string) => answersFor(who, who === 'two' ? TWO_LOST : null)
+      await tells(first)
+      assert.equal(inWindow(), first === 'two' ? LOST_ALONE : asks)
+      await tells(first === 'two' ? 'one' : 'two')
+      if (ends !== 'nothing') {
+        await press('channel-open-two')
+        await pass(300)
+      }
+      assert.equal(inWindow(), ends === 'nothing' ? (first === 'two' ? `${LOST_TWO}; ${asks}` : `${asks}; ${LOST_TWO}`) : `${LOST_ALONE}; ${asks}`)
+    })
+test('a channel not saved is named in the line while the form of another one is open, and not over its own', async () => {
+  await inChannels()
+  await press('channel-open-two')
+  slow = /\/two\//
+  await press('channel-role-red')
+  await submit('channel-name')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await answersFor('two', TWO_LOST)
+  assert.equal(inWindow(), LOST_TWO)
+  await press('channel-cancel')
+  await press('channel-open-two')
+  assert.equal(inWindow(), 'channel visibility not saved: no answer here')
+})
+for (const [what, change, name] of [
+  ['name', async () => type('channel-name', 'solo'), 'solo'],
+  ['cooldown', () => press('channel-cooldown-15'), 'one']
+] as const)
+  test(`a question told after cancel names the channel, and not over its own form opened again, a ${what} beside it`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    await press('channel-role-red')
+    await saveLost('roles', NO_ANSWER[0]![1])
+    await press('channel-role-red')
+    await change()
+    slow = /^PUT /
+    await submit('channel-name')
+    await press('channel-cancel')
+    await answerAll()
+    slow = null
+    assert.equal(inWindow(), `#${name} visibility not saved: pick everyone or a role`)
+    await press(`channel-open-${name}`)
+    assert.equal(inWindow(), ASKS_ONE)
+    await press('channel-cancel')
+    await press('channel-open-two')
+    assert.equal(inWindow(), `#${name} visibility not saved: pick everyone or a role`)
+  })
