@@ -156,7 +156,7 @@ const counted = <T extends Counter>(held: T, field: string, seq: number): T => (
 
 export const seenOf = (held: Counter | undefined, field: RoomField | ChannelField): number | undefined => (held === undefined || readAt(held, field) === undefined ? undefined : countOf(held, field));
 
-const isIts = (channel: Channel, { uid, channel: name }: { uid?: string; channel: string }): boolean => (uid && channel.uid ? channel.uid === uid : channel.name === name);
+export const isIts = (channel: Channel, { uid, channel: name }: { uid?: string; channel: string }): boolean => (uid && channel.uid ? channel.uid === uid : channel.name === name);
 
 function toldOf(room: GroupRoom, change: GroupChange): Channel | undefined {
   if (change.what === 'channel_renamed') return room.channels?.find((c) => isIts(c, { uid: change.uid, channel: change.name }));

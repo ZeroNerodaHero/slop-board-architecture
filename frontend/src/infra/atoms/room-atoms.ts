@@ -52,6 +52,7 @@ import {
   waitsForName,
   withAbout,
   withGroupChange,
+  isIts,
   seenOf,
   withSeq,
   withoutKept,
@@ -529,9 +530,9 @@ function hearRenameWithoutNumber(server: string, was: GroupRoom, name: string): 
 
 export function hearChannelName(server: string, channel: string, name: string, seq?: number, timesBeforeRead?: number): void {
   const heard = namesHeard.get(channelKey(server, channel));
-  if (!heard) return;
-  const isLater = (seq ?? 0) >= (heard.seq ?? 0);
-  const isNewest = timesBeforeRead === undefined ? isLater : timesBeforeRead >= (seq === undefined ? timesNameHeard(server, channel) : heard.times) || (seq !== undefined && heard.isCounted && isLater);
+  if (!heard || isOlderName(heard, seq)) return;
+  const isNumbered = seq !== undefined;
+  const isNewest = timesBeforeRead === undefined ? isNumbered || !heard.seq : timesBeforeRead >= (isNumbered ? heard.times : timesNameHeard(server, channel)) || (isNumbered && heard.isCounted);
   if (!isNewest) return;
   noteName(heard, name, seq);
   nameHeard(server, channel);
@@ -1037,7 +1038,7 @@ function applyNow(change: GroupChange): void {
   if (change.seq !== undefined && room.save_seq !== undefined && Date.now() - roomReadAt > ROOM_KEEPS_MS && [...loads].every((load) => load.slow || load.stale())) void loadRoom();
   if (change.what === 'channel_renamed') {
     if (older) return;
-    hearChannelName(room.name, change.uid ?? change.channel, change.name, change.seq);
+    if (room.channels?.some((one) => isIts(one, change) || isIts(one, { ...change, channel: change.name }))) hearChannelName(room.name, change.uid ?? change.channel, change.name, change.seq);
     hearRename(room, change.channel, change.name, change.uid);
     if (change.seq === undefined) hearRenameWithoutNumber(room.name, room, change.name);
     return store.set(roomAtom, withSeq(store.get(roomAtom) ?? room, change));
