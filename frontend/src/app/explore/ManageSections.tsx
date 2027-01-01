@@ -1629,7 +1629,14 @@ function withTheirs(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, draft);
   if (!item || !isKeptByOthers(draft, room)) return draft;
   const roles = keptIds(room, item);
-  return { ...draft, roles, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles, hidden: false, theirs: false } };
+  return {
+    ...draft,
+    roles,
+    sentOver: overOf(draft),
+    picked: { ...draft.picked, seers: undefined },
+    was: { ...draft.was, roles, hidden: false, theirs: false },
+    tried: { ...draft.tried, seers: rebased(draft, roles) }
+  };
 }
 
 const asQuestion = (part: Part): Part => (part.field === 'seers' ? { ...part, owed: true, stored: () => false } : part);
