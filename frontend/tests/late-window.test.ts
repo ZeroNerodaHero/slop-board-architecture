@@ -19966,6 +19966,31 @@ for (const [what, answer, says7] of [
       assert.equal(inWindow(), 'delete #two: no answer here')
     })
 
+  if (mayLand)
+    for (const [first, order] of [['the first', [0, 0]], ['the second', [1, 0]]] as const)
+      for (const open of [false, true])
+        test(`settings: two deletes that are out together and get no answer stand in the order pressed, ${first} answered first${open ? ', the first channel open again and then closed' : ''}`, async () => {
+          await openOne()
+          await deletesIt(false)
+          await press('channel-open-two')
+          await press('channel-delete')
+          say('manage-channel-delete-two')
+          await settle()
+          if (open) await press('channel-open-one')
+          slow = null
+          lost = [new RegExp(`^DELETE |${GROUP_READ.source}`), answer]
+          const both = [says7, 'delete #two: no answer here']
+          waits.splice(order[0], 1)[0]!.go()
+          await pass(12_000)
+          const before = open ? [] : spansAt('group-manage-error')
+          waits.splice(order[1], 1)[0]!.go()
+          await pass(12_000)
+          lost = null
+          if (!open) assert.deepEqual(newAt('group-manage-error', before).filter((one) => one !== '; '), [both[order[0] === 0 ? 1 : 0]])
+          if (open) await press('channel-cancel')
+          assert.equal(inWindow(), both.join('; '))
+        })
+
   for (const open of ['its form open', 'no form open', 'the form of another channel open'])
     test(`settings: the line of a delete that ${what} ends when the channel goes, ${open}`, async () => {
       await openOne()

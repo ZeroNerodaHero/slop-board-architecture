@@ -340,3 +340,13 @@ test('a part that joins a notice carries the new name of its channel, and the pa
   assert.equal(words.what, '#music visibility not saved and #songs cooldown')
   assert.equal(told.namesUp(names, null, { music: '#songs' }), told.NO_NAMES)
 })
+
+test('two deletes stand in the order pressed, whichever is told first, also in the notice of a phone with the first channel open', () => {
+  const [first, second] = ['songs', 'music'].map((channel, pressed) => ({ what: null, why: channel, channel, mayLand: true, pressed }))
+  const late = withError(withError(withError(NOTHING_TOLD, second!, null, true), BROKE, null, true), first!, null, true)
+  assert.deepEqual(order(late), ['songs', 'music', BROKE.why])
+  const open = { opening: 1, key: 'songs' }
+  assert.equal(noticeOf(told.withErrorInForm(withError(NOTHING_TOLD, second!, open, true), first!, open, true), true).error?.why, 'songs; music')
+  const again = withError(late, { ...first!, pressed: 2 }, null, true)
+  assert.deepEqual(order(again), ['music', BROKE.why, 'songs'])
+})
