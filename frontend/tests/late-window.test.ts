@@ -8951,6 +8951,43 @@ test('channel window: a name nobody touched is not sent with an about after a re
   assert.deepEqual([windowSent().map(({ name, about }) => [name, about]), has(SHUT.edit)], [[[undefined, 'words']], false])
 })
 
+const windowLost = async (answer: () => Response) => {
+  await nameLate()
+  slow = null
+  lost = [PUT_ONE, answer]
+  await land()
+  await pass(12_000)
+  lost = null
+  windowSent()
+}
+
+for (const [how, answer] of NO_ANSWER)
+  for (const byKey of [false, true])
+    test(`channel window: the old name put back after ${how} is sent once although the group still shows it${byKey ? ', by key' : ''}`, async () => {
+      await windowLost(answer)
+      const before = stage.shown.length
+      await windowAgain('one', byKey)
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), stage.shown.slice(before), has(SHUT.edit)], [['one'], [], byKey])
+      if (!byKey) return
+      type('channel-edit-name', 'other')
+      type('channel-edit-name', 'one')
+      assert.equal(keys.save!.dirty, false)
+      await shutOne(SHUT.edit)
+    })
+
+test('settings: the shown name saved after a rename of the channel window got no answer is sent, although the group still shows it', async () => {
+  await windowLost(() => says(503, { error: 'database error' }))
+  await shutOne(SHUT.edit)
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  await nameAndSave('one')
+  await pass(1000)
+  assert.deepEqual([windowSent().map(({ name }) => name), inWindow(), has('channel-name')], [['one'], '', false])
+})
+
 test('channel window: a press of both that is itself the last one stored tells its doubt when its second try gets no answer', async () => {
   await arrive('/groups/slop')
   await press('channel-edit-one')
