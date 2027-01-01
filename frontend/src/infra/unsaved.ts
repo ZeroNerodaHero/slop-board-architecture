@@ -10,6 +10,7 @@ export interface Unsaved {
   undone?: Undone[];
   of?: string[];
   named?: string[];
+  over?: true;
 }
 
 export interface Undone {

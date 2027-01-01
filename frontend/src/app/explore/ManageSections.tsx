@@ -83,7 +83,7 @@ import { DOUBLE_MS } from '@/infra/press-guard';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { type Part, type Press, saveInTurn, savesOut, type Tell, whyAlone } from '@/infra/unsaved';
+import { type Part, type Press, saveInTurn, savesOut, type Tell, type Unsaved, whyAlone } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -116,6 +116,7 @@ import { UploadProgress } from '@/shared-components/UploadProgress';
 import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
 import { SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 import {
   ABOUT_CAP,
@@ -1622,6 +1623,10 @@ const PICK_WHO = 'pick everyone or a role';
 
 const NO_POWER = 'not allowed';
 
+const SEERS_PART = 'channel visibility';
+
+const QUESTION: Unsaved = { whats: [SEERS_PART], whys: [PICK_WHO], alone: false };
+
 const timeNow = () => Date.now();
 
 function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden = false): ChannelDraft {
@@ -1681,7 +1686,7 @@ function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel): Part[
     return now !== undefined && seersPicked(open) === seersWord(keptTo(roomNow(room), now.name).map((role) => role.id), now.hidden);
   };
   return [
-    { field: 'seers', what: 'channel visibility', value: seersPicked(open), owed: seersOwed(open, room, item) !== null, ...(isAnswered(open, room, item) && { answers: PICK_WHO }), stored: seersStored },
+    { field: 'seers', what: SEERS_PART, value: seersPicked(open), owed: seersOwed(open, room, item) !== null, ...(isAnswered(open, room, item) && { answers: PICK_WHO }), stored: seersStored },
     {
       field: 'cooldown',
       what: 'channel cooldown',
@@ -1978,6 +1983,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
   const [openedHere] = useState(() => new Set<string>());
   const asked = useRef<{ shown: ChannelDraft; at: number } | null>(null);
+  const here = useWindowUp();
+  const lineAsks = useRef<number | null>(null);
+  const [read] = useState(() => new Set<number>());
   const [sure, setSure] = useState<Channel | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const refocus = useRef<Caret | null>(null);
@@ -2061,6 +2069,22 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const channelDirty = !!open && !!draftItem && (takenBack || cleanName(open.name) !== open.from || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
   const channelSaveRef = useSaveShortcut({ dirty: channelDirty, enabled: !!open, press: false, save: () => persist(true) });
 
+  useLayoutEffect(() => {
+    const isUnanswered = open !== null && (open.picked?.seers === 'shown' || (open.picked?.seers === true && seersPicked(open) === 'hidden'));
+    const asksHere = isUnanswered && (lineAsks.current === open.opening || (read.has(open.opening) && (stillAsks(open) || seersPicked(open) === 'hidden')));
+    if (asksHere && !orders) {
+      setDraft(null);
+      tell({ ...QUESTION, over: true });
+      lineAsks.current = null;
+      return tell({ ...QUESTION, whys: [NO_POWER] });
+    }
+    if (lineAsks.current === null) return;
+    const isStored = open?.picked?.seers === true && open.tried.seers.length === 0 && draftItem !== undefined && isOpenToAll(room, draftItem) && seersPicked(open) === 'everyone';
+    if (open?.opening === lineAsks.current && open.picked?.seers && !isStored) return;
+    lineAsks.current = null;
+    tell({ ...QUESTION, over: true });
+  });
+
   async function add(kind: ChannelKind) {
     setAdding(true);
     try {
@@ -2097,7 +2121,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const key = lineOf(held);
     const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
     const called = followChannelName(server, draftItem.name, held.uid);
-    const tellOfIt: Tell = (next) => tell(next && { ...next, of: [channelTitle(called.here() ?? called.last(), draftItem)] });
+    const tellOfIt: Tell = (next) => {
+      lineAsks.current = next?.whys.includes(PICK_WHO) && openNow.current?.opening === held.opening ? held.opening : null;
+      if (lineAsks.current !== null) read.add(held.opening);
+      tell(next && { ...next, of: [channelTitle(called.here() ?? called.last(), draftItem)] });
+    };
     void saveInTurn(key, tellOfIt, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
       ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
     ).finally(called.stop);
@@ -2134,7 +2162,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
 
   function asksNow(open: ChannelDraft): boolean {
     const now = openNow.current;
-    if (!now || !sameOpening(now, open)) return false;
+    if (!now || !sameOpening(now, open) || (!here.current && read.has(open.opening))) return false;
     const form = inRoom(now);
     return stillAsks(form) || (!open.aside && seersPicked(form) === 'hidden');
   }
@@ -2266,7 +2294,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         ).then(done('cooldown'), orLeft('cooldown')),
       name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(done('name'), orLeft('name'))
     ]);
-    const isOver = asks && item.hidden === true && owed.seers === undefined && doubts.length === 0 && !asksNow(open);
+    const isOver = asks && item.hidden === true && owed.seers === undefined && (doubts.length === 0 || read.has(open.opening)) && !asksNow(open);
     if (isOver) press.overtaken('seers');
     else if (asks) ends[0] = { status: 'rejected', reason: pick };
     (['seers', 'seers', 'cooldown', 'name'] as const).forEach((field, i) => {

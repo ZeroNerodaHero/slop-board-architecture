@@ -555,6 +555,7 @@ CASES['channel visibility: a role taken back in a hidden channel while its save 
   await it.press('#channel-cancel');
   await it.page.locator('#channel-form').waitFor({ state: 'detached' });
   same([await mark(), it.at.came.length], ['only helpers', 1], 'what the row reads after cancel, and the saves that came');
+  if (!it.phone) same(await it.page.locator('p#group-manage-error').textContent(), '', 'the line once its question was cancelled');
 };
 CASES['a late ban: older than the last read of the group it changes nothing, a newer one takes the member off the list'] = async (it) => {
   const { room } = it.at;

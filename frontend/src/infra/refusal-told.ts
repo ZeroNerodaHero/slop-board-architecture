@@ -22,6 +22,7 @@ export interface Told {
   line: Refusal;
   where: Record<Kind, 'line' | 'notice' | 'closed'>;
   quiet: boolean;
+  over?: Unsaved;
 }
 
 interface Edges {
@@ -58,21 +59,34 @@ export function lineInSight(line: HTMLElement | null): boolean {
   return readable({ top, bottom: top + letters }, pane) && !covered(line, box.left + 1, top + letters / 2);
 }
 
+function without(unsaved: Unsaved | null, { whats, whys }: Unsaved): Unsaved | null {
+  if (!unsaved || !whys.every((why) => unsaved.whys.includes(why))) return unsaved;
+  const left = { ...unsaved, whats: unsaved.whats.filter((what) => !whats.includes(what)), whys: unsaved.whys.filter((why) => !whys.includes(why)), alone: false };
+  return left.whats.length > 0 && left.whys.length > 0 ? left : null;
+}
+
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
   const noticed = !inSight || Object.values(now.where).includes('notice');
-  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed };
+  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed, ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
 export const withError = (now: Told, error: PressError, inSight: boolean): Told => told(now, { ...now.line, error }, 'error', inSight);
 
 export const withUnsaved = (now: Told, next: Unsaved, inSight: boolean): Told =>
-  told(now, { ...now.line, unsaved: withMore(now.line.unsaved, next) }, 'unsaved', inSight);
+  told(now, { ...now.line, unsaved: withMore(now.over ? without(now.line.unsaved, now.over) : now.line.unsaved, next) }, 'unsaved', inSight);
 
-export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => ({
-  ...now,
-  line: phone ? { ...now.line, [kind]: NONE[kind] } : now.line,
-  where: { ...now.where, [kind]: 'closed' }
-});
+export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
+  if (phone || now.where.unsaved === 'notice') return { ...now, over };
+  return { ...now, line: { ...now.line, unsaved: without(now.line.unsaved, over) } };
+}
+
+export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {
+  const { over, ...rest } = now;
+  const isOver = kind === 'unsaved' && over !== undefined;
+  const unsaved = isOver ? without(now.line.unsaved, over) : now.line.unsaved;
+  const where = { ...now.where, [kind]: 'closed' as const };
+  return { ...(isOver ? rest : now), line: phone ? { ...now.line, [kind]: NONE[kind] } : { ...now.line, unsaved }, where };
+};
 
 export function noticeOf({ line, where }: Told, phone: boolean): Refusal {
   const up = (kind: Kind) => where[kind] === 'notice' || (phone && where[kind] === 'line');
