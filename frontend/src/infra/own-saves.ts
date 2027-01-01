@@ -22,6 +22,7 @@ interface Out {
 interface Saves {
   stored: number;
   words?: string;
+  everStored: Set<string | undefined>;
   arriving?: { value?: string; isShown?: () => boolean; isRead?: () => boolean };
   out: Set<Out>;
   last: Map<number, Out>;
@@ -43,7 +44,7 @@ const keysOf = (at: string[]) => {
 const isLanded = ({ isShown }: Out): boolean => isShown?.() === true;
 
 function noted(key: string, one: Out): void {
-  const of: Saves = saves.get(key) ?? { stored: 0, out: new Set(), last: new Map(), mayLand: new Map(), unknown: new Set(), unanswered: new Map() };
+  const of: Saves = saves.get(key) ?? { stored: 0, everStored: new Set(), out: new Set(), last: new Map(), mayLand: new Map(), unknown: new Set(), unanswered: new Map() };
   saves.set(key, of);
   of.out.add(one);
   if (!one.queued) {
@@ -53,6 +54,7 @@ function noted(key: string, one: Out): void {
   }
   void one.ends.then((end) => {
     of.out.delete(one);
+    if (end === 'stored') of.everStored.add(one.value);
     if (end === 'stored' && one.n >= of.stored) {
       of.words = one.value;
       of.arriving = { value: one.value, isShown: one.isHere };
@@ -70,8 +72,10 @@ function noted(key: string, one: Out): void {
 }
 
 export function isRepeat(at: string[], field: string, value: string, n: number): boolean {
-  const older = [...(saves.get(keysOf(at)(field))?.mayLand.values() ?? [])].filter((one) => one.n < n);
-  return older.some((same) => same.value === value && older.some((other) => other.n > same.n && other.value !== value));
+  const of = saves.get(keysOf(at)(field));
+  const older = [...(of?.mayLand.values() ?? [])].filter((one) => one.n < n);
+  const from = of?.everStored.has(value) ? [of.stored] : older.filter((same) => same.value === value).map((same) => same.n);
+  return from.some((same) => older.some((other) => other.n > same && other.value !== value));
 }
 
 export function ownSave(at: string[], edit: Record<string, string | undefined>, { pressed, parts, cut }: Numbers, left: Promise<string[]>, isShown: (field: string) => boolean): void {

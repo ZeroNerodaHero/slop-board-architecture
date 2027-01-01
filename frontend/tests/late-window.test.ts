@@ -12256,6 +12256,48 @@ const newsSecondNews = async (from: 'window' | 'settings') => {
   slow = null
   return { first: first!, second: second!, third: third! }
 }
+for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })], ['a lost link', noLink]] as const)
+  for (const from of ['window', 'settings'] as const)
+    test(`${from === 'window' ? 'channel window' : 'settings'}: a name she stored before and saves again under another owner's does not count as saved after ${lostBy} while a rename between the two is out`, async () => {
+      await arrive('/groups/slop')
+      await press('channel-edit-one')
+      type('channel-edit-name', 'news')
+      await submit('channel-edit-name')
+      await pass(500)
+      await heardRenamed('one', 'news')
+      await heardRenamed('news', 'garden')
+      await press('channel-edit-garden')
+      slow = /^PUT /
+      type('channel-edit-name', 'second')
+      await submit('channel-edit-name')
+      await shutOne(SHUT.edit)
+      if (from === 'window') {
+        await press('channel-edit-garden')
+        type('channel-edit-name', 'news')
+        await submit('channel-edit-name')
+      } else {
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-channels')
+        await press('channel-open-garden')
+        await nameAndSave('news')
+      }
+      const [second, third] = waits.splice(0)
+      slow = null
+      await heardRenamed('garden', 'news')
+      lost = [/^PUT /, answer]
+      third!.go()
+      await pass(12_000)
+      lost = null
+      const box = from === 'window' ? 'channel-edit-name' : 'channel-name'
+      assert.equal(propsAt(box).value, 'news')
+      windowSent()
+      await submit(box)
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), has(box)], [['news'], false])
+      second!.go()
+      await pass(1000)
+    })
 for (const [whose, lands] of [['her own older save of it', true], ['another owner', false]] as const)
   for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })]] as const) {
     test(`channel window: a name shown because of ${whose} does not count as saved after ${lostBy} while a rename between the two is out`, async () => {
