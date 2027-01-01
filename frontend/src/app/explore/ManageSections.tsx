@@ -1859,7 +1859,8 @@ function isPastSight({ seen, kept, hidden, known }: SeersSight, room: GroupRoom,
   if (seen === undefined || at === undefined || at <= seen) return false;
   const now = keptIds(room, item);
   const turned = known.some((id) => kept.includes(id) !== now.includes(id) && room.roles.some((role) => role.id === id));
-  return turned || (kept.length === 0 && now.length === 0 && hidden !== (item.hidden === true));
+  const isOpened = kept.length > 0 && !kept.some((id) => room.roles.some((role) => role.id === id)) && isOpenToAll(room, item);
+  return turned || isOpened || (kept.length === 0 && now.length === 0 && hidden !== (item.hidden === true));
 }
 
 function follows(sight: SeersSight, room: GroupRoom, item: Channel) {
