@@ -611,7 +611,7 @@ CASES['channel: everyone is on its way and the form is opened again: it is lit t
   await heard(it, null);
   same([now(it.at.room), it.at.sent, it.at.held.length], [{ name: 'music', cooldown: 0, seers: 'r1' }, [[], ['r1']], 0], 'what is stored and sent');
 };
-CASES['channel: a role, a cooldown and a name are on their way and the form is opened again: it is lit there, refused they stay and are saved again'] = async (it, phone) => {
+CASES['channel: a role, a cooldown and a name are on their way and the form is opened again: it is lit there, refused they give way to what is stored and are saved once picked again'] = async (it, phone) => {
   const { into, again, cancel, save, now } = FORMS.channel;
   it.at.ends = ['refused', 'refused', 'refused'];
   await into(it);
@@ -630,7 +630,10 @@ CASES['channel: a role, a cooldown and a name are on their way and the form is o
   }
   await heard(it, / ?not allowed$/);
   if (phone) await it.press('#group-manage-error-ok');
-  same(await shown(), ['false,true,false', 'true,news'], 'the form once they were refused');
+  same(await shown(), ['true,false,false', 'false,music'], 'the form once they were refused');
+  await it.press('#channel-role-r1');
+  await it.press('#channel-cooldown-30');
+  await it.write('channel-name', 'news');
   await it.press(save);
   for (let i = 0; i < 3; i += 1) {
     await it.out(1);
