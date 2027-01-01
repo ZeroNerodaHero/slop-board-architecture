@@ -103,7 +103,7 @@ const look = (page) =>
     return {
       high: innerHeight,
       map: box(map),
-      word: box(document.querySelector('#home-boards-new')),
+      word: box(document.querySelector('#home-boards-newest')),
       list: box(list),
       top: list?.scrollTop,
       over: list && list.scrollHeight - list.clientHeight,
@@ -301,7 +301,7 @@ for (const [name, size, count, feed] of [['nine boards', [390, 844], 9, FEED], [
     await page.locator('#home-boards-loading').waitFor();
     const places = () =>
       page.evaluate(() => {
-        const spots = [document.querySelector('#home-boards-loading, #home-boards-map'), document.querySelector('#home-boards-new'), document.querySelector('#home-boards-new + div'), document.querySelector('#home-boards-new + div [class*="h-[50px]"], #home-boards-new + div li')];
+        const spots = [document.querySelector('#home-boards-loading, #home-boards-map'), document.querySelector('#home-boards-newest'), document.querySelector('#home-boards-new-panel > div'), document.querySelector('#home-boards-new-panel [class*="h-[50px]"], #home-boards-new-panel li')];
         return spots.map((el) => {
           const at = el.getBoundingClientRect();
           return [at.left, at.top, at.width, at.height].map(Math.round).join();

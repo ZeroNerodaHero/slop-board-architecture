@@ -1,9 +1,9 @@
 import { boardKeys } from '@/app/board/keys'
 import { lastPostAt } from '@/app/board/last-post'
 import type { GetBoardsResponse } from '@/contracts/get-boards'
-import type { GetFeedResponse, GetGalleryResponse, MediaTotals } from '@/contracts/get-feed'
+import type { GetFeedResponse } from '@/contracts/get-feed'
 import type { Board, FeedPost, PostFile, PostImage, ReplyPreview, ThreadCard } from '@/contracts/model'
-import { allNumbers, allText, answered, cutText, everyRow, type Fields, isFields, lastCopy, numberOrNull, textOrNull, type Whole } from '@/infra/last-copy'
+import { allNumbers, allText, answered, cutText, everyRow, type Fields, isFields, lastCopy, textOrNull, type Whole } from '@/infra/last-copy'
 import { isRemoved } from '@/infra/removed-pictures'
 
 const CARDS = 72
@@ -11,8 +11,6 @@ const PICTURES = 3
 const CARD_TEXT = 1600
 const POSTS = 40
 const QUOTE = 160
-const GALLERY_POSTS = 12
-const GALLERY_PICTURES = 6
 
 export type ThreadLists = Record<string, ThreadCard[]>
 
@@ -101,7 +99,7 @@ const slimFile = ({ kind, poster }: PostFile): PostFile => ({ kind, poster, name
 const slimImage = ({ id, src }: PostImage): PostImage => ({ id, src, ...(isRemoved(src) && { removed: true }) })
 const slimReply = ({ id, text }: ReplyPreview): ReplyPreview => ({ id, text: cutText(text, QUOTE), images: 0, audio: false, file: false })
 
-function slimPost({ postId, board, slug, subject, kind, text, images, audio, file, fileAt, reply, at, closed, sunk }: FeedPost, pictures = 1): FeedPost {
+function slimPost({ postId, board, slug, subject, kind, text, images, audio, file, fileAt, reply, at, closed, sunk }: FeedPost): FeedPost {
   return {
     postId,
     board,
@@ -109,7 +107,7 @@ function slimPost({ postId, board, slug, subject, kind, text, images, audio, fil
     subject,
     kind,
     text,
-    images: images.slice(0, pictures).map(slimImage),
+    images: images.slice(0, 1).map(slimImage),
     audio: audio ? { src: '', durationMs: 0 } : null,
     file: file ? slimFile(file) : null,
     fileAt,
@@ -131,24 +129,10 @@ export const feedCopy = lastCopy<GetFeedResponse>({
   name: 'feed',
   most: 36_000,
   now: () => answered(boardKeys.feed),
-  slim: ({ posts }, share) => ({ posts: posts.slice(0, Math.round(POSTS * share)).map((post) => slimPost(post)) }),
+  slim: ({ posts }, share) => ({ posts: posts.slice(0, Math.round(POSTS * share)).map(slimPost) }),
   open(raw) {
     const posts = isFields(raw) && everyRow<FeedPost>(raw.posts, isPost)
     return posts ? { posts } : null
   },
   from: ([name, list, rest]) => name === 'board' && list === 'feed' && rest === undefined
-})
-
-const areTotals = (raw: unknown) => raw === null || (isFields(raw) && allNumbers(raw, 'images', 'videos', 'upTo') && numberOrNull(raw.bytes))
-
-export const galleryCopy = lastCopy<GetGalleryResponse>({
-  name: 'gallery',
-  most: 16_000,
-  now: () => answered(boardKeys.gallery),
-  slim: ({ posts, media = null }, share) => ({ media, posts: posts.slice(0, Math.round(GALLERY_POSTS * share)).map((post) => slimPost(post, GALLERY_PICTURES)) }),
-  open(raw) {
-    const posts = isFields(raw) && areTotals(raw.media) && everyRow<FeedPost>(raw.posts, isPost)
-    return posts ? { posts, media: raw.media as MediaTotals | null } : null
-  },
-  from: ([name, list, rest]) => name === 'board' && list === 'feed' && rest === 'pictures'
 })

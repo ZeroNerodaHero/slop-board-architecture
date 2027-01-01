@@ -164,7 +164,6 @@ pub(crate) struct AppState {
     pub(crate) shield: Arc<shield::Config>,
     pub(crate) replica: Option<Arc<replica::Replica>>,
     pub(crate) trending: trending::Cache,
-    media_totals: Arc<boards::TotalsCache>,
     pub(crate) outside: Arc<outside::Checks>,
 }
 
@@ -851,7 +850,6 @@ async fn run_role() {
         shield: Arc::new(shield::Config::from_env()),
         replica: replica::Replica::from_env(),
         trending: Arc::default(),
-        media_totals: Arc::default(),
         outside: Arc::default(),
     };
 
@@ -908,7 +906,6 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
         shield: Arc::new(shield),
         replica: None,
         trending: Arc::default(),
-        media_totals: Arc::default(),
         outside: Arc::default(),
     }
 }

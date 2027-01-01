@@ -1,66 +1,72 @@
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { RiPlayFill } from '@remixicon/react'
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { boardKeys, loadGallery } from '@/app/board/data'
-import { galleryCopy } from '@/app/board/last-lists'
-import { LeadThumb } from '@/app/board/lead-thumb'
+import { Ago } from '@/app/board/clock'
+import { useGalleryPages } from '@/app/board/data'
 import { useEarlyFilters } from '@/app/board/prefs'
-import { useArrivals } from '@/app/home/arrivals'
 import { BoardPicture } from '@/app/home/board-picture'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
-import { allowsPost, quoteOf, TEXT_MOST } from '@/app/home/feed-words'
-import { galleryFit, type GalleryItem, galleryItems, galleryPosts, TILE_REM, totalsNow, totalsWords } from '@/app/home/gallery-rows'
+import { MEDIA_PANEL, MEDIA_TITLE, useFeedTab } from '@/app/home/feed-tabs'
+import { allowsPost } from '@/app/home/feed-words'
+import { type GalleryItem, galleryItems, galleryPosts } from '@/app/home/gallery-rows'
+import { useKeptTop } from '@/app/home/kept-top'
 import { whyGone } from '@/infra/chat-video'
-import { comesBack, useFirstLoad } from '@/infra/first-load'
 import { whyPictureGone } from '@/infra/kept-pictures'
-import { useLastCopy } from '@/infra/last-copy'
-import { TAB_LONG } from '@/infra/query-client'
-import { olderThan } from '@/infra/tab-return'
+import { useRemoved } from '@/infra/removed-pictures'
+import { Button } from '@/shared-components/Button'
+import { signPieces } from '@/shared-components/direction-marks'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
-import { ThreadPreviewCard } from '@/shared-components/ThreadPreviewCard'
 import { cn } from '@/utils/cn'
+import { HIDE_BARS } from '@/utils/hide-bars'
 
-const TILE = 'h-[1.625rem] w-[2.125rem] shrink-0'
-const TILE_LINK =
-  'relative block h-full overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
-const WORDS = 'flex h-4 max-w-full shrink-0 flex-wrap justify-end overflow-hidden whitespace-pre font-code text-[11px] leading-4 text-textTertiary'
+const FIRST = 24
+const AWAY = 1
+const BOX = 'relative overflow-x-hidden [overflow-anchor:none]'
+const SHAPE = 'block aspect-[3/2] rounded-[calc(var(--r-card)*2/3)] max-md:aspect-[4/3]'
+const GRID = 'grid grid-cols-6 gap-1 max-md:grid-cols-4'
+const LIT = 'opacity-0 transition-opacity group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 motion-reduce:transition-none'
 
-function useGallery() {
-  const last = useLastCopy(galleryCopy)
-  const query = useQuery({ queryKey: boardKeys.gallery, queryFn: loadGallery, refetchOnWindowFocus: olderThan(60_000), meta: comesBack(), ...TAB_LONG })
-  const { failure } = useFirstLoad(boardKeys.gallery, query.refetch)
+function useGallery(on: boolean) {
+  const { pages, failure, retry, unloaded, more, broken, next } = useGalleryPages(on)
   const { filters, hiddenBoards, ready } = useEarlyFilters()
   const feed = useFeedPosts()
-  const data = query.data ?? last
-  const posts = data ? galleryPosts(data.posts, feed, data.media?.upTo ?? 0) : []
+  const listed = pages?.flatMap((page) => page.posts)
   return {
-    waiting: data ? !ready : !failure && !query.isError,
-    posts: posts.filter((post) => ready && !hiddenBoards?.includes(post.board) && allowsPost(filters, post)),
-    totals: totalsNow(data?.media, posts)
+    posts: listed && ready ? galleryPosts(listed, feed).filter((post) => !hiddenBoards?.includes(post.board) && allowsPost(filters, post)) : null,
+    failed: !pages && !!failure,
+    unloaded: unloaded && !broken,
+    retry,
+    more,
+    broken,
+    next
   }
 }
 
-function useFit() {
-  const box = useRef<HTMLDivElement>(null)
-  const words = useRef<HTMLSpanElement>(null)
-  const [fit, setFit] = useState(0)
-  const held = useFeedHeld()
+function useNear(tile: RefObject<HTMLElement | null>, first: boolean): boolean {
+  const [near, setNear] = useState(first)
+  useEffect(() => {
+    const el = tile.current
+    if (near || !el) return
+    const watch = new IntersectionObserver((seen) => seen.some((one) => one.isIntersecting) && setNear(true), { root: el.closest(`#${MEDIA_PANEL}`), rootMargin: '100% 0px' })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [tile, near])
+  return near
+}
+
+function useRolls(box: RefObject<HTMLElement | null>): boolean {
+  const [rolls, setRolls] = useState(false)
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
-    const measure = () => {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
-      const next = galleryFit(el.clientWidth, Math.ceil(words.current?.getBoundingClientRect().width ?? 0), TILE_REM * rem)
-      setFit((was) => (held ? Math.min(was, next) : next))
-    }
+    const measure = () => setRolls(el.scrollHeight > el.clientHeight)
     measure()
     const watch = new ResizeObserver(measure)
-    watch.observe(el)
-    if (words.current) watch.observe(words.current)
+    for (const one of [el, el.firstElementChild]) if (one) watch.observe(one)
     return () => watch.disconnect()
-  }, [held])
-  return { box, words, fit }
+  }, [box])
+  return rolls
 }
 
 function Gone({ src, onGone }: { src: string; onGone: () => void }) {
@@ -76,61 +82,129 @@ function Gone({ src, onGone }: { src: string; onGone: () => void }) {
   return null
 }
 
-function GalleryTile({ item, onGone }: { item: GalleryItem; onGone: () => void }) {
-  const { post, src, video, pictures } = item
+function GalleryTile({ item, first, onGone }: { item: GalleryItem; first: boolean; onGone: () => void }) {
+  const { post, src, video } = item
+  const tile = useRef<HTMLAnchorElement>(null)
+  const near = useNear(tile, first)
+  const removed = useRemoved(src)
   return (
-    <ThreadPreviewCard thread={post} no={post.postId} title={post.subject} text={post.text} most={TEXT_MOST} quote={quoteOf(post)} pictures={pictures} place="above">
-      <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} aria-label={`${video ? 'video' : 'image'} in /${post.board}/ ${post.subject}`} className={TILE_LINK}>
-        {src === null ? <LeadThumb src={null} video mark={null} /> : <BoardPicture srcs={[src]} near side={160} video={video} mark="xs" still spare={<Gone src={src} onGone={onGone} />} />}
-      </Link>
-    </ThreadPreviewCard>
+    <Link
+      ref={tile}
+      to={`/board/${post.board}/${post.slug}#p${post.postId}`}
+      aria-label={`${video ? 'video' : 'image'} in /${post.board}/ ${post.subject}`}
+      className={cn('group/tile relative overflow-hidden bg-backgroundTertiary outline-none', SHAPE)}
+    >
+      {src !== null && <BoardPicture srcs={[src]} near={near} side={window.devicePixelRatio > 1 ? 320 : 160} mark={null} still spare={<Gone src={src} onGone={onGone} />} />}
+      {video && !removed && (
+        <span data-play-mark="" aria-hidden className="absolute bottom-1 left-1 grid h-4 w-4 place-items-center rounded-control bg-background text-textPrimary">
+          <RiPlayFill size={10} />
+        </span>
+      )}
+      <span aria-hidden className={cn('absolute inset-x-0 top-0 bg-background px-1.5 pb-[3px] pt-1 font-code text-[9px] leading-[11px] text-textSecondary max-md:hidden', LIT)}>
+        <span className="flex justify-between gap-1">
+          <span className="truncate font-bold text-primaryBlue">/{post.board}/</span>
+          <Ago short at={post.at} className="shrink-0" />
+        </span>
+        <span className="block truncate text-textPrimary">{signPieces(post.subject)}</span>
+      </span>
+      <span aria-hidden className={cn('absolute inset-0 rounded-[inherit] border-2 border-primaryBlue group-active/tile:opacity-100', LIT)} />
+    </Link>
   )
 }
 
-export function Gallery() {
-  const { waiting, posts, totals } = useGallery()
-  const { box, words, fit } = useFit()
-  const [, setLost] = useState(0)
-  const items = galleryItems(posts, (src) => whyPictureGone(src) !== null)
-  const arrived = useArrivals(items.map((item) => item.post.postId))
-  const said = waiting ? [] : totalsWords(totals)
-  const listed = items.length > 0 && fit > 0
-  useEffect(() => () => setFeedHover(false), [listed])
+function Middle({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <div ref={box} id="home-gallery" className="flex min-w-0 flex-1 items-center justify-end gap-3 overflow-hidden">
-      <span ref={words} id="home-gallery-totals" className={WORDS}>
-        {waiting ? (
-          <Bone className="h-3 w-44" />
-        ) : (
-          said.map(([count, name], at) => (
-            <span key={name}>
-              {at > 0 && ' · '}
-              <span className="font-semibold text-textPrimary">{count}</span>
-              {name && ` ${name}`}
-            </span>
-          ))
+    <div id={id} aria-live="polite" className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center">
+      {children}
+    </div>
+  )
+}
+
+const holds = {
+  onPointerEnter: (e: { pointerType: string }) => e.pointerType !== 'touch' && setFeedHover(true),
+  onPointerLeave: (e: { pointerType: string }) => e.pointerType !== 'touch' && setFeedHover(false)
+}
+
+interface Props {
+  place: string
+  className: string
+  under?: string
+  quiet?: string
+  near?: boolean
+  hovers?: boolean
+}
+
+export function Gallery({ place, className, under, quiet, near = true, hovers = false }: Props) {
+  const { posts, failed, unloaded, retry, more, broken, next } = useGallery(near)
+  const { seen } = useFeedTab()
+  const box = useRef<HTMLDivElement>(null)
+  const held = useFeedHeld()
+  const rolls = useRolls(box)
+  const [away, setAway] = useState(false)
+  const [top, setTop] = useState<number | null>(null)
+  const [, setLost] = useState(0)
+  const still = away || held
+  const newest = posts?.[0]?.postId
+  if (!still && top !== null) setTop(null)
+  if (still && top === null && newest !== undefined) setTop(newest)
+  const items = galleryItems(posts?.filter((post) => top === null || post.postId <= top) ?? [], (src) => whyPictureGone(src) !== null)
+  const waiting = !failed && items.length === 0 && (!posts || unloaded)
+  useKeptTop(box, place, seen('media'))
+  useEffect(() => () => setFeedHover(false), [])
+
+  const askMore = () => {
+    const el = box.current
+    if (!el || !more) return
+    const left = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (items.length === 0 || left <= 0 || (el.scrollTop > 0 && left < el.clientHeight)) next()
+  }
+  useEffect(() => {
+    if (!broken) askMore()
+  }, [items.length, more, broken])
+
+  return (
+    <div
+      ref={box}
+      id={MEDIA_PANEL}
+      role="tabpanel"
+      aria-labelledby={MEDIA_TITLE}
+      className={cn(BOX, HIDE_BARS, waiting ? 'overflow-y-hidden' : 'overflow-y-auto', className, !rolls && quiet)}
+      onScroll={(e) => {
+        setAway(e.currentTarget.scrollTop > AWAY)
+        askMore()
+      }}
+      {...(hovers ? holds : {})}
+    >
+      <div className={under}>
+        {waiting && (
+          <Skeleton className={GRID}>
+            {Array.from({ length: FIRST }, (_, at) => (
+              <Bone key={at} className={cn(SHAPE, 'bg-backgroundSecondary')} />
+            ))}
+          </Skeleton>
         )}
-      </span>
-      {waiting && fit > 0 && (
-        <Skeleton className="flex gap-1">
-          {Array.from({ length: fit }, (_, at) => (
-            <Bone key={at} className={cn(TILE, 'rounded-card')} />
-          ))}
-        </Skeleton>
+        {items.length > 0 && (
+          <ul aria-label="newest images and videos" className={GRID}>
+            {items.map((item, at) => (
+              <li key={item.key}>
+                <GalleryTile item={item} first={at < FIRST} onGone={() => setLost((n) => n + 1)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {failed && (
+        <Middle id="home-gallery-failed">
+          <p className="text-sm text-textSecondary">media did not load</p>
+          <Button id="home-gallery-retry" size="sm" onClick={() => void retry()}>
+            try again
+          </Button>
+        </Middle>
       )}
-      {listed && (
-        <ul
-          aria-label="new images and videos"
-          className="flex gap-1"
-          onPointerEnter={(e) => e.pointerType !== 'touch' && setFeedHover(true)}
-          onPointerLeave={(e) => e.pointerType !== 'touch' && setFeedHover(false)}
-        >
-          {items.slice(0, fit).map((item) => (
-            <li key={item.key} className={cn(TILE, arrived.has(item.post.postId) && 'motion-safe:animate-feed-in')}>
-              <GalleryTile item={item} onGone={() => setLost((n) => n + 1)} />
-            </li>
-          ))}
-        </ul>
+      {!failed && !waiting && items.length === 0 && (
+        <Middle id="home-gallery-empty">
+          <p className="font-code text-xs text-textTertiary">no media yet</p>
+        </Middle>
       )}
     </div>
   )

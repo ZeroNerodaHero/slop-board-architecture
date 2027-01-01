@@ -239,7 +239,7 @@ async function preview(browser, engine, width, height) {
   const shown = () =>
     page.evaluate(() => {
       const tips = [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible');
-      return { words: tips.map((tip) => (tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-part]')].map((part) => part.textContent).filter(Boolean) : tip.textContent)), box: tips[0]?.getBoundingClientRect().toJSON(), title: document.querySelector('#new-title').textContent };
+      return { words: tips.map((tip) => (tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-part]')].map((part) => part.textContent).filter(Boolean) : tip.textContent)), box: tips[0]?.getBoundingClientRect().toJSON(), title: [document.querySelector('#new-title [aria-label]')?.getAttribute('aria-label'), document.querySelector('#new-title').textContent].filter(Boolean).join(' ') };
     });
   const when = async (good) => {
     let now;
@@ -262,7 +262,7 @@ async function preview(browser, engine, width, height) {
   check(`${at}: the card has the subject and the start of the text`, !long.late && long.words[0][0] === 'I love it' && long.words[0][1].startsWith('its made for people') && long.words[0].length === 2, JSON.stringify(long.words));
   const beside = long.box && long.box.left >= list.x + list.width - 0.5 && Math.abs(long.box.top - box.y) < 1;
   check(`${at}: the card is beside the row`, !!long.box && beside && long.box.left >= 0 && long.box.right <= width && long.box.top >= 0 && long.box.bottom <= height, JSON.stringify([long.box, box, list]));
-  check(`${at}: the list is held`, long.title === 'paused', long.title);
+  check(`${at}: the list is held`, long.title === 'paused new posts', long.title);
   await over(14);
   const reply = await when(({ words }) => words.length === 1 && words[0][0] === 'a talk');
   check(`${at}: a reply has its quote`, !reply.late && reply.words[0].join('|') === 'a talk|> what was said before|my own words', JSON.stringify(reply.words));

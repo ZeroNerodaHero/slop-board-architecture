@@ -123,7 +123,7 @@ test('the phone header finds home sections at any depth', () => {
   }
   const feed = read('app/home/boards-feed.tsx');
   assert.match(feed, /aria-labelledby="home-news-title" data-title="site news"/);
-  assert.match(feed, /aria-labelledby="new-title" data-title="new posts"/);
+  assert.match(feed, /aria-label="newest" data-title="new posts"/);
 });
 
 test('the site news heading is the link to every news post', () => {

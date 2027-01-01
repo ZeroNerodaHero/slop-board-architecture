@@ -542,19 +542,20 @@ is no room. On the age the card gives way to the small bubble with the date.
 Safari shows a bubble of its own on text that is cut with an ellipsis when the mouse meets that text. The cut cells of a row, and the words and the
 tag of a recent tile, therefore take no pointer events: the mouse meets the link around them.
 
-### The newest images and videos
+### New posts and media, two tabs
 
-`src/app/home/gallery.tsx`, at the right end of the new posts title. Left to right: how many images and videos the boards hold and their size, then the
-six newest, newest first. The last one ends at the right edge of the list. Only the computer home draws it, so a phone asks for none of it.
+`src/app/home/feed-tabs.tsx` is the row over the list: "new posts" at the left end, "media" at the right end, on a computer and on a phone. `FeedTabKeeper`
+around the home page holds the chosen tab. A visit starts on "new posts", back and a reload keep the tab (`sessionStorage`) and the scroll place of both
+(`kept-top.ts`). While the list is held only the mark of "new posts" changes, to two red bars, so no width changes.
 
-- The list and the totals are one answer, `GET /api/feed?with=pictures` (`boards-backend-design.md`). The ask runs beside the first paint, which shows the
-  copy from last time (`galleryCopy`). There is no live line or timer of its own: what the line puts into new posts joins here too
-  (`galleryPosts`) and is added to the totals (`totalsNow`), a removed post goes, and a return to the tab after a minute asks again.
-- `galleryFit` in `gallery-rows.ts` measures the room right of the title: fewer pictures first, then none. The totals then keep the parts that fit whole, images first: a part that does not fit wraps to a second line, which is out of sight.
+`src/app/home/gallery.tsx` is the media tab, in the same box as the list: 6 columns on a computer, 4 on a phone.
+
+- The list is `GET /api/feed?with=pictures&limit=48`, further pages with `before` (`boards-backend-design.md`, `useGalleryPages` in `board/data.ts`). Nothing is
+  asked until the tab is open or the pointer is over it. The next page comes when less than one box is left under the reader.
+- There is no live line of its own: what the line puts into new posts joins at the front (`galleryPosts`), a removed post goes. While somebody has
+  scrolled down or the feed is held, newer ones wait, so nothing slides away under the reader.
 - Hidden words and hidden boards count. A picture the api refuses (`whyGone`) leaves its place to the next one.
-- A tile asks for the 160px picture and holds an animated one still. The mouse on one stops the list like on a row of new posts, so nothing slides away
-  under it, and shows the `ThreadPreviewCard` of its post over the line, its own picture first.
-- The title row keeps its height while it loads, and with nothing to show. Empty or failed, the place is blank.
+- A tile asks for a small copy once it is within one box of the reader and holds an animated one still. Its caption shows on hover and keyboard focus.
 
 ## Favorite threads
 

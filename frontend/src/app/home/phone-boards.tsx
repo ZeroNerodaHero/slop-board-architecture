@@ -161,7 +161,7 @@ function Loaded({ data, size, near, restore }: PageProps & { data: GetBoardsResp
           <img src="/icon-512.png" alt="" width={64} height={64} className="h-[64px] w-[64px] [image-rendering:pixelated]" />
           <p>no boards yet</p>
         </MapSlot>
-        <FeedOutline stands={bare.stands} />
+        <FeedOutline stands={bare.stands} near={near} />
       </Column>
     )
   }
@@ -190,7 +190,7 @@ function Body(props: PageProps) {
             try again
           </Button>
         </MapSlot>
-        <FeedOutline stands={rest.stands} />
+        <FeedOutline stands={rest.stands} near={props.near} />
       </Column>
     )
   }
@@ -199,7 +199,7 @@ function Body(props: PageProps) {
       <Skeleton id="home-boards-loading" className={cn(rest.stands && STANDS)} style={{ height: rest.height }}>
         <Bone className="h-full w-full rounded-card" />
       </Skeleton>
-      <FeedBones stands={rest.stands} />
+      <FeedBones stands={rest.stands} near={props.near} />
     </Column>
   )
 }

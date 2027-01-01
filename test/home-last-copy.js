@@ -27,12 +27,11 @@ function world() {
     many(threads ? 5 : 0, (i) => ({ slug: `${board}-${i}`, board, subject: SUBJECTS[(i * 2 + at) % 9], opNum: 100 + at * 10 + i, opName: i % 2 ? 'ann' : null, createdAt: NOW - (at + i * 3) * HOUR, bumpedAt: NOW - i * HOUR, lastPostAt: NOW - i * HOUR, replies: 30 - i * 4 - at, images: 1, views: 90, sticky: false, sunk: false, archived: false, closed: false, excerpt: WORDS.slice(0, 140), opText: i % 2 ? WORDS : 'post yours', thumb: i % 3 ? `/api/chat-images/${board}${i}` : null, video: false, last: [] }))
   );
   const posts = many(24, (i) => ({ postId: 900 - i, board: LISTED[i % 6][0], slug: `${LISTED[i % 6][0]}-${i % 5}`, subject: SUBJECTS[i % 9], text: `post ${900 - i} ${WORDS}`, kind: i % 3 ? 'reply' : 'thread', at: NOW - i * 60_000, images: [], audio: null, file: null, reply: null, closed: false, sunk: false }));
-  const pictures = many(8, (i) => ({ ...posts[i], postId: 800 - i, text: `picture ${800 - i}`, images: [{ id: `seen${i}`, src: `/api/chat-images/seen${i}` }] }));
   const news = many(8, (i) => ({ id: `news-${i}`, slug: `news-${i}`, title: `news ${i}`, body: 'a few words of news', publishedAt: NOW - i * 24 * HOUR }));
   const groups = many(12, (i) => ({ name: `g${i}`, slug: `g${i}`, title: ['late_night_radio', 'paper_boats', 'tea', 'map_makers', 'quiet_club'][i % 5], tag: 2000 + i, badge: 'club', color: ['#2f6b4f', '#35508f', '#7a3b3b', '#5a4a7a'][i % 4], text_color: null, about: 'a group', icon: null, banner: null, public: true, members: 90 - i, mine: i === 1, created_at: 1765000000, score: 1 }));
   const recent = many(7, (i) => ({ board: 'tech', hue: 205, slug: `tech-${i}`, subject: SUBJECTS[i % 9], archived: false, excerpt: 'first words', text: 'first words', thumb: i % 2 ? `/api/chat-images/tech${i}` : null, video: false, no: 120 + i, at: NOW - i * 60_000 }));
   const watches = many(14, (i) => ({ ...recent[0], board: 'games', hue: 265, slug: `games-${i}`, subject: SUBJECTS[i % 9], no: 300 + i, unread: i % 3, at: NOW - i * 60_000 }));
-  return { me: 'ann', words: [], watches, hiddenBoards: [], boards: LISTED.map(([slug, threads, hue, category]) => ({ slug, title: slug, hue, slots: 100, threads, posts: threads * 9, images: threads, archived: 1, category, postMax: 2000 })), cards, posts, pictures, news, groups, recent, held: 0, wordsHeld: 0, down: false, up: '', asked: [], sockets: [], at: NOW };
+  return { me: 'ann', words: [], watches, hiddenBoards: [], boards: LISTED.map(([slug, threads, hue, category]) => ({ slug, title: slug, hue, slots: 100, threads, posts: threads * 9, images: threads, archived: 1, category, postMax: 2000 })), cards, posts, news, groups, recent, held: 0, wordsHeld: 0, down: false, up: '', asked: [], sockets: [], at: NOW };
 }
 
 async function visitor(browser, { width = 1440, height = 900, shape = 'bubble', scheme = 'dark', fast = false, before } = {}, given = world()) {
@@ -55,7 +54,7 @@ async function visitor(browser, { width = 1440, height = 900, shape = 'bubble', 
         const all = { corner: corner === 'bones' && face ? 'shown' : corner, groups: part('#home-groups-list > li', '#home-groups-loading') };
         if (phone)
           return { ...all, bulletin: part('#front-page > li a', '#bulletin-loading'), boards: part('#home-boards-map a', '#home-boards-loading'), 'new posts': part('a[data-post]', '[aria-labelledby="home-boards-new"] .animate-pulse'), profile: part('#home-page-3 [id^="profile"], #home-page-3 a, #home-page-3 button', '#home-page-3 [aria-label="loading profile"]') };
-        return { ...all, bulletin: part('[data-title="bulletin"] a', '[data-title="bulletin"] [aria-busy]'), boards: part('#home-boards a[href^="/board/"]', '#none'), recent: part('#home-recent-list > li', '#home-recent-loading'), 'site news': part('#home-news a', '#none'), 'new posts': part('#home-feed a', '#none'), 'new pictures': part('#home-gallery a', '#home-gallery [aria-busy]') };
+        return { ...all, bulletin: part('[data-title="bulletin"] a', '[data-title="bulletin"] [aria-busy]'), boards: part('#home-boards a[href^="/board/"]', '#none'), recent: part('#home-recent-list > li', '#home-recent-loading'), 'site news': part('#home-news a', '#none'), 'new posts': part('#home-feed a', '#none') };
       };
       window.__frames = [];
       const watch = () => {
@@ -87,7 +86,7 @@ async function visitor(browser, { width = 1440, height = 900, shape = 'bubble', 
     given.asked.push(p + search);
     if (given.held) await wait(given.held);
     if (given.down && p !== given.up) return json({ error: 'down' }, 503);
-    const { me, boards, cards, posts, pictures, news, groups, recent, at } = given;
+    const { me, boards, cards, posts, news, groups, recent, at } = given;
     if (p === '/api/me') return me ? json({ id: `id-${me}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ id: null, name: null, renamed_at: null, has_password: null, held: [], oauth_verified: null });
     if (p === '/api/me/threads') return json({ posted: [], opened: decodeURIComponent(new URLSearchParams(search).get('opened')).split(',').flatMap((place) => [...recent, ...cards.map((card) => ({ board: card.board, hue: 205, slug: card.slug, subject: card.slug, archived: false, excerpt: 'hello', text: 'hello', thumb: null, video: false, no: card.opNum }))].filter((one) => `${one.board}/${one.slug}` === place).slice(0, 1)) });
     if (p === '/api/me/watches') return json({ watches: given.watches, away: [] });
@@ -102,7 +101,7 @@ async function visitor(browser, { width = 1440, height = 900, shape = 'bubble', 
     if (p === '/api/groups/trending') return json({ updated_at: 1765000000, groups });
     if (p === '/api/explore') return json({ yours: me ? groups.filter((group) => group.mine) : [], discover: groups.filter((group) => !me || !group.mine), groups_per_owner: 2 });
     if (p === '/api/news') return json({ posts: news });
-    if (p === '/api/feed') return json(search.includes('with=pictures') ? { posts: pictures, media: { images: 412, videos: 23, bytes: 1288490189, upTo: 900 } } : { posts });
+    if (p === '/api/feed') return json({ posts });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (/\/about-blocks(\/draft)?$/.test(p)) return json({ blocks: [{ id: 'one', kind: 'heading', row: 1, col: 1, w: 16, h: 4, font: '', title: 'hello from my page', md: '', sub: '', href: '', items: [], pad: 8, align: 'left', fill: 'none', ink: '', tint: '', edge: '', accent: '', from: '', to: '', file: 0, bg: 0 }], cols: 16, pcols: 3, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, followers: 3, joined: null, version: 'v1' });
     if (p.startsWith('/api/users/')) return json({ name: me, bio: '', avatar: null, groups: [] });
@@ -139,8 +138,7 @@ const away = async (page) => {
   await page.waitForFunction(() => !document.querySelector('#home-top, #home-pages'));
   await page.evaluate(() => (window.__frames = []));
 };
-const GALLERY = '/api/feed?with=pictures';
-const named = (path) => (path === GALLERY ? path : path.split('?')[0]);
+const named = (path) => path.split('?')[0];
 const shoot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 
 const WAYS = {
@@ -185,7 +183,7 @@ async function table(browser, engine) {
       const asks = {};
       for (const path of one.given.asked) asks[named(path)] = (asks[named(path)] ?? 0) + 1;
       for (const [name, how] of Object.entries(look)) (rows[name] ??= {})[way] = how;
-      (rows['(asked)'] ??= {})[way] = ['/api/boards', '/api/board-threads', '/api/feed', GALLERY, '/api/news', '/api/groups/trending', '/api/me/threads'].map((path) => asks[path] ?? 0).join(' ');
+      (rows['(asked)'] ??= {})[way] = ['/api/boards', '/api/board-threads', '/api/feed', '/api/news', '/api/groups/trending', '/api/me/threads'].map((path) => asks[path] ?? 0).join(' ');
       await one.context.close();
     }
     console.log(`${engine} ${device}`);
@@ -195,7 +193,7 @@ async function table(browser, engine) {
 
 const shapeOf = (page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll('#home-boards a, #home-recent-list > li, #home-groups-list > li, [data-title="bulletin"] a, #home-news > li, #home-feed li, #home-gallery a, #home-boards-map a, #front-page > li, [data-post]')].map((el) => {
+    [...document.querySelectorAll('#home-boards a, #home-recent-list > li, #home-groups-list > li, [data-title="bulletin"] a, #home-news > li, #home-feed li, #home-boards-map a, #front-page > li, [data-post]')].map((el) => {
       const { x, y, width, height } = el.getBoundingClientRect();
       return `${el.getAttribute('href') ?? el.querySelector('a')?.getAttribute('href') ?? ''} ${[x, y, width, height].map(Math.round).join(',')}`;
     })
@@ -234,7 +232,7 @@ const CHECKS = {
       expect(was.length > 20, `only ${was.length} parts`);
       await wait(HELD_MS + 1200);
       const asks = asksOf(one.given);
-      for (const part of [...PARTS, ...(one.width > 768 ? ['/api/news', GALLERY] : [])]) expect(asks[part] === 1, `${part} asked ${asks[part] ?? 0} times`);
+      for (const part of [...PARTS, ...(one.width > 768 ? ['/api/news'] : [])]) expect(asks[part] === 1, `${part} asked ${asks[part] ?? 0} times`);
       const now = await shapeOf(page);
       const moved = now.findIndex((place, i) => place !== was[i]);
       expect(moved < 0 && now.length === was.length, `the home moved when the answers came: ${was[moved]} became ${now[moved]}`);

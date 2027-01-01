@@ -319,15 +319,16 @@ const TESTS = {
       expect((await figure(fresh)) === was && (await room(fresh)).join() === rooms, `another place in an answer ${bare ? 'without' : 'with'} the name: ${await figure(fresh)}`);
     }
   },
-  'the strip of newest images turns one into the tile, in its place': async (open) => {
+  'the media tab of home turns one into the tile, in its place': async (open) => {
     const state = { marked: false };
     const page = await open({ path: '/', state });
     await until(async () => !!state.live, (live) => live, 'no live news');
-    const strip = () => page.evaluate(() => [...document.querySelectorAll('#home-gallery li')].map((one) => `${Math.round(one.getBoundingClientRect().x)}${one.querySelector('[data-removed-tile]') ? ' removed' : ''}`));
-    const was = await until(strip, (now) => now.length > 3, 'the strip');
+    await page.locator('#home-media-title').click();
+    const strip = () => page.evaluate(() => [...document.querySelectorAll('#home-gallery li')].map((one) => `${Math.round(one.getBoundingClientRect().x)} ${Math.round(one.getBoundingClientRect().y)}${one.querySelector('[data-removed-tile]') ? ' removed' : ''}`));
+    const was = await until(strip, (now) => now.length > 3, 'the gallery');
     state.closed = true;
     state.push(frame([picture(20)]));
-    const now = await until(strip, (one) => one.some((place) => place.endsWith('removed')), 'the tile in the strip');
+    const now = await until(strip, (one) => one.some((place) => place.endsWith('removed')), 'the tile in the gallery');
     expect(now.map((one) => one.replace(' removed', '')).join() === was.join() && now[1].endsWith('removed'), `${was} became ${now}`);
   },
   'an open viewer turns to the tile when its picture is taken down': async (open) => {
