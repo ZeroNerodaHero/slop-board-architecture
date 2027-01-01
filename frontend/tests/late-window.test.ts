@@ -2449,54 +2449,87 @@ for (const [heardRole, roles] of [['not heard', ['blue', 'green']], ['heard too'
       assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name'), inWindow()], ['one/roles ["blue","green"]', { add: [], remove: ['red'] }, false, ''])
     })
 
-const LEFT_BEHIND: [string, ByOther, () => Promise<void>, (role: { roles: string[]; add?: string[]; remove?: string[] }) => boolean][] = [
-  ['everyone saved and replaced by the role that was there', { roles: ['blue'] }, async () => {
+const LEFT_BEHIND: [string, ByOther, (last: () => Promise<void>) => Promise<void>, (role: { roles: string[]; add?: string[]; remove?: string[] }) => boolean][] = [
+  ['everyone saved and replaced by the role that was there', { roles: ['blue'] }, async (last) => {
     await press('channel-seers-everyone')
     await elsewhere({ roles: ['blue', 'green'] })
     slow = /^PUT /
     await saveKey()
     await press('channel-role-blue')
-    await saveKey()
+    await last()
   }, ({ roles }) => roles.includes('blue')],
-  ['a role saved and taken back after another owner opened the channel', { hidden: true }, async () => {
+  ['a role saved and taken back after another owner opened the channel', { hidden: true }, async (last) => {
     await elsewhere({ roles: ['blue'], hidden: false })
     slow = /^PUT /
     await press('channel-role-red')
-    await saveKey()
     await elsewhere({ roles: [] })
-    await press('channel-role-red')
     await saveKey()
+    await press('channel-role-red')
+    await last()
   }, ({ add, remove }) => remove?.includes('red') === true && add?.includes('blue') === true],
-  ['a role taken away, saved and given back beside a new one of another owner', { roles: ['blue', 'red'] }, async () => {
+  ['a role taken away, saved and given back beside a new one of another owner', { roles: ['blue', 'red'] }, async (last) => {
     slow = /^PUT /
     await press('channel-role-blue')
-    await saveKey()
     await elsewhere({ roles: ['blue', 'red', 'green'] })
-    await press('channel-role-blue')
     await saveKey()
+    await press('channel-role-blue')
+    await last()
   }, ({ add }) => add?.includes('blue') === true],
-  ["a role swapped behind an everyone from before cancel, beside another owner's", { roles: ['red', 'green'] }, async () => {
+  ["a role swapped behind an everyone from before cancel, beside another owner's", { roles: ['red', 'green'] }, async (last) => {
     slow = /^PUT /
     await pickAndSave('channel-seers-everyone')
     await press('channel-cancel')
     await press('channel-open-one')
     await press('channel-role-red')
     await press('channel-role-blue')
-    await saveKey()
+    await last()
   }, ({ roles }) => roles.includes('green') && roles.includes('blue')]
 ]
 for (const [what, starts, goes, isRight] of LEFT_BEHIND)
-  test(`what is lit counts as stored only when it was sent: ${what}, the connection breaks, and one more save puts right what an older one left`, async () => {
+  for (const by of ['the keys', 'the button'])
+    test(`what is lit counts as stored only when it was sent: ${what}, saved by ${by}, the connection breaks, and one more save puts right what an older one left`, async () => {
+      room = { ...room, roles: [...room.roles, role('green')] }
+      byOther(starts)
+      await openOne()
+      await goes(by === 'the keys' ? saveKey : () => submit('channel-name'))
+      breaksOnce()
+      await answerAll()
+      const sentOf = () => ({ roles: JSON.parse(puts.filter((put) => put.includes('/roles')).at(-1)!.split(' ')[1]!), ...parts.at(-1) })
+      if (by === 'the button') assert.equal(has('channel-name'), !isRight(sentOf()))
+      if (keys.save!.dirty) await saveKey()
+      await pass(1000)
+      assert.equal(isRight(sentOf()), true, puts.join(', '))
+    })
+
+for (const ends of ['stored', 'refused'])
+  test(`a role left behind by an older save is ${ends === 'stored' ? 'sent' : 'told when it is refused'} by a save pressed while that older one is sent again`, async () => {
     room = { ...room, roles: [...room.roles, role('green')] }
-    byOther(starts)
+    byOther({ roles: ['blue'] })
     await openOne()
-    await goes()
-    breaksOnce()
+    await press('channel-seers-everyone')
+    await elsewhere({ roles: ['blue', 'green'] })
+    slow = /^PUT /
+    await saveKey()
+    await press('channel-role-blue')
+    await saveKey()
+    lost = [/^PUT /, noLink]
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    lost = null
+    type('channel-name', 'news')
+    await saveKey()
+    if (ends === 'stored') {
+      type('channel-name', 'one')
+      await submit('channel-name')
+    }
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    if (ends === 'refused') lost = [ROLES_PUT, () => says(403, { error: 'not allowed' })]
     await answerAll()
-    if (keys.save!.dirty) await saveKey()
-    await pass(1000)
-    const sent = puts.filter((put) => put.includes('/roles'))
-    assert.equal(isRight({ roles: JSON.parse(sent.at(-1)!.split(' ')[1]!), ...parts.at(-1) }), true, sent.join(', '))
+    lost = null
+    assert.equal(rolePuts().at(-1), 'one/roles ["blue"]')
+    assert.equal(has('channel-name'), ends === 'refused')
+    assert.match(inWindow(), ends === 'stored' ? /^$/ : /^channel visibility.* not saved: not allowed$/)
   })
 
 test('a name saved after two roles taken back while the connection broke does not open the channel another owner kept to one of them', async () => {
@@ -2546,9 +2579,9 @@ test('a role another owner took off is not given back with the role an older sav
   await openOne()
   slow = /^PUT /
   await press('channel-role-blue')
+  await elsewhere({ roles: ['blue', 'red'] })
   await saveKey()
   await press('channel-role-blue')
-  await elsewhere({ roles: ['blue', 'red'] })
   await saveKey()
   breaksOnce()
   await answerAll()
