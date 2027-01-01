@@ -3575,21 +3575,67 @@ for (const by of ['the keys', 'the button']) {
     ['', []],
     [' and is opened and hidden again by them', [false, true]]
   ] as const)
-    test(`a role left lit is not given a channel another owner hid when the other one is unticked while the repeat is out and that repeat gets no answer: the channel stays hidden${then}, saved by ${by}`, async () => {
+    test(`a role she never touched goes dark with a channel another owner hid when the other one is unticked while the repeat is out and that repeat gets no answer, and her save asks: the channel stays hidden${then}, saved by ${by}`, async () => {
       await untickedAgain(true)
-      assert.match(inWindow(), /^channel visibility not saved: /)
-      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+      const shown = () => has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue')
+      const lostLine = 'channel visibility not saved: could not reach the server'
+      assert.deepEqual([shown(), inWindow()], [[false, false, false], lostLine])
       for (const hidden of meanwhile) await elsewhere({ roles: [], hidden })
+      assert.deepEqual([shown(), inWindow(), keys.save!.dirty], [[false, false, false], lostLine, true])
       parts.length = 0
       puts.length = 0
       await save()
       await pass(1000)
-      assert.deepEqual([puts, parts, by === 'the keys' ? keys.save!.dirty : has('channel-name')], [[], [], false])
+      assert.deepEqual([puts, parts, shown(), inWindow()], [[], [], [false, false, false], 'channel visibility not saved: pick everyone or a role'])
     })
 
   test(`a role left lit is not given a channel another owner hid when the other one is unticked while its save waits and the connection holds, saved by ${by}`, async () => {
     await untickedAgain(false)
     assert.deepEqual([parts, inWindow()], [[{ add: [], remove: ['red'] }, { add: ['red'], remove: [] }], ''])
+  })
+
+  const savesOnce = async (shown: boolean[], sent: { add: string[]; remove: string[] } | null) => {
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), shown)
+    assert.equal(inWindow(), 'channel visibility not saved: could not reach the server')
+    parts.length = 0
+    puts.length = 0
+    await save()
+    await pass(1000)
+    const part = parts.at(-1)
+    assert.deepEqual([puts.length, part ? { add: [...part.add].sort(), remove: part.remove } : null], [sent ? 1 : 0, sent])
+    assert.deepEqual([by === 'the keys' ? keys.save!.dirty : has('channel-name'), inWindow()], [false, ''])
+  }
+
+  for (const [what, pressed, shown, sent] of [
+    ['and nothing is sent', ['blue'], [true, false, false, false], null],
+    ['and a role ticked beside it is sent', ['blue', 'green'], [false, false, false, true], { add: ['green'], remove: ['blue'] }]
+  ] as const)
+    test(`a role she never touched is not put on the everyone another owner picked while the repeat was out, ${what}, saved by ${by}`, async () => {
+      await waitsAfterRepeat({ roles: ['blue', 'red'] }, 2, save, async () => {
+        await elsewhere({ roles: [] })
+        for (const id of pressed) await press(`channel-role-${id}`)
+      })
+      await savesOnce([...shown], sent && { add: [...sent.add], remove: [...sent.remove] })
+    })
+
+  test(`a role she never touched goes dark with a channel another owner hid, and the role ticked again and the one ticked beside it are sent, saved by ${by}`, async () => {
+    withThree({ roles: ['red', 'blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await save()
+    await elsewhere({ roles: [], hidden: true })
+    await press('channel-role-red')
+    await save()
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+    assert.equal(waits.length, 1)
+    await press('channel-role-green')
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    await savesOnce([false, true, false, true], { add: ['green', 'red'], remove: [] })
   })
 
   test(`a role ticked in a channel another owner hid is added alone when the repeat gets no answer, saved by ${by}`, async () => {

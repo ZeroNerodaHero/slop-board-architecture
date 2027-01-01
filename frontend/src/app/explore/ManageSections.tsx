@@ -2534,10 +2534,26 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
             const theirs = held.filter((id) => ![...open.was.roles, ...open.roles, ...next.roles].includes(id));
             const touched = [...open.roles.filter((id) => !next.roles.includes(id)), ...next.roles.filter((id) => !open.roles.includes(id))];
             const isHidden = held.length === 0 && stored?.hidden === true;
-            const gone = held.length > 0 || isHidden ? next.roles.filter((id) => open.was.roles.includes(id) && ![...held, ...touched, ...(seers.change?.add ?? [])].includes(id)) : [];
+            const gone = next.roles.filter((id) => open.was.roles.includes(id) && ![...held, ...again, ...touched, ...(seers.change?.add ?? [])].includes(id));
             const lent = lentBeside(held).filter((id) => !touched.includes(id));
             const lit = [...next.roles.filter((id) => !gone.includes(id) && (again.includes(id) || !lent.includes(id))), ...theirs];
             const emptied = lit.length === 0 && held.length > 0;
+            if (lit.length === 0 && !emptied && lent.length === 0)
+              return {
+                ...next,
+                roles: [],
+                closed: isHidden || next.closed,
+                opened: !isHidden && next.closed === true,
+                hidSince: isHidden,
+                unhides: false,
+                forAll: false,
+                picked: { ...next.picked, seers: isHidden ? true : undefined },
+                was: { ...next.was, roles: [], hidden: isHidden, theirs: false },
+                tried: { ...next.tried, seers: own },
+                lent: undefined,
+                given: undefined,
+                touched: undefined
+              };
             const roles = lit.length === 0 && !emptied ? next.roles : lit;
             const was = [...new Set([...next.was.roles, ...theirs])].filter((id) => !again.includes(id) && (roles === next.roles || ![...lent, ...gone].includes(id)));
             const given = held.filter((id) => !again.includes(id) && !touched.includes(id) && roles.includes(id));
