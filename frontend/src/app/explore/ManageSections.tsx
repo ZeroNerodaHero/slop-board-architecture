@@ -3305,13 +3305,19 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     press.failed(why, 'seers');
   }
 
+  const whyAsked = (open: ChannelDraft): Error => {
+    if (roomNow(room).perms.channels || (openNow.current && sameOpening(openNow.current, open))) return new Error(PICK_WHO);
+    toldGone.add(open.opening);
+    return new Error(NO_POWER);
+  };
+
   function tellQuestion(press: Press, open: ChannelDraft) {
     const doubt = doubtOf(open);
     if (doubt !== undefined) return press.failed(doubt, 'seers');
     const now = openNow.current;
     const form = now && sameOpening(now, open) ? inRoom(now) : null;
     if (form && isAnswerLost(form)) press.failed(form.gave?.why, 'seers');
-    else if (!isDeleted(open) && asksNow(open)) press.failed(new Error(PICK_WHO), 'seers');
+    else if (!isDeleted(open) && asksNow(open)) press.failed(whyAsked(open), 'seers');
     else press.overtaken('seers');
     if (isDeleted(open) && asksNow(open)) tellIfBarred(open, true);
     askedAgain(open);
@@ -3623,7 +3629,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const doubt = asks && owed.seers === undefined ? doubtOf(open) : undefined;
     if (doubt !== undefined) ends[0] = { status: 'rejected', reason: doubt };
     else if (isOver) press.overtaken('seers');
-    else if (asks && !isUnasked) ends[0] = { status: 'rejected', reason: pick };
+    else if (asks && !isUnasked) ends[0] = { status: 'rejected', reason: whyAsked(open) };
     (['seers', 'seers', 'cooldown', 'name'] as const).forEach((field, i) => {
       const end = ends[i];
       if (end?.status !== 'rejected') return;
