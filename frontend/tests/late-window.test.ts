@@ -19253,6 +19253,34 @@ const GONE: [string, () => void][] = [
     room = { ...room, perms: { ...room.perms, channels: false }, channels: room.channels.filter((one) => one.name !== 'one').map((one) => ({ ...one, can_edit: true, can_delete: true })) } as never
   }]
 ]
+const EDIT_GONE: [string, () => void] = ['the edit of that channel goes while the section stays', () => {
+  room = { ...room, perms: { ...room.perms, channels: false }, channels: room.channels.map((one) => ({ ...one, can_edit: one.name !== 'one', can_delete: one.name !== 'one' })) } as never
+}]
+for (const [how, goes] of [GONE[0]!, EDIT_GONE])
+  for (const first of ['one read', 'an earlier read'])
+    for (const [what, pick, answer] of [['role', 'role-red', { roles: ['red'] }], ['everyone', 'seers-everyone', { roles: [] }]] as [string, string, ByOther][])
+      test(`nothing is told when ${how} and ${first} puts her unsaved answer on the channel: ${what}`, async () => {
+        await askedOverEveryone()
+        await press('channel-role-red')
+        if (what === 'everyone') await press(`channel-${pick}`)
+        byOther({ ...answer, hidden: false })
+        if (first !== 'one read') await elsewhere({})
+        goes()
+        heard({ what: 'seers' })
+        await pass(1000)
+        assert.deepEqual([stage.shown, inWindow()], [[], ''])
+      })
+for (const [how, goes] of [GONE[0]!, EDIT_GONE])
+  test(`the question is told as not allowed when ${how} and another owner kept the channel to a role that is not her unsaved answer`, async () => {
+    await askedOverEveryone()
+    await press('channel-role-red')
+    byOther({ roles: ['green'], hidden: false })
+    goes()
+    heard({ what: 'seers' })
+    await pass(1000)
+    assert.match(JSON.stringify([stage.shown, inWindow()]), /not allowed/)
+  })
+
 const UNSAVED_PICKS: [string, () => Promise<unknown>, boolean][] = [
   ['settings ask who sees it', () => askedOverEveryone(), true],
   ['a role waits', () => roleWaits(), true],

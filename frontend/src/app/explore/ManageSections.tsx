@@ -2583,9 +2583,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const live = roomNow(room);
     const item = channelOf(live.channels, now);
     const isAsked = lineAsks.current?.opening === now.opening || (read.has(now.opening) && (stillAsks(now) || seersPicked(now) === 'hidden'));
-    const asks = now.picked?.seers === 'shown' || (now.picked?.seers === true && isAsked);
+    const word = item ? pageOf(live, item).seers : seen.word;
+    const asks = now.picked?.seers === 'shown' || (now.picked?.seers === true && isAsked && (seersPicked(now) === 'hidden' || seersPicked(now) !== word));
     const waits = isResting(now) && !(item && isAllHeld(now, live, item));
-    const inDoubt = now.picked?.seers === true && now.tried.seers.length > 0 && seersPicked(now) !== (item ? pageOf(live, item).seers : seen.word);
+    const inDoubt = now.picked?.seers === true && now.tried.seers.length > 0 && seersPicked(now) !== word;
     if (!asks && !waits && !inDoubt) return;
     tellBarred(now, seen.item);
   }
@@ -2722,12 +2723,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isUnanswered = open !== null && (open.picked?.seers === 'shown' || (open.picked?.seers === true && seersPicked(open) === 'hidden'));
     const isLit = open !== null && open.picked?.seers === true && lineAsks.current?.opening === open.opening && draftItem !== undefined && !canEditChannel(draftItem);
     const asksHere = isLit || (isUnanswered && (lineAsks.current?.opening === open.opening || (read.has(open.opening) && (stillAsks(open) || seersPicked(open) === 'hidden'))));
+    const isHeard = isLit && isAnswered(open, room, draftItem);
     if (asksHere && !orders) {
       const of = draftItem && titled(open, draftItem, channelTitle(draftItem.name, draftItem));
-      setDraft(draftItem && canEditChannel(draftItem) ? withoutSeers(open, room, draftItem) : null);
+      setDraft(draftItem && canEditChannel(draftItem) ? withoutSeers(open, room, draftItem) : isHeard ? withAnswerHeard(open, room, draftItem) : null);
       tell({ ...QUESTION, of, over: true });
       lineAsks.current = null;
-      return tell({ ...QUESTION, of, whys: [NO_POWER] });
+      return isHeard ? undefined : tell({ ...QUESTION, of, whys: [NO_POWER] });
     }
     if (lineAsks.current === null) return;
     const isStored = open?.picked?.seers === true && open.tried.seers.length === 0 && draftItem !== undefined && isOpenToAll(room, draftItem) && seersPicked(open) === 'everyone';
