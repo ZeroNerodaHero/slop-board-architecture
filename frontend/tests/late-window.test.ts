@@ -3991,6 +3991,43 @@ for (const by of ['the keys', 'the button']) {
     heard({ what: 'unrole', id: 'blue', channels_changed: true })
     await pass(300)
   }
+  for (const beside of ['name', 'cooldown'])
+    test(`the last waiting role unticked after one she had unticked was deleted from the group is not sent with a ${beside} once another owner gave a role, saved by ${by}`, async () => {
+      withThree({ roles: ['red', 'blue', 'green'] })
+      room = { ...room, roles: [...room.roles, role('yellow')] }
+      await openOne()
+      slow = /^PUT /
+      for (const id of ['red', 'blue']) await press(`channel-role-${id}`)
+      await save()
+      await elsewhere({ roles: ['red', 'blue', 'green', 'yellow'] })
+      for (const id of ['red', 'blue']) await press(`channel-role-${id}`)
+      await save()
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      await loses()
+      await elsewhere({ roles: ['green'] })
+      assert.deepEqual([...shown(), ...lit('role-yellow')], [true, true, true, false])
+      await press('channel-role-blue')
+      await mayOrder(false)
+      await blueDeleted()
+      slow = null
+      type('channel-name', 'news')
+      await saveKey()
+      await pass(1000)
+      room = { ...room, perms: { ...room.perms, channels: true } }
+      await pageNamed('news', ['green'])
+      await press('channel-role-red')
+      await pageNamed('news', ['green', 'yellow'])
+      assert.deepEqual([lit('role-red', 'role-green', 'role-yellow'), keys.save!.dirty], [[false, true, true], false])
+      puts.length = 0
+      if (beside === 'name') type('channel-name', 'second')
+      else await press('channel-cooldown-15')
+      await save()
+      await pass(1000)
+      assert.deepEqual([puts, inWindow(), isDone()], [[beside === 'name' ? 'news "second"' : 'news/cooldown 15'], '', true])
+    })
+
   for (const how of ['in turn', 'at once'])
     for (const when of ['before the name is saved', 'while the name is out'])
       test(`one of two waiting roles deleted from the group ${when} ${how} after the power is gone leaves the form, and the other is told as not allowed, saved by ${by}`, async () => {
