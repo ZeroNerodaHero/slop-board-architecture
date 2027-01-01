@@ -2529,7 +2529,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isOut = saving?.draft.opening === draft.opening;
     const keepsName = draft.typed && (!draft.nameTouched || (draft.nameTouched === 'over a save' && isOwnWord(nameAt(room, draft), 'name', draftItem.name)));
     const isOver = !isOut && isUntickOver(draft, keptIds(room, draftItem));
-    const held = isOver ? { ...settledOn(draft, draftItem), tried: { ...draft.tried, seers: [] } } : draft;
+    const held = isOver ? { ...settledOn(draft, draftItem), lent: draft.touched } : draft;
     const isStored = draft.typed && draft.nameTouched && cleanName(draft.name) === draftItem.name;
     setDraft(isStored ? { ...held, from: draftItem.name } : untouchedChannel(draft) && !isMidQuestion(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });

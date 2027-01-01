@@ -3734,7 +3734,7 @@ for (const by of ['the keys', 'the button']) {
   })
 
   for (const pressed of ['while the second try is out', 'after it was lost'])
-    test(`a form whose unticked role another owner took off before renaming the channel, unticked ${pressed}, has nothing to save, saved by ${by}`, async () => {
+    test(`a form whose unticked role another owner took off before renaming the channel, unticked ${pressed}, has nothing to save and is still told, saved by ${by}`, async () => {
       const untick = () => press('channel-role-red')
       await waitsAfterRepeat({ hidden: true }, 3, save, pressed === 'after it was lost' ? undefined : untick)
       if (pressed === 'after it was lost') await untick()
@@ -3743,7 +3743,7 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([propsAt('channel-name').value, lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], ['theirs', [false, false, true], false])
       await save()
       await pass(1000)
-      assert.deepEqual([puts, inWindow(), isDone()], [[], '', true])
+      assert.deepEqual([puts, inWindow(), isDone()], [[], 'channel visibility not saved: could not reach the server', true])
     })
 
   const OVER_HERS: [string, ByOther][] = [
@@ -3814,6 +3814,48 @@ for (const by of ['the keys', 'the button']) {
         await pass(1000)
         const { add, remove } = parts.at(-1) ?? { add: [], remove: [] }
         assert.deepEqual([[...add].sort(), remove.includes('yellow'), remove.includes('green') || saved, [...seers.at(-1)!].sort(), inWindow(), isDone()], [['blue', 'red'], true, true, ['blue', 'red'], '', true])
+      })
+
+  for (const pressed of ['while the second try is out', 'after it was lost'])
+    for (const beside of ['cooldown', 'name'])
+      test(`a lost try that can still land stays told after another owner took the unticked role off and renamed the channel, with a ${beside} saved: unticked ${pressed}, saved by ${by}`, async () => {
+        const untick = () => press('channel-role-red')
+        await waitsAfterRepeat({ hidden: true }, 3, save, pressed === 'after it was lost' ? undefined : untick)
+        if (pressed === 'after it was lost') await untick()
+        await elsewhere({ roles: ['blue'] })
+        await renamedTo('theirs')
+        await pageNamed('theirs', ['blue', 'green'])
+        assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[false, true, true], false])
+        if (beside === 'name') type('channel-name', 'news')
+        else await press('channel-cooldown-15')
+        await save()
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([rolePuts(), inWindow()], [[], 'channel visibility not saved: could not reach the server'])
+      })
+
+  for (const [ends, goes, kept] of [
+    ['its role is deleted from the group', async () => {
+      room = { ...room, roles: room.roles.filter((one) => one.id !== 'red') }
+      heard({ what: 'unrole', id: 'red', channels_changed: true })
+      await pass(300)
+    }, ['role-blue']],
+    ['it has landed', () => pageNamed('theirs', ['blue', 'red']), ['role-blue', 'role-red']]
+  ] as [string, () => Promise<void>, string[]][])
+    for (const beside of ['cooldown', 'nothing'])
+      test(`a lost try is over after another owner renamed the channel once ${ends}, with ${beside} beside the save, saved by ${by}`, async () => {
+        await waitsAfterRepeat({ hidden: true }, 3, save)
+        await press('channel-role-red')
+        await elsewhere({ roles: ['blue'] })
+        await renamedTo('theirs')
+        await pageNamed('theirs', ['blue'])
+        await goes()
+        assert.deepEqual([lit(...kept), keys.save!.dirty], [kept.map(() => true), false])
+        if (beside === 'cooldown') await press('channel-cooldown-15')
+        await save()
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([rolePuts(), inWindow(), isDone()], [[], '', true])
       })
 
   const ENDS: [string, () => Promise<void>][] = [
