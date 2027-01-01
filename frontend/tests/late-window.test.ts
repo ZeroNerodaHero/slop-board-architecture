@@ -11201,7 +11201,7 @@ test('settings: a refused part of a cancelled form keeps its reason when the for
   await press('channel-open-one')
   await nameAndSave('news')
   await breaksNow()
-  assert.deepEqual([puts, inWindow()], [['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30', 'one "news"'], `channel visibility not saved: ${SEERS_NO}`])
+  assert.deepEqual([puts, inWindow(), has('channel-name')], [['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30', 'one "news"'], `#news visibility not saved: ${SEERS_NO}`, false])
 })
 
 for (const [what, answer, words] of [
@@ -15895,6 +15895,32 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await pass(1500)
         assert.deepEqual([parts.slice(n), inWindow()], [[{ add: ['green'], remove: [] }], ''])
       })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const then of ['adds blue', 'types a name'] as const)
+    test(`settings: a role refused for sure is dark in the form opened again while the cooldown of that same save is still out, and is not sent again when she ${then}, saved by ${by}`, async () => {
+      storing = true
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await press('channel-cooldown-15')
+      await save()
+      lost = [ROLES_PUT, () => says(403, { error: 'not allowed' })]
+      await goAll(waits.splice(0, 1), 300)
+      lost = null
+      assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['cooldown'])
+      await press('channel-cancel')
+      await press('channel-open-one')
+      assert.deepEqual(lit('seers-everyone', 'role-red', 'cooldown-15'), [true, false, true])
+      if (then === 'adds blue') await press('channel-role-blue')
+      else type('channel-name', 'news')
+      await save()
+      const n = parts.length
+      await answeredInOrder()
+      await pass(1500)
+      assert.deepEqual([parts.slice(n), keptNow(), has('channel-name')], [then === 'adds blue' ? [{ add: ['blue'], remove: [] }] : [], then === 'adds blue' ? ['blue'] : [], by === 'the keys'])
+      if (then === 'types a name') assert.match(inWindow(), /^(#news|channel) visibility not saved: not allowed$/)
+    })
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
