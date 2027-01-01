@@ -100,7 +100,7 @@ every change to a group is one `group` entry on the `events` stream (`presence::
 | `role` | `role: { id, name, color, perms, cooldown }`, made or changed (`id` a uuid; a rename is this, with the id as it was; `cooldown` seconds, 0 none), and `channels_changed`, whether the channels kept to it did (never by a role's save): a page asks the room again for them when so, and keeps the ones it has when not | `POST .../roles`, `PUT` and `PATCH .../roles/:id`, and `PUT .../channels/:channel/roles` (one for each role the channel was kept to or let go by) |
 | `timeout` | `who`, `until` (unix seconds; null when lifted) | `POST .../timeout`, `DELETE .../timeout/:name`, and `POST .../owners` and `POST .../transfer` when they ended one |
 | `unrole` | `id`, and `channels_changed`, whether it kept any channel (then a page asks the room again) | `DELETE .../roles/:id` |
-| `seers` | nothing: a hidden channel was opened to everyone, and a page asks the room again | `PUT .../channels/:channel/roles` |
+| `seers` | nothing: who sees a channel changed and no changed role is there to tell (a hidden channel was opened to everyone, or the roles were deleted right after the save), and a page asks the room again | `PUT .../channels/:channel/roles` |
 | `held`, `unheld` | `who`, and `role: { id, name, color }` or `id` | `POST .../roles/:id/members`, `DELETE .../members/:name` |
 | `owner` | `who`, `owner` (true or false) | `POST .../owners`, `DELETE .../owners/:name`, `POST .../transfer` (two: the new owner's, then the old one's) |
 | `pin`, `unpin` | `channel`, `id` (the line's): the id alone, the words are in the list | `POST`, `DELETE .../channels/:channel/pins/:message` (only when one was made or went) |
