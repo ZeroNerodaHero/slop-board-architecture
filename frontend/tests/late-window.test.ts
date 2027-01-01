@@ -14925,6 +14925,55 @@ for (const by of ['the keys', 'the button'] as const) {
     })
 }
 
+const BESIDE_ONE: [string, string, () => Promise<void>][] = [
+  ['the red line of another channel', '#two cooldown not saved: not allowed', async () => {
+    await openOne()
+    await press('channel-cancel')
+    await press('channel-open-two')
+    lost = [/two\/cooldown$/, () => says(403, { error: 'not allowed' })]
+    await pickAndSave('channel-cooldown-30')
+    await pass(300)
+    await press('channel-cancel')
+  }],
+  ['the red line of a role saved in the other tab', 'role cooldown not saved: not allowed', async () => {
+    await manage('/groups/slop', 'roles')
+    await press('role-row-red')
+    await press('role-cooldown-15')
+    slow = /\/roles\/red$/
+    await submit('role-name')
+    await press('manage-tab-channels')
+    lost = [/\/roles\/red$/, () => says(403, { error: 'not allowed' })]
+    await answeredInOrder()
+    await pass(300)
+  }],
+  ['the error of a channel that was not added', 'broke', async () => {
+    await openOne()
+    await press('channel-cancel')
+    lost = [/^POST /, () => says(500, { error: 'broke' })]
+    await press('manage-channel-add')
+    await pass(300)
+  }]
+]
+for (const by of ['the keys', 'the button'] as const)
+  for (const [what, line, starts] of BESIDE_ONE)
+    for (const then of ['stored', 'refused', 'asked about'] as const)
+      test(`settings: ${what} stays when a save in the open channel is ${then}, saved by ${by}`, async () => {
+        await starts()
+        lost = then === 'refused' ? [/one\/cooldown$/, () => says(403, { error: 'name taken' })] : null
+        slow = null
+        await press('channel-open-one')
+        const before = inWindow()
+        if (then === 'asked about') {
+          for (let i = 0; i < 2; i += 1) await press('channel-role-red')
+          await elsewhere({ roles: [], hidden: true })
+        } else await press('channel-cooldown-30')
+        await (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await pass(500)
+        lost = null
+        const own = { stored: '', refused: 'channel cooldown not saved: name taken', 'asked about': 'channel visibility not saved: pick everyone or a role' }[then]
+        assert.deepEqual([before, inWindow(), inOpenForm()], [line, line, own])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
@@ -17636,8 +17685,7 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         await tells(first)
         if (first === 'the other channel') assert.deepEqual([inWindow(), inOpenForm()], ['#one cooldown not saved: not allowed', ''])
         await tells(first === 'the open channel' ? 'the other channel' : 'the open channel')
-        const last = first === 'the open channel' ? ['#one cooldown not saved: not allowed', 'channel name not saved: name taken'] : ['channel name not saved: name taken', '']
-        assert.deepEqual([inWindow(), inOpenForm()], last)
+        assert.deepEqual([inWindow(), inOpenForm()], ['#one cooldown not saved: not allowed', 'channel name not saved: name taken'])
         assert.deepEqual(seen.find(([who]) => who === (notice ?? first))?.[1], notice !== null)
       })
 
