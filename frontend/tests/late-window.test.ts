@@ -23595,3 +23595,73 @@ for (const [what, saving, starts] of UNANSWERED_FORMS)
       await pass(300)
       assert.deepEqual(stage.shown, [])
     })
+
+for (const by of ['the button', 'the keys'])
+  for (const how of ['in turn', 'at once'])
+    for (const [from, starts] of [['hidden', redLeftInDoubt], ["everyone's", redWithNoAnswer]] as const)
+      test(`a role heard on the channel and taken off again by another owner keeps the form open while her lost save can still give it again, of a channel that was ${from}, ${how}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await starts()
+        await elsewhere({ roles: ['red'], hidden: false })
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await save()
+        await press('channel-role-blue')
+        await press('channel-role-red')
+        const hears = () => elsewhere({ roles: ['blue'], hidden: false })
+        if (how === 'at once') await heldTwice(hears)
+        else await hears()
+        puts.length = 0
+        await answerAll()
+        await pass(600)
+        slow = null
+        assert.deepEqual([rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [[], true, [false, false, true], LOST_LINE])
+        await elsewhere({ roles: ['red', 'blue'], hidden: false })
+        assert.equal(inWindow(), '')
+      })
+
+const redDeleted = async () => {
+  room = { ...room, roles: room.roles.filter((one) => one.id !== 'red') } as never
+  heard({ what: 'unrole', id: 'red' })
+  await pass(300)
+}
+for (const how of ['in turn', 'at once'])
+  for (const [from, starts] of [['hidden', redLeftInDoubt], ["everyone's", redWithNoAnswer]] as const)
+    for (const at of ['by the button', 'by the keys', 'by the button, with a name typed since', 'by the button, with her focus in the name', 'by the button, cancelled before'])
+      test(`the line about a lost role goes once the role is deleted${at === 'by the button' ? ', and the form it held open closes' : ''}, of a channel that was ${from}, ${how}, saved ${at}`, async () => {
+        await starts()
+        await submit('channel-name')
+        await pass(600)
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await (at === 'by the keys' ? saveKey() : submit('channel-name'))
+        await press('channel-role-blue')
+        const hears = () => elsewhere({ roles: ['blue'], hidden: false })
+        if (how === 'at once') await heldTwice(hears)
+        else await hears()
+        await answerAll()
+        await pass(300)
+        slow = null
+        assert.equal(inWindow(), LOST_LINE)
+        if (at.endsWith('typed since')) type('channel-name', 'news')
+        if (at.endsWith('before')) await press('channel-cancel')
+        puts.length = 0
+        const was = { HTMLElement: globalThis.HTMLElement, HTMLInputElement: globalThis.HTMLInputElement }
+        const active = document.activeElement
+        class AnyNode {
+          static [Symbol.hasInstance](node: Node) {
+            return !!node?.nodeName
+          }
+        }
+        if (at.endsWith('in the name')) {
+          Object.assign(globalThis, { HTMLElement: AnyNode, HTMLInputElement: AnyNode })
+          Object.assign(document, { activeElement: Object.assign(find('channel-name')!, { id: 'channel-name', selectionStart: 2, selectionEnd: 2 }) })
+        }
+        try {
+          await redDeleted()
+        } finally {
+          Object.assign(globalThis, was)
+          Object.assign(document, { activeElement: active })
+        }
+        assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], !/by the button$|before$/.test(at), '', []])
+      })
