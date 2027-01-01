@@ -16868,6 +16868,40 @@ test('settings: a cooldown of the form opened again goes out, and not the one fr
   assert.deepEqual([puts.filter((put) => put.includes('cooldown')), lit('cooldown-30'), inWindow()], [['one/cooldown 30'], [true], 'channel cooldown not saved: not allowed'])
 })
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const starts of [{}, { hidden: true }] as ByOther[])
+    for (const how of ['in turn', 'at once'])
+      for (const picks of [false, true])
+        test(`settings: a deleted role is ${picks ? 'not told when another one is picked and stored' : 'told once when the other role of the pick is stored'} by a save pressed after it left the form: a channel ${starts.hidden ? 'hidden' : "everyone's"}, ${how}, saved by ${by}`, async () => {
+          withGreen()
+          byOther(starts)
+          await openOne()
+          await press('channel-role-red')
+          await press('channel-role-blue')
+          await picksCooldown(30)()
+          slow = /^PUT /
+          await save()
+          deletes('red')
+          await letOne(/\/roles$/, ROLE_GONE)
+          assert.deepEqual(lit('role-blue'), [true])
+          if (picks) await press('channel-role-green')
+          if (picks) await press('channel-role-blue')
+          type('channel-name', 'news')
+          await save()
+          puts.length = 0
+          if (how === 'at once') await letsGo(BREAKS)
+          await answerAll()
+          await pass(1000)
+          assert.deepEqual([puts.includes(`one/roles ["${picks ? 'green' : 'blue'}"]`), puts.includes('one "news"'), inWindow()], [true, true, picks ? '' : NO_SUCH_ROLE])
+          if (picks) return
+          assert.deepEqual([has('channel-name'), lit('role-blue')], [true, [true]])
+          await picksCooldown(60)()
+          await save()
+          await answerAll()
+          await pass(1000)
+          assert.equal(inWindow(), '')
+        })
+
 for (const landed of [true, false]) {
   const how = landed ? 'stored without an answer' : 'lost'
   test(`settings: a role of the form before cancel that was ${how} does not come back when a list of the form opened again was stored and a later one is refused`, async () => {
