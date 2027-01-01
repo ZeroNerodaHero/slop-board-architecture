@@ -15014,7 +15014,7 @@ for (const atOnce of [false, true]) {
       await answeredInOrder()
       await pass(1000)
       lost = null
-      assert.deepEqual([rolePuts().at(-1), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow()], ['one/roles ["red"]', atOnce && [false, true], `${atOnce ? 'channel' : '#one'} ${line}`])
+      assert.deepEqual([rolePuts().at(-1), has('channel-name'), inWindow()], ['one/roles ["red"]', false, `#one ${line}`])
     })
 }
 
@@ -17168,6 +17168,33 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
     })
   }
 }
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const [part, pick, path, look] of [
+    ['name', () => type('channel-name', 'news'), PUT_ONE, () => propsAt('channel-name').value === 'one'],
+    ['cooldown', () => press('channel-cooldown-30'), COOLDOWN_PUT, () => lit('cooldown-0')[0]]
+  ] as const)
+    test(`settings: a ${part} saved before cancel that is refused beside red of the form opened again, sent at once with it, ${by === 'the keys' ? 'gives way to what is stored' : 'does not keep that form open'}, saved by ${by}`, async () => {
+      storing = true
+      await openOne()
+      slow = /^PUT /
+      await pick()
+      await save()
+      if (has('channel-name')) await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-role-red')
+      await save()
+      breaksOnce()
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      lost = [path, () => says(403, { error: 'not allowed' })]
+      await answeredInOrder()
+      await pass(1500)
+      lost = null
+      const stays = by === 'the keys'
+      assert.deepEqual([keptNow(), has('channel-name'), inWindow()], [['red'], stays, `${stays ? 'channel' : '#one'} ${part} not saved: not allowed`])
+      if (stays) assert.deepEqual([look(), lit('role-red'), keys.save!.dirty], [true, [true], false])
+    })
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
