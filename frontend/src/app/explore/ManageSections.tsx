@@ -1734,11 +1734,11 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
   };
 }
 
-const isNotHeld = (tried: string[], was: string[], room: GroupRoom, item: Channel): boolean => {
+const isNotHeld = (tried: string[], was: string[], room: GroupRoom, item: Channel, isHere = (_id: string) => true): boolean => {
   const roles = keptIds(room, item);
   const isHeld = (word: string) => {
     if (word === 'everyone' || word === 'hidden') return word === seersWord(roles, item.hidden);
-    const ids = idsIn(word);
+    const ids = idsIn(word).filter(isHere);
     return ids.every((id) => roles.includes(id)) && !was.some((id) => !ids.includes(id) && roles.includes(id));
   };
   const isOver = (word: string, i: number) => word === 'hidden' && i < tried.length - 1 && isHeld(tried.at(-1)!);
@@ -2609,8 +2609,15 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     [...wantedOf.current.values()].some((one) => !sameOpening(one, open) && lineOf(one) === lineOf(open) && isNotHeld(one.tried.seers, overOf(one), room, item));
 
   function mayLandLate(open: ChannelDraft): boolean {
-    const now = channelOf(roomNow(room).channels, open);
-    return now !== undefined && ((open.stillAdds ?? []).some((id) => !keptIds(roomNow(room), now).includes(id)) || (isFollowing(open) && isNotHeld(open.tried.seers, overOf(open), roomNow(room), now)));
+    const live = roomNow(room);
+    const now = channelOf(live.channels, open);
+    if (!now) return false;
+    const isHere = (id: string) => live.roles.some((role) => role.id === id);
+    const adds = open.stillAdds ?? [];
+    if (adds.every(isHere) && adds.some((id) => !keptIds(live, now).includes(id))) return true;
+    const over = overOf(open);
+    const canLand = open.tried.seers.filter((word) => idsIn(word).every((id) => isHere(id) || over.includes(id)));
+    return isFollowing(open) && isNotHeld(canLand, over.filter((id) => !open.given?.includes(id)), live, now, isHere);
   }
 
   const asLate = (part: Part, open: ChannelDraft): Part => ({ ...part, owed: true, isLate: true, answers: undefined, stored: () => !mayLandLate(open) });
