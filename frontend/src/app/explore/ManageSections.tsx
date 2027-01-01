@@ -2707,7 +2707,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const key = lineOf(made);
     const presses = allHeld<ChannelDraft>(key);
     const stored = storedParts.current.get(key);
-    const held = presses.map(({ held: one, n }) => withAnswered(withGiven(withStood(afterStored(one, n, stored?.seers)), room, item), n, item));
+    const held = presses.map(({ held: one, n, carried }) => ({ ...withAnswered(withGiven(withStood(afterStored(one, n, stored?.seers)), room, item), n, item), ...(carried && { refused: [...refusedOf(one).keys()] }) }));
     const numbers = presses.map(({ n }) => n);
     const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), numbers, room, item, stored));
     const { owed: shown = {}, at: { seers: from } = {} } = so.at(-1) ?? {};
@@ -3328,14 +3328,16 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (unsure || !refusedForSure(err) || leftUnwritten(err) || roleGone(err) || !now) return false;
       return isThereFor(from(field), field, { seers, cooldown }, err, now);
     };
-    const orLeft = (field: ChannelField) => (err: unknown) => {
+    const orLeft = (field: keyof ChannelOwed) => (err: unknown) => {
       if (field === 'seers' || field === 'cooldown') noteEnd(out[field], err);
       if (isThere(field, err)) return done(field)();
       if (field === 'seers' && seers) noteLost(from('seers'), err, turnOf('seers'), seers, open.opening);
       if (leftUnwritten(err) || err instanceof Overtaken) left.push(field);
       if (leftUnwritten(err) && field === 'seers') dropOlderDoubts(from('seers'));
-      if (!(err instanceof Overtaken)) throw field === 'seers' && isHiddenSince(from('seers'), err) ? pick : err;
-      press.overtaken(field);
+      if (err instanceof Overtaken) return press.overtaken(field);
+      const why = field === 'seers' && isHiddenSince(from('seers'), err) ? pick : err;
+      for (const n of owing[field]) noteRefusal(before[n] ?? asked, field, why);
+      throw why;
     };
     const inOpen = inOpening(open);
     const pick = new Error(PICK_WHO);
@@ -3382,7 +3384,6 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (end?.status !== 'rejected') return;
       press.failed(end.reason, field);
       if (i === 1 && end.reason !== pick) noteUnanswered(open, end.reason);
-      if (i > 0) for (const n of owing[field]) noteRefusal(before[n] ?? asked, field, end.reason);
     });
     if (isUnasked) press.gone();
     if (leavesOlder) keepsOlder(press, open);

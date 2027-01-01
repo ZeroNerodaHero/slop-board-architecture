@@ -15585,6 +15585,51 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.deepEqual(look(), [true, true])
       })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const [moment, isLeft] of [['the cooldown saved after it is still out', null], ['a third save is sent at once behind a cooldown that got no answer, as its connection breaks', false], ['a third save is sent at once behind a cooldown that got no answer, as the page is left', true]] as const)
+    for (const then of ['adds blue', 'types a name'] as const)
+      test(`settings: a role refused for sure is dark in a form opened while ${moment}, and is not sent again when she ${then}, saved by ${by}`, async () => {
+        storing = true
+        await openOne()
+        slow = /^PUT /
+        for (const id of ['channel-role-red', 'channel-cooldown-15']) {
+          await press(id)
+          await save()
+          await press('channel-cancel')
+          await press('channel-open-one')
+        }
+        breaksOnce()
+        waits.splice(0, 1)[0]!.go()
+        await pass(300)
+        if (isLeft !== null) {
+          type('channel-name', 'news')
+          await save()
+        }
+        if (has('channel-name')) await press('channel-cancel')
+        lost = [ROLES_PUT, () => says(403, { error: 'not allowed' })]
+        await goAll(waits.splice(0, 1), 300)
+        if (isLeft !== null) {
+          breaksOnce()
+          await goAll(waits.splice(0), 300)
+          if (isLeft) globalThis.dispatchEvent(new Event('pagehide'))
+          else {
+            breaksOnce()
+            waits.splice(0, 1)[0]!.go()
+          }
+          await pass(300)
+        }
+        lost = null
+        await press('channel-open-one')
+        assert.deepEqual(lit('seers-everyone', 'role-red', 'cooldown-15'), [true, false, true])
+        if (then === 'adds blue') await press('channel-role-blue')
+        else type('channel-name', 'third')
+        await save()
+        const n = parts.length
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts.slice(n), keptNow(), inWindow().replace(/^#\w+ /, 'channel ')], then === 'adds blue' ? [[{ add: ['blue'], remove: [] }], ['blue'], ''] : [[], [], 'channel visibility not saved: not allowed'])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
