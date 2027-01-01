@@ -8,12 +8,13 @@ import { addBan, addNews, ApiError, type BanAsk, type BanScope, type Board, type
 import { changed, clip, Field, plural, Slot, Toggle, useSubmit } from './board-kit';
 import { cn } from './cn';
 import { HuePick } from './HuePick';
+import { MOST_IMAGES, NewsImagesPreview, NewsImageTiles, sameIds, useNewsImages } from './NewsImages';
 import { newsSlug } from './news-slug';
 import { Button, ConfirmDialog, FIELD, Modal, Notice, Segmented } from './ui';
 
 const AREA = cn(FIELD, 'h-auto min-h-16 resize-y py-2');
 
-const PANE = 'h-[min(26rem,50vh)] max-md:h-[24vh]';
+const PANE = 'h-[min(24rem,36vh)] max-md:h-[24vh]';
 
 const NEW_BOARD: BoardFields = {
   title: '',
@@ -252,29 +253,50 @@ export function BanForm({ postId, onClose, onDone, onRefused }: { postId: number
 }
 
 export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem | null; onClose: () => void; onDone: () => void; onRefused: () => void }) {
+  const had = item?.images ?? [];
   const base: NewsFields = item ? { title: item.title, body: item.body, publish: item.publishedAt !== null } : { title: '', body: '', publish: false };
   const [draft, setDraft] = useState(base);
+  const images = useNewsImages(had, onRefused);
   const { busy, error, run } = useSubmit(onRefused);
 
   const shown = useDeferredValue(draft);
-  const patch = item ? changed(base, draft) : null;
-  const ready = Boolean(draft.title.trim() && (!item || (patch && Object.keys(patch).length)));
+  const pictures = sameIds(
+    images.ids,
+    had.map((one) => one.id)
+  )
+    ? {}
+    : { images: images.ids };
+  const patch = item ? { ...changed(base, draft), ...pictures } : null;
+  const wrong = error ?? (images.full ? `${MOST_IMAGES} images at most` : null);
+  const ready = Boolean(images.ready && draft.title.trim() && (!item || (patch && Object.keys(patch).length)));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
-    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: newsSlug(draft.title), ...draft })), onDone);
+    run(() => (item ? patchNews(item.id, patch ?? {}) : addNews({ slug: newsSlug(draft.title), ...draft, ...pictures })), onDone);
   };
 
   return (
     <Modal
       id="news-form"
       open
+      pinned
       size="w-[min(64rem,calc(100vw-2rem))]"
       heading={item ? 'edit news' : 'add news'}
       busy={busy}
       onClose={onClose}
-      footer={<Footer form="news-form-fields" busy={busy} yes={item ? 'save' : 'create'} ready={ready} onClose={onClose} />}
+      footer={
+        <>
+          <div className="flex min-w-0 flex-1 items-center gap-3 max-md:basis-full">
+            <span className="text-xs font-semibold text-textTertiary">publish</span>
+            <Segmented id="news-publish" label="publish" value={draft.publish ? 'on' : 'off'} options={['off', 'on']} onPick={(v) => setDraft({ ...draft, publish: v === 'on' })} />
+            <p id="news-error" aria-live="polite" className="line-clamp-2 min-w-0 flex-1 break-words text-left text-xs leading-4 text-decrease">
+              {wrong}
+            </p>
+          </div>
+          <Footer form="news-form-fields" busy={busy} yes={item ? 'save' : 'create'} ready={ready} onClose={onClose} />
+        </>
+      }
     >
       <form id="news-form-fields" onSubmit={submit} className="flex flex-col gap-3">
         <Field label="title">
@@ -289,12 +311,13 @@ export function NewsForm({ item, onClose, onDone, onRefused }: { item: NewsItem 
               preview
             </h3>
             <div id="news-preview" tabIndex={0} className={cn(PANE, 'site-look overflow-y-auto rounded-control border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none')}>
-              <NewsCard heading={shown.title} age="just now" body={shown.body} />
+              <NewsCard heading={shown.title} age="just now" body={shown.body}>
+                <NewsImagesPreview shots={images.shots} under={Boolean(shown.body.trim())} />
+              </NewsCard>
             </div>
           </section>
         </div>
-        <Toggle id="news-publish" label="publish" on={draft.publish} onPick={(publish) => setDraft({ ...draft, publish })} />
-        <Slot error={error} />
+        <NewsImageTiles images={images} />
       </form>
     </Modal>
   );

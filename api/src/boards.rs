@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody, JsonRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -20,7 +21,7 @@ use sha2::Sha256;
 use sqlx::{FromRow, Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use crate::arriving::Arriving;
+use crate::arriving::{Arriving, Counted};
 use crate::auth::{self, Account, Me};
 use crate::board_cards;
 use crate::board_files;
@@ -30,6 +31,7 @@ use crate::chat_images::{self, prepare};
 use crate::chat_videos;
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
+use crate::news_pictures;
 use crate::pictures;
 use crate::post_text;
 use crate::s3;
@@ -120,6 +122,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/admin/board-bans/{id}", delete(admin_unban))
         .route("/api/admin/news", get(admin_news).post(admin_news_create))
         .route("/api/admin/news/{id}", patch(admin_news_patch).delete(admin_news_delete))
+        .merge(crate::news_pictures::routes())
         .merge(images)
         .merge(audio)
         .merge(files)
@@ -1808,6 +1811,33 @@ pub(crate) async fn publish(s: &AppState, kind: &str, board: &str, slug: &str, d
     .await;
 }
 
+pub(crate) struct CheckedPicture {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) sha: String,
+    pub(crate) passed: moderate::Passed,
+}
+
+pub(crate) async fn picture_sent(route: &'static str, file: Counted) -> Result<Bytes, ApiError> {
+    match crate::timings::received("POST", route, file.all()).await {
+        Ok(body) => Ok(body),
+        Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "image too big")),
+        Err(_) => Err(coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
+    }
+}
+
+pub(crate) async fn checked_picture(s: &AppState, kind: UploadKind, who: Option<Uuid>, ip: Option<&str>, body: Bytes) -> Result<CheckedPicture, ApiError> {
+    let bytes = prepare(body).await?.bytes;
+    let sha = media::sha256_hex(&bytes);
+    if moderate::known_bad(&s.db, &sha).await? {
+        return Err(coded(StatusCode::UNPROCESSABLE_ENTITY, "image was refused", "image_refused"));
+    }
+    let passed = moderate::check(s, moderate::Upload { kind, who, ip, mime: pictures::WEBP, key: None, sha: Some(&sha) }, &bytes).await?;
+    if passed.nsfw || passed.graphic || (moderate::enabled() && !passed.checked) {
+        return Err(coded(StatusCode::UNPROCESSABLE_ENTITY, "image was refused", "image_refused"));
+    }
+    Ok(CheckedPicture { bytes, sha, passed })
+}
+
 async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me, req: Request) -> Result<Response, ApiError> {
     let ip = auth::client_ip(&headers);
     if me.is_none() {
@@ -1815,30 +1845,18 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     }
     let poster = poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let (file, _place) = Arriving(req).counted(&crate::encoding::sender(poster.account, &ip)).await?;
-    let body = match crate::timings::received("POST", "/api/board-images", file.all()).await {
-        Ok(body) => body,
-        Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "image too big")),
-        Err(_) => return Err(coded(StatusCode::BAD_REQUEST, "bad body", "bad_body")),
-    };
+    let body = picture_sent("/api/board-images", file).await?;
     if pictures::format_of(&body).is_none() {
         return Err(coded(StatusCode::BAD_REQUEST, "not a picture", "not_a_picture"));
     }
     banned(&s, poster.account, &poster.hash, &ip).await?;
     auth::limit(&s, &format!("rl:board:image:who:{}", hex_of(&poster.hash)), 600, 10, "slow down").await?;
     auth::limit(&s, &format!("rl:board:image:ip:{}", crate::ratelimit::counted_as(&ip)), 600, 10, "slow down").await?;
-    let stored = prepare(body).await?;
-    let sha = media::sha256_hex(&stored.bytes);
-    if moderate::known_bad(&s.db, &sha).await? {
-        return Err(coded(StatusCode::UNPROCESSABLE_ENTITY, "image was refused", "image_refused"));
-    }
-    let passed = moderate::check(&s, moderate::Upload { kind: UploadKind::BoardImage, who: poster.account, ip: Some(&ip), mime: pictures::WEBP, key: None, sha: Some(&sha) }, &stored.bytes).await?;
-    if passed.nsfw || passed.graphic || (moderate::enabled() && !passed.checked) {
-        return Err(coded(StatusCode::UNPROCESSABLE_ENTITY, "image was refused", "image_refused"));
-    }
+    let CheckedPicture { bytes, sha, passed } = checked_picture(&s, UploadKind::BoardImage, poster.account, Some(&ip), body).await?;
     let id = fresh_id();
     let key = chat_images::key_of(id, pictures::WEBP);
-    s3::put(&s.s3, &key, &stored.bytes, pictures::WEBP).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the picture"))?;
-    let size = pictures::dimensions(&stored.bytes);
+    s3::put(&s.s3, &key, &bytes, pictures::WEBP).await.map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "could not save the picture"))?;
+    let size = pictures::dimensions(&bytes);
     let net = crate::net_hash::net_hash(&s.db, &ip).await?;
     let saved = sqlx::query(
         "INSERT INTO chat_images (id, mime, created_by, sha256, nsfw, graphic, moderated, width, height, intended_kind, claim_poster_hash, claim_net_hash, claim_expires_at, bytes)
@@ -1854,7 +1872,7 @@ async fn upload_image(State(s): State<AppState>, headers: HeaderMap, Me(me): Me,
     .bind(&poster.hash)
     .bind(&net)
     .bind(CLAIM_MINUTES)
-    .bind(chat_images::weight_of(stored.bytes.len()))
+    .bind(chat_images::weight_of(bytes.len()))
     .execute(&s.db)
     .await;
     if let Err(e) = saved {
@@ -2111,8 +2129,8 @@ fn news_free_slug(wanted: &str, taken: &HashSet<String>) -> String {
 
 type NewsRow = (Uuid, String, String, String, Option<String>, DateTime<Utc>);
 
-fn news_json(row: NewsRow, slug: String) -> Value {
-    json!({ "id": row.0, "slug": slug, "title": row.2, "body": row.3, "href": row.4, "publishedAt": ms(row.5) })
+fn news_json(row: NewsRow, slug: String, images: Option<Vec<Value>>) -> Value {
+    json!({ "id": row.0, "slug": slug, "title": row.2, "body": row.3, "href": row.4, "publishedAt": ms(row.5), "images": images.unwrap_or_default() })
 }
 
 fn news_slugs(rows: &[(Uuid, String)]) -> Vec<String> {
@@ -2131,9 +2149,11 @@ async fn news(State(s): State<AppState>) -> Result<Response, ApiError> {
     let keys: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, slug FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC").fetch_all(&s.db).await?;
     let all = news_slugs(&keys);
     let shown: HashMap<Uuid, String> = keys.iter().map(|k| k.0).zip(all).collect();
+    let mut images = news_pictures::of_news(&s.db, &rows.iter().map(|row| row.0).collect::<Vec<_>>()).await?;
     let posts: Vec<Value> = rows.into_iter().map(|row| {
         let slug = shown.get(&row.0).cloned().unwrap_or_else(|| row.0.to_string());
-        news_json(row, slug)
+        let images = images.remove(&row.0);
+        news_json(row, slug, images)
     }).collect();
     Ok(cached(json!({ "posts": posts }), 60))
 }
@@ -2158,7 +2178,8 @@ async fn news_post(State(s): State<AppState>, Path(slug): Path<String>) -> Resul
     let Some(row) = row else {
         return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
     };
-    Ok(cached(json!({ "post": news_json(row, shown) }), 60))
+    let images = news_pictures::of_news(&s.db, &[id]).await?.remove(&id);
+    Ok(cached(json!({ "post": news_json(row, shown, images) }), 60))
 }
 
 fn blog_slot() -> &'static Mutex<Option<BlogCache>> {
@@ -2514,22 +2535,26 @@ async fn diary_delete(State(s): State<AppState>, Path(id): Path<Uuid>, Me(me): M
 }
 
 async fn actor(s: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
+    let name = admin_name(s, headers).await?;
+    auth::limit(s, &format!("rl:board-admin:{name}"), 600, 120, "slow down").await?;
+    Ok(name)
+}
+
+pub(crate) async fn admin_name(s: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
     if !crate::debug::is_admin(s, headers).await? {
         return Err(coded(StatusCode::FORBIDDEN, "not an admin", "not_admin"));
     }
-    let name = match auth::whoami(&s.db, headers).await? {
+    Ok(match auth::whoami(&s.db, headers).await? {
         Some(me) => me.name,
         None => headers
             .get("x-admin-actor")
             .and_then(|v| v.to_str().ok())
             .filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_graphic()))
             .map_or_else(|| "ops".into(), |v| format!("admin:{v}")),
-    };
-    auth::limit(s, &format!("rl:board-admin:{name}"), 600, 120, "slow down").await?;
-    Ok(name)
+    })
 }
 
-fn audit(action: &str, actor: &str, detail: &str) {
+pub(crate) fn audit(action: &str, actor: &str, detail: &str) {
     log::info!("audit board action={action} actor={actor} {detail}");
 }
 
@@ -3029,6 +3054,7 @@ struct NewsWrite {
     body: Option<String>,
     href: Option<String>,
     publish: Option<bool>,
+    images: Option<Vec<Uuid>>,
 }
 
 async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<NewsWrite>, JsonRejection>) -> Result<Response, ApiError> {
@@ -3044,8 +3070,11 @@ async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, body: 
             return Err(coded(StatusCode::BAD_REQUEST, "bad link", "bad_href"));
         }
     }
+    let images = body.images.unwrap_or_default();
+    news_pictures::chosen(&images)?;
     let taken: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT slug FROM site_news").fetch_all(&s.db).await?.iter().flat_map(|s| [s.clone(), news_slug(s)]).collect();
     let slug = news_free_slug(&wanted, &taken);
+    let mut tx = s.db.begin().await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO site_news (slug, title, body, href, published_at, actor) VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() ELSE NULL END, $6) RETURNING id",
     )
@@ -3055,9 +3084,13 @@ async fn admin_news_create(State(s): State<AppState>, headers: HeaderMap, body: 
     .bind(body.href.as_deref().map(str::trim))
     .bind(body.publish.unwrap_or(false))
     .bind(&actor)
-    .fetch_one(&s.db)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| if unique_violation(&e) { coded(StatusCode::CONFLICT, "news exists", "news_exists") } else { e.into() })?;
+    if !images.is_empty() {
+        news_pictures::keep(&mut tx, id, &images).await?;
+    }
+    tx.commit().await?;
     audit("news.create", &actor, &format!("id={id}"));
     Ok(private_json(StatusCode::CREATED, json!({ "id": id, "slug": slug }), None))
 }
@@ -3074,6 +3107,10 @@ async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id
             return Err(coded(StatusCode::BAD_REQUEST, "bad link", "bad_href"));
         }
     }
+    if let Some(images) = &body.images {
+        news_pictures::chosen(images)?;
+    }
+    let mut tx = s.db.begin().await?;
     let done = sqlx::query(
         "UPDATE site_news SET
             title = COALESCE($2, title), body = COALESCE($3, body), href = CASE WHEN $4 = '' THEN NULL ELSE COALESCE($4, href) END,
@@ -3085,11 +3122,19 @@ async fn admin_news_patch(State(s): State<AppState>, headers: HeaderMap, Path(id
     .bind(body.body.as_deref())
     .bind(body.href.as_deref())
     .bind(body.publish)
-    .execute(&s.db)
+    .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 0 {
         return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
     }
+    let gone = match &body.images {
+        Some(images) => news_pictures::keep(&mut tx, id, images).await?,
+        None => Vec::new(),
+    };
+    let closed = if body.publish == Some(false) { news_pictures::ids_of(&mut *tx, id).await? } else { Vec::new() };
+    tx.commit().await?;
+    news_pictures::close(closed);
+    news_pictures::clean_up(&s, gone).await;
     audit("news.patch", &actor, &format!("id={id}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
@@ -3262,18 +3307,24 @@ async fn admin_news(State(s): State<AppState>, headers: HeaderMap, Query(q): Que
     .bind(offset)
     .fetch_all(&s.db)
     .await?;
+    let mut images = news_pictures::of_news(&s.db, &rows.iter().map(|row| row.0).collect::<Vec<_>>()).await?;
     let news = rows.into_iter().map(|row| json!({
         "id": row.0, "slug": row.1, "title": row.2, "body": row.3, "href": row.4, "publishedAt": row.5.map(ms), "actor": row.6, "createdAt": ms(row.7),
+        "images": images.remove(&row.0).unwrap_or_default(),
     })).collect();
     Ok(private_json(StatusCode::OK, paged(news, page), None))
 }
 
 async fn admin_news_delete(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
-    let gone = sqlx::query("DELETE FROM site_news WHERE id = $1").bind(id).execute(&s.db).await?.rows_affected();
+    let mut tx = s.db.begin().await?;
+    let pictures = news_pictures::take_off_all(&mut tx, id).await?;
+    let gone = sqlx::query("DELETE FROM site_news WHERE id = $1").bind(id).execute(&mut *tx).await?.rows_affected();
     if gone == 0 {
         return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
     }
+    tx.commit().await?;
+    news_pictures::clean_up(&s, pictures).await;
     audit("news.delete", &actor, &format!("id={id}"));
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
@@ -4881,7 +4932,7 @@ mod tests {
         let lists = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("board_list")).count();
         assert!(lists >= 3, "each archive and restore tells board:feed the list changed, got {lists}");
 
-        let edit = |title: Option<&str>| Ok(Json(NewsWrite { slug: None, title: title.map(str::to_owned), body: None, href: None, publish: None }));
+        let edit = |title: Option<&str>| Ok(Json(NewsWrite { slug: None, title: title.map(str::to_owned), body: None, href: None, publish: None, images: None }));
         assert_eq!(admin_news_patch(State(s.clone()), ops(), Path(Uuid::nil()), edit(Some("x"))).await.unwrap_err().status(), StatusCode::NOT_FOUND);
         let news: Uuid = sqlx::query_scalar("INSERT INTO site_news (slug, title, actor) VALUES ($1, 'kept', 'ops') RETURNING id").bind(&slug).fetch_one(&db).await.unwrap();
         assert_eq!(admin_news_patch(State(s.clone()), ops(), Path(news), edit(Some("  "))).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
@@ -5268,9 +5319,9 @@ mod tests {
 
         let mut editor = ops();
         editor.insert("x-admin-actor", HeaderValue::from_static("pl-editor"));
-        let made = body_of(admin_news_create(State(s.clone()), editor.clone(), Ok(Json(NewsWrite { slug: Some(format!("draft-{run}")), title: Some("draft".into()), body: None, href: Some("/meta".into()), publish: None }))).await.unwrap()).await;
+        let made = body_of(admin_news_create(State(s.clone()), editor.clone(), Ok(Json(NewsWrite { slug: Some(format!("draft-{run}")), title: Some("draft".into()), body: None, href: Some("/meta".into()), publish: None, images: None }))).await.unwrap()).await;
         let id: Uuid = serde_json::from_value(made["id"].clone()).unwrap();
-        admin_news_patch(State(s.clone()), editor, Path(id), Ok(Json(NewsWrite { slug: None, title: None, body: None, href: Some(String::new()), publish: None }))).await.unwrap();
+        admin_news_patch(State(s.clone()), editor, Path(id), Ok(Json(NewsWrite { slug: None, title: None, body: None, href: Some(String::new()), publish: None, images: None }))).await.unwrap();
         let news = body_of(admin_news(State(s.clone()), ops(), first()).await.unwrap()).await;
         let draft = news["rows"].as_array().unwrap().iter().find(|n| n["id"] == made["id"]).expect("draft listed").clone();
         assert!(draft["publishedAt"].is_null());
@@ -5280,10 +5331,10 @@ mod tests {
         assert_eq!(admin_news_delete(State(s.clone()), ops(), Path(id)).await.unwrap_err().status(), StatusCode::NOT_FOUND);
 
         let title = format!("Hello PPL {run}!");
-        let made = body_of(admin_news_create(State(s.clone()), ops(), Ok(Json(NewsWrite { slug: Some("  ".into()), title: Some(title.clone()), body: Some("hi *this* is test".into()), href: None, publish: Some(true) }))).await.unwrap()).await;
+        let made = body_of(admin_news_create(State(s.clone()), ops(), Ok(Json(NewsWrite { slug: Some("  ".into()), title: Some(title.clone()), body: Some("hi *this* is test".into()), href: None, publish: Some(true), images: None }))).await.unwrap()).await;
         let clean = format!("hello-ppl-{run}");
         assert_eq!(made["slug"], json!(clean));
-        let again = body_of(admin_news_create(State(s.clone()), ops(), Ok(Json(NewsWrite { slug: None, title: Some(title), body: None, href: None, publish: None }))).await.unwrap()).await;
+        let again = body_of(admin_news_create(State(s.clone()), ops(), Ok(Json(NewsWrite { slug: None, title: Some(title), body: None, href: None, publish: None, images: None }))).await.unwrap()).await;
         assert_eq!(again["slug"], json!(format!("{clean}-2")));
         let open = body_of(news_post(State(s.clone()), Path(clean.clone())).await.unwrap()).await;
         assert_eq!((open["post"]["slug"].clone(), open["post"]["body"].clone()), (json!(clean), json!("hi *this* is test")));

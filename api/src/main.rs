@@ -52,6 +52,7 @@ mod mod_pages;
 mod my_threads;
 mod net_hash;
 mod newest;
+mod news_pictures;
 mod node_ctl;
 mod schema;
 mod moderate;

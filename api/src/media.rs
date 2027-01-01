@@ -217,6 +217,7 @@ const LINE_NAMES: &str = "strpos(concat_ws(',', l.image, l.video, l.audio), x.id
 const PIN_NAMES: &str = "strpos(concat_ws(',', p.line->>'image', p.line->>'images', p.line->'video'->>'id', p.line->'video'->>'poster', p.line->'audio'->>'id'), x.id::text) > 0";
 const CARD_NAMES: &str = "NOT e.hidden AND e.embed->'image'->>'id' = x.id::text";
 const THIS_ONE: &str = "x.id = $1 AND (x.posted_at IS NOT NULL OR x.posted_kind IS NULL)";
+const ON_PUBLISHED_NEWS: &str = "EXISTS (SELECT 1 FROM site_news_images p JOIN site_news n ON n.id = p.news_id WHERE p.image_id = x.id AND n.published_at IS NOT NULL)";
 
 fn channel_with(key: &str) -> String {
     format!("FROM channels c WHERE c.server = x.posted_group AND {KEY} = {key} AND c.created_at <= x.posted_at")
@@ -283,7 +284,8 @@ fn access_sql(kind: Kind) -> String {
 }
 
 fn public_sql(kind: Kind) -> String {
-    format!("SELECT x.posted_kind IS NOT DISTINCT FROM 'public' FROM {} x WHERE {THIS_ONE}", kind.table())
+    let on_news = if kind == Kind::Image { format!(" OR {ON_PUBLISHED_NEWS}") } else { String::new() };
+    format!("SELECT x.posted_kind IS NOT DISTINCT FROM 'public'{on_news} FROM {} x WHERE {THIS_ONE}", kind.table())
 }
 
 pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uuid>, site_admin: bool) -> Result<Option<Access>, sqlx::Error> {

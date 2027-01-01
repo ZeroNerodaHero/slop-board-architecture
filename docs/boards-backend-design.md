@@ -400,6 +400,25 @@ Index `(chat_id, id)`.
 
 Index `(published_at desc)` where `published_at` is not null.
 
+### site_news_images
+
+One row for each picture uploaded for the news. The picture itself is a row of `chat_images` with its file and small copies, like a picture of a board post.
+
+| column | type | notes |
+| --- | --- | --- |
+| image_id | uuid pk | fk `chat_images(id)` on delete cascade. a picture is in one news at most |
+| news_id | uuid null | fk `site_news(id)` on delete set null. null is a picture no saved news has |
+| position | smallint not null default 0 | the order in the news, 0 to 9 |
+
+Index `(news_id, position)`.
+
+How such a picture is kept and let go:
+
+- Its `chat_images` row has no `created_by`, `intended_kind` or `posted_kind`, ever. An api that does not know this table answers 401 or 403 for it, so it stays closed there, and `let_go` and the uploads page pass it over.
+- `posted_at` is set while a saved news has it, draft or published, and null otherwise. Every version's sweep takes only rows without `posted_at`, a day after the upload, so a picture that was never saved goes and one of a news stays.
+- It is public only while its news has a `published_at` (`ON_PUBLISHED_NEWS` in `api/src/media.rs`). Taking a news back, deleting it or taking the picture out closes the address at once and clears it from the edge cache. Out of the news or with a deleted news, the row and the file go too.
+- An older version that deletes a news leaves its pictures with a null `news_id` and a `posted_at`. They are closed at once, and the sweep (`news_pictures::sweep`) hands them to the clean-up.
+
 ### diary_entries
 
 | column | type | notes |
@@ -418,6 +437,7 @@ A ghost profile does not list these, even if the row is still there, once offboa
 | file | change |
 | --- | --- |
 | `0001-baseline` | the whole database, boards included. watches, filters, anon chat, news, diary, and bans are in this file |
+| `0026-site-news-images` | the table `site_news_images` |
 
 ## Public endpoints
 
@@ -691,8 +711,10 @@ No `you`, no pause, no queue. The client that is paused or scrolled down holds t
 Auth none. Published site news, newest first, 200 max. Cache 60 seconds.
 
 ```json
-{ "posts": [ { "id": "…", "slug": "boards-are-open", "title": "boards are open", "body": "small *markdown*", "href": null, "publishedAt": 1710000000000 } ] }
+{ "posts": [ { "id": "…", "slug": "boards-are-open", "title": "boards are open", "body": "small *markdown*", "href": null, "publishedAt": 1710000000000, "images": [ { "id": "…", "src": "/api/chat-images/…", "width": 1600, "height": 900 } ] } ] }
 ```
+
+`images` is the pictures in their order, an empty list without any. `width` and `height` are of the stored picture, so a page knows each box before the picture loads. `?thumb=160`, `320` and `816` give small copies, as for every picture.
 
 `slug` is cleaned at read time: ascii letters and digits lowercased, every other run of characters one `-`, no `-` at either end, 80 at most. A stored slug with spaces (`testing news`) is sent as `testing-news`; the row is not rewritten. A slug that cleans to nothing is sent as the id.
 
@@ -844,9 +866,11 @@ These are on the admin service (`admin/api`), session cookie `admin_session`, le
 | GET | `/api/board-bans` | | live bans: `id`, `user`, `posterHashPrefix`, `netHashPrefix`, `reason`, `expiresAt`, `createdAt` |
 | POST | `/api/board-bans` | one of `user`, `posterHash`, `net`, plus `reason`, optional `expiresAt` | the ban. 400 `no_net` (`this post has no network`) when the scope asks for `net` and the post has no net hash; nothing is saved. 400 `reason is too long` over 200 characters |
 | DELETE | `/api/board-bans/:id` | | sets `lifted_at`. 204 |
-| GET | `/api/news` | | drafts and published |
-| POST | `/api/news` | title, body, href, `publish` boolean, optional slug | `{ id, slug }`. the slug is cleaned as in `GET /api/news`, taken from the title when it is empty, `news` when that is empty too, and gets `-2`, `-3`… when it matches a stored slug or a stored slug's cleaned form. the admin form has no slug field and sends the title's |
-| PATCH | `/api/news/:id` | those fields | the row |
+| GET | `/api/news` | | drafts and published, each with its `images` |
+| POST | `/api/news-images` | the bytes of one picture, 10 MB at most | 201 `{ id, width, height }`. re-encoded and checked like a picture of a board post, same types and limits. 422 `image_refused` when the check says no, 60 in 10 minutes per admin. in no news yet |
+| GET | `/api/news-images/:id` | | the stored picture, for the editor, in any state |
+| POST | `/api/news` | title, body, href, `publish` boolean, optional slug, optional `images` | `{ id, slug }`. the slug is cleaned as in `GET /api/news`, taken from the title when it is empty, `news` when that is empty too, and gets `-2`, `-3`… when it matches a stored slug or a stored slug's cleaned form. the admin form has no slug field and sends the title's |
+| PATCH | `/api/news/:id` | those fields | the row. `images` is the whole list of picture ids in order, 10 at most: one left out is removed, and without the field the pictures stay as they are. 409 `image_missing` for an id that is no news picture, 409 `image_used` for one of another news |
 | DELETE | `/api/news/:id` | | deletes the news row. news is not a user |
 
 There is no endpoint for a poster to delete their own post or thread.

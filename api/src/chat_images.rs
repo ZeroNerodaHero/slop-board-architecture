@@ -499,7 +499,7 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
 }
 
 pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mime: &str) -> Result<(), ApiError> {
-    let posted: Option<String> = sqlx::query_scalar("SELECT posted_kind FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await?.flatten();
+    let open: Option<bool> = sqlx::query_scalar("SELECT COALESCE(posted_kind = 'public', false) OR EXISTS (SELECT 1 FROM site_news_images WHERE image_id = id) FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await?;
     let videos: Vec<(Uuid, String, Option<String>)> =
         sqlx::query_as("SELECT id, mime, posted_kind FROM chat_videos WHERE poster = $1").bind(id).fetch_all(&s.db).await?;
     for (video, video_mime, video_posted) in videos {
@@ -512,7 +512,7 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
     if let Err(e) = delete_stored(&s.s3, id, mime).await {
         log::warn!("{}: take down chat picture {id}: marked removed but the object stays: {e}", me.name);
     }
-    if posted.as_deref() == Some("public") {
+    if open == Some(true) {
         media::purge(Kind::Image, id);
     }
     Ok(())
@@ -538,7 +538,7 @@ pub(crate) type Sizes = BTreeMap<String, [u32; 2]>;
 
 const SIZES_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn stored_size((w, h): (u32, u32)) -> Option<(i32, i32)> {
+pub(crate) fn stored_size((w, h): (u32, u32)) -> Option<(i32, i32)> {
     let w = i32::try_from(w).ok().filter(|w| *w > 0)?;
     let h = i32::try_from(h).ok().filter(|h| *h > 0)?;
     Some((w, h))

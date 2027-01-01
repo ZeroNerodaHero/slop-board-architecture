@@ -21,6 +21,13 @@ function settle<K>(draft: readonly K[], keys: readonly K[]): K[] {
 interface Box {
   top: number;
   bottom: number;
+  left: number;
+  right: number;
+}
+
+export function nearestBox(boxes: readonly Box[], x: number, y: number): number {
+  const far = boxes.map((box) => Math.hypot((box.left + box.right) / 2 - x, (box.top + box.bottom) / 2 - y));
+  return far.indexOf(Math.min(...far));
 }
 
 interface Grab<K> {
@@ -28,11 +35,12 @@ interface Grab<K> {
   start: K[];
   now: K[];
   pointerId: number | null;
+  x: number;
   y: number;
   boxes: Map<K, Box>;
 }
 
-export function useReorder<K extends string>({ keys, name, onMove }: { keys: readonly K[]; name: (key: K) => string; onMove: (key: K, to: number) => void }) {
+export function useReorder<K extends string>({ keys, name, onMove, wraps = false }: { keys: readonly K[]; name: (key: K) => string; onMove: (key: K, to: number) => void; wraps?: boolean }) {
   const [draft, setDraft] = useState<K[] | null>(null);
   const [held, setHeld] = useState<K | null>(null);
   const [byPointer, setByPointer] = useState(false);
@@ -102,8 +110,8 @@ export function useReorder<K extends string>({ keys, name, onMove }: { keys: rea
     };
   }, [byPointer]);
 
-  const pickUp = (key: K, pointer: { id: number; y: number; boxes: Map<K, Box> } | null) => {
-    grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, y: pointer?.y ?? 0, boxes: pointer?.boxes ?? new Map() };
+  const pickUp = (key: K, pointer: { id: number; x: number; y: number; boxes: Map<K, Box> } | null) => {
+    grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, x: pointer?.x ?? 0, y: pointer?.y ?? 0, boxes: pointer?.boxes ?? new Map() };
     setHeld(key);
     setByPointer(!!pointer);
     setMessage(`picked up ${place(key, order)}`);
@@ -116,7 +124,7 @@ export function useReorder<K extends string>({ keys, name, onMove }: { keys: rea
     const boxes = new Map<K, Box>();
     for (const row of Array.from(el.querySelectorAll<HTMLElement>(':scope > [data-reorder-item]'))) {
       const r = row.getBoundingClientRect();
-      boxes.set(row.dataset.reorderItem as K, { top: r.top, bottom: r.bottom });
+      boxes.set(row.dataset.reorderItem as K, { top: r.top, bottom: r.bottom, left: r.left, right: r.right });
     }
     if (!boxes.has(key)) return;
     try {
@@ -124,7 +132,7 @@ export function useReorder<K extends string>({ keys, name, onMove }: { keys: rea
     } catch {
       return;
     }
-    pickUp(key, { id: e.pointerId, y: e.clientY, boxes });
+    pickUp(key, { id: e.pointerId, x: e.clientX, y: e.clientY, boxes });
   };
 
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
@@ -132,6 +140,11 @@ export function useReorder<K extends string>({ keys, name, onMove }: { keys: rea
     if (!g || e.pointerId !== g.pointerId) return;
     const own = g.boxes.get(g.key);
     if (!own) return;
+    if (wraps) {
+      const boxes = g.start.flatMap((key) => g.boxes.get(key) ?? []);
+      step(g, movedTo(g.start, g.key, nearestBox(boxes, (own.left + own.right) / 2 + e.clientX - g.x, (own.top + own.bottom) / 2 + e.clientY - g.y)));
+      return;
+    }
     const mid = (own.top + own.bottom) / 2 + e.clientY - g.y;
     const from = g.start.indexOf(g.key);
     let to = from;
@@ -159,9 +172,10 @@ export function useReorder<K extends string>({ keys, name, onMove }: { keys: rea
       return;
     }
     if (!g || g.pointerId !== null || g.key !== key) return;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    const by = e.key === 'ArrowUp' || (wraps && e.key === 'ArrowLeft') ? -1 : e.key === 'ArrowDown' || (wraps && e.key === 'ArrowRight') ? 1 : 0;
+    if (by) {
       e.preventDefault();
-      const to = g.now.indexOf(key) + (e.key === 'ArrowUp' ? -1 : 1);
+      const to = g.now.indexOf(key) + by;
       if (to < 0 || to >= g.now.length) return;
       refocus.current = key;
       step(g, movedTo(g.now, key, to));
@@ -198,6 +212,7 @@ export function useReorder<K extends string>({ keys, name, onMove }: { keys: rea
     handle: (key: K) => ({
       label: name(key),
       held: held === key,
+      wraps,
       handleRef: (el: HTMLButtonElement | null) => {
         if (el) handles.current.set(key, el);
         else handles.current.delete(key);
@@ -218,6 +233,8 @@ export function DragHandle({
   id,
   label,
   held,
+  wraps = false,
+  className,
   handleRef,
   onPointerDown,
   onKeyDown,
@@ -226,6 +243,8 @@ export function DragHandle({
   id?: string;
   label: string;
   held: boolean;
+  wraps?: boolean;
+  className?: string;
   handleRef: (el: HTMLButtonElement | null) => void;
   onPointerDown: (e: PointerEvent<HTMLButtonElement>) => void;
   onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
@@ -240,13 +259,14 @@ export function DragHandle({
         aria-label={`move ${label}`}
         aria-roledescription="drag handle"
         aria-pressed={held || undefined}
-        aria-keyshortcuts="Space ArrowUp ArrowDown Escape"
+        aria-keyshortcuts={wraps ? 'Space ArrowLeft ArrowRight Escape' : 'Space ArrowUp ArrowDown Escape'}
         onPointerDown={onPointerDown}
         onKeyDown={onKeyDown}
         onBlur={onBlur}
         className={cn(
           'flex shrink-0 touch-none select-none items-center justify-center rounded-control border border-transparent p-0.5 text-textTertiary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-9',
-          held ? 'cursor-grabbing border-primaryBlue text-primaryBlue' : 'cursor-grab active:cursor-grabbing'
+          held ? 'cursor-grabbing border-primaryBlue text-primaryBlue' : 'cursor-grab active:cursor-grabbing',
+          className
         )}
       >
         <RiDraggable aria-hidden size={16} />

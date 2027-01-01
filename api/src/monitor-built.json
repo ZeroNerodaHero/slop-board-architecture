@@ -413,6 +413,26 @@
       ]
     },
     {
+      "id": "news-pictures",
+      "group": "home",
+      "name": "pictures in news",
+      "what": "A news post can have up to 10 pictures under its text.",
+      "where": "the news page",
+      "link": "https://nodentity.xyz/news",
+      "date": "2026-12-31",
+      "pr": 2998,
+      "how": [
+        "Two pictures stand beside each other, and an odd last one stands alone below.",
+        "Press one to see it large, then use the arrows or swipe to the next.",
+        "The preview on the home page shows them small under the words."
+      ],
+      "also": [
+        "news images",
+        "news gallery",
+        "photos in news"
+      ]
+    },
+    {
       "id": "pages-show-at-once",
       "group": "home",
       "name": "pages show at once",
@@ -5654,13 +5674,14 @@
       "how": [
         "You write in markdown and see it as it will look on the site.",
         "You can edit, delete, publish or keep it as a draft.",
-        "A title is needed.",
+        "Press the plus, drop or paste to add up to 10 images, and drag them into order.",
         "Editing news that someone else deleted tells you so."
       ],
       "also": [
         "write news",
         "site news",
         "markdown",
+        "news images",
         "announcement",
         "draft"
       ]
