@@ -13,8 +13,6 @@ interface Out {
   queued?: boolean;
   cut?: AbortSignal;
   isShown?: () => boolean;
-  shows?: () => boolean;
-  ended?: boolean;
   lost?: boolean;
 }
 
@@ -38,7 +36,7 @@ const keysOf = (at: string[]) => {
   return (field: string) => JSON.stringify([account, ...at, field]);
 };
 
-const isLanded = ({ isShown, shows, ended }: Out): boolean => isShown?.() === true || (ended === true && shows?.() === true);
+const isLanded = ({ isShown }: Out): boolean => isShown?.() === true;
 
 function noted(key: string, one: Out): void {
   const of: Saves = saves.get(key) ?? { stored: 0, out: new Set(), last: new Map(), mayLand: new Map(), unknown: new Set(), unanswered: new Map() };
@@ -51,7 +49,6 @@ function noted(key: string, one: Out): void {
   }
   void one.ends.then((end) => {
     of.out.delete(one);
-    one.ended = true;
     if (end === 'stored' && one.n > of.stored) of.words = one.value;
     if (end === 'stored' || (end === 'not known' && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
     else if (end === 'not known' && one.isShown) of.unanswered.set(one.n, one.isShown);
@@ -74,7 +71,7 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
         return surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known';
       }
     );
-    const one: Out = { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field), shows: () => isShown(field) };
+    const one: Out = { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field) };
     noted(keyOf(field), one);
   }
 }
