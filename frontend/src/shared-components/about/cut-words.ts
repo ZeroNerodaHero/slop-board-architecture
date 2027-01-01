@@ -2,7 +2,7 @@ import { cloneElement, createContext, createElement, Fragment, isValidElement, t
 
 import { onFontArrives } from '@/infra/font-arrivals';
 
-const LETTERS = '\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}\\p{Script=Armenian}';
+export const LETTERS = '\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}\\p{Script=Armenian}';
 const RUN = new RegExp(`[${LETTERS}][${LETTERS}\\p{M}]+|[-<>]{2,}`, 'gu');
 const PAIR = new RegExp(`(?=([${LETTERS}]{2}|[-<>]{2}))`, 'gu');
 const TAGS = /<[^>]*>/g;

@@ -92,6 +92,18 @@ test('lines that are alike are measured once, and written again they are not mea
   assert.deepEqual(measured, ['fluff']);
 });
 
+test('a long line asks few places after one more letter', () => {
+  const words = Array.from({ length: 1000 }, () => 'otterpuff');
+  open(words.join(' '));
+  const known: Known = new Map();
+  breaks('otterpuff');
+  look(known);
+  box().children[0]!.replaceChildren(document.createTextNode(`${words.join(' ')}s`) as never);
+  breaks('otterpuff');
+  assert.equal(look(known), `#box>:nth-child(1)${APART}`);
+  assert.ok(measured.length < 20, `${measured.length} places asked`);
+});
+
 test('the places of the words are found in one pass over the texts', () => {
   let read = 0;
   const texts = Array.from({ length: 400 }, () => ({

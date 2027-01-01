@@ -310,6 +310,72 @@ const CASES = {
     }
     same(wrong, [], 'lines over the edge');
   },
+  'computer only: a key in a long text asks few places, with marks and accents too': async (at) => {
+    const { tab } = at;
+    place(at, [{ md: Array.from({ length: 60 }, (_, i) => `${JOINED}. moss${i}, ötter${FLYING} fine${i}`).join(' '), w: 1, h: 40 }]);
+    await sized(at, 100);
+    await at.edit();
+    await openBox(tab, 'cut0');
+    await caretAt(tab, (await text(tab)).length);
+    await tab.keyboard.type('a');
+    await wait(300);
+    await tab.evaluate(() => {
+      window.asked = 0;
+      const { getClientRects } = Range.prototype;
+      Range.prototype.getClientRects = function () {
+        window.asked += 1;
+        return getClientRects.call(this);
+      };
+    });
+    await tab.keyboard.type('b');
+    await wait(300);
+    const asked = await tab.evaluate(() => window.asked);
+    expect(asked < 150, `${asked} places asked for one letter`);
+  },
+  'computer only: a broken word is drawn the same whatever stands before it': async (at) => {
+    const { tab } = at;
+    const word = `${JOINED}puffotterpuff`;
+    const fronts = ['', 'a ', 'moss ', 'by the sea ', `${JOINED} `, `${FLYING}. `, 'mo-ss '];
+    const ends = ['fine', 'and'];
+    const all = ends.flatMap((end) => fronts.map((front) => `${front}${word} ${end}`));
+    place(at, [
+      ...ends.map((end, i) => ({ md: `${word} ${end}`, w: 1, h: 40, col: 15 + i })),
+      ...all.map((md, i) => ({ md, w: 1, h: 40, col: 1 + i })),
+    ]);
+    await sized(at, 100);
+    await at.edit();
+    const look = (where) =>
+      tab.locator(where).first().evaluate((row) => {
+        const { wordSpacing, letterSpacing, fontVariantLigatures } = getComputedStyle(row);
+        return [wordSpacing, letterSpacing, fontVariantLigatures].join(' ');
+      });
+    const fresh = [];
+    for (const i of all.keys()) fresh.push(await look(`[data-block="cut${i + ends.length}"] .about-md p`));
+    const wrong = [];
+    for (const [e, end] of ends.entries()) {
+      await openBox(tab, `cut${e}`);
+      let before = 0;
+      for (const i of [...fronts.keys(), ...[...fronts.keys()].reverse()]) {
+        const front = fronts[i];
+        await tab.locator(BOX).evaluate((box, upTo) => {
+          const { firstChild } = box.querySelector('p');
+          getSelection().setBaseAndExtent(firstChild, 0, firstChild, upTo);
+        }, before);
+        if (front) await tab.keyboard.type(front);
+        else if (before) await tab.keyboard.press('Backspace');
+        before = front.length;
+        await wait(100);
+        same((await text(tab)).replaceAll('\u00a0', ' '), `${front}${word} ${end}`, 'the typed words');
+        const want = fresh[e * fronts.length + i];
+        for (const where of [`${BOX} p`, `[data-block="cut${e}"] .about-md p`]) {
+          const got = await look(where);
+          if (got !== want) wrong.push(`${front}… ${end}: ${got}, not ${want}`);
+        }
+      }
+      await closeBox(at);
+    }
+    same(wrong, [], 'other spacing than a block opened fresh');
+  },
   'computer only: words that do not break keep their joined letters': async (at) => {
     const { tab } = at;
     place(at, [{ md: 'an otter off the cliff\n\nfive flat fish', w: 6 }, { md: `an otter\n\n${JOINED}`, w: 2, col: 9 }]);
