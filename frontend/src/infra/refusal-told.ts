@@ -14,6 +14,7 @@ export interface PressError {
   pressed?: number;
   title?: string;
   reason?: string;
+  inForm?: boolean;
 }
 
 export interface Refusal {
@@ -103,6 +104,10 @@ const withTitle = (error: PressError, title: string): PressError => {
   return error.what === null ? { ...next, why: deleteText(next) } : next;
 };
 
+const toldInForm = (error: PressError, inForm: boolean): PressError => (error.title === undefined ? error : { ...error, inForm });
+
+export const errorLead = (error: PressError | null): string | undefined => (error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
+
 export const byChannel = (error: PressError): PressError => (error.title === undefined ? error : { ...error, why: deleteText(error) });
 
 export const readable = (words: Edges, pane: Edges): boolean => words.top >= pane.top - ROUNDING && words.bottom <= pane.bottom + ROUNDING;
@@ -176,13 +181,14 @@ export function withError(now: Told, error: PressError, open: OpenForm | null, i
 export const withErrorInForm = (now: Told, error: PressError, open: OpenForm, inSight: boolean): Told => {
   const placed = withoutDelete(inPlace(now, open), open.key);
   const at = withLaterError(placed, placed.errorInForm?.error);
-  return { ...at, errorInForm: { opening: open.opening, error, where: inSight && !at.up ? 'line' : 'notice', quiet: !inSight }, ...(at.form && { form: { ...at.form, quiet: !inSight } }) };
+  return { ...at, errorInForm: { opening: open.opening, error: toldInForm(error, true), where: inSight && !at.up ? 'line' : 'notice', quiet: !inSight }, ...(at.form && { form: { ...at.form, quiet: !inSight } }) };
 };
 
 function errorInPlace(now: Told, open: OpenForm | null): Told {
   const { errorInForm, ...rest } = now;
   if (!errorInForm || errorInForm.opening === open?.opening) return now;
-  const { error, where } = errorInForm;
+  const { where } = errorInForm;
+  const error = now.up?.errors.includes(errorInForm.error) ? errorInForm.error : toldInForm(errorInForm.error, false);
   if (error.mayLand || now.line.error) return { ...withDelete(rest, error, where), quiet: true };
   return { ...rest, quiet: true, errorAfter: channelsTold(now), line: { ...now.line, error }, where: { ...now.where, error: where } };
 }
@@ -309,7 +315,9 @@ export function withoutLanded(now: Told, phone: boolean): Told {
 }
 
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
-  lineParts(now).some(({ of = {} }) => [was, open].some((one) => one && Object.hasOwn(of, one.key))) ? { ...now, quiet: true } : now;
+  [was, open].some((one) => one && (now.line.error?.channel === one.key || lineParts(now).some(({ of = {} }) => Object.hasOwn(of, one.key)))) ? { ...now, quiet: true } : now;
+
+export const isReadError = (now: Told, error: PressError): boolean => error === now.line.error && error.channel !== undefined && channelsTold(now).some((channel) => channel !== error.channel && !now.errorAfter?.includes(channel));
 
 function placedErrors({ line: { error }, deletes = [], errorAfter = [] }: Told): readonly Omit<OpenDelete, 'where'>[] {
   if (error?.channel === undefined) return deletes;

@@ -613,3 +613,17 @@ test('two deletes refused while a notice is up stand in the next one, each with 
   const now = ['music', 'garden'].reduce((each, channel) => withError(each, refused(channel), null, false), up)
   assert.equal(noticeOf(told.withNoticeUp(noticeClosed(now, 'error', true), true), true).error?.why, 'delete #music: not allowed; delete #garden: not allowed')
 })
+
+test('a refused delete names its channel in a notice: as channel when it was told in its form, and beside another failure of a phone', () => {
+  const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', title: '#music', reason: 'not allowed', mayLand: false }
+  const open = { opening: 1, key: 'music' }
+  const inForm = told.withErrorInForm(NOTHING_TOLD, refused, open, false)
+  assert.equal(told.errorLead(noticeOf(inForm, false).error), 'channel not deleted')
+  assert.equal(told.errorLead(noticeOf(told.inPlace(told.withNoticeUp(inForm, false), null), false).error), 'channel not deleted')
+  assert.equal(told.errorLead(noticeOf(told.inPlace(inForm, null), false).error), '#music not deleted')
+  assert.equal(told.errorLead(noticeOf(told.inPlace(told.withErrorInForm(NOTHING_TOLD, refused, open, true), null), true).error), '#music not deleted')
+  assert.equal(told.errorLead(noticeOf(withError(NOTHING_TOLD, refused, null, false), false).error), '#music not deleted')
+  assert.deepEqual([told.errorLead(BROKE), told.errorLead(SONGS), told.errorLead(null)], [undefined, undefined, undefined])
+  const both = noticeOf(withError(withError(NOTHING_TOLD, refused, null, true), SONGS, null, true), true).error
+  assert.deepEqual([both?.why, told.errorLead(both)], ['delete #music: not allowed; delete #songs: no answer here', undefined])
+})

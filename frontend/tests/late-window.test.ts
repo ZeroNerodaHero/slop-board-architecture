@@ -821,7 +821,7 @@ const WORKS: [string, RegExp, () => Promise<void>][] = [
   ['not saved: broke', /\/about$/, async () => (await manage('/groups/slop', 'about'), type('group-about', 'words'), await submit('group-about'))]
 ]
 
-const lineOf = (i: number) => (i === 1 ? 'channel cooldown not saved: broke' : 'broke')
+const lineOf = (i: number) => (i === 1 ? 'channel cooldown not saved: broke' : i === 2 ? 'delete #one: broke' : 'broke')
 
 for (const [i, [words, ask, work]] of WORKS.entries()) {
   test(`manage ${i}, an error with the line out of sight comes as a notice, and the line stands`, async () => {
@@ -829,7 +829,7 @@ for (const [i, [words, ask, work]] of WORKS.entries()) {
     await work()
     scrolled = true
     await fails()
-    assert.deepEqual([inWindow(), stage.shown], [lineOf(i), [`group-manage-notice: ${words}`]])
+    assert.deepEqual([inWindow(), stage.shown, notice.lead], [lineOf(i), [`group-manage-notice: ${words}`], i === 2 ? '#one not deleted' : undefined])
     scrolled = false
     await press('manage-tab-about')
     assert.deepEqual([inManage(), stage.shown], ['', []])
@@ -20646,6 +20646,7 @@ for (const [what, answer, says7] of [
   ['gets no answer', () => says(502, { error: 'no answer here' }), 'delete #one: no answer here'],
   ['is refused', () => says(403, { error: 'not allowed' }), 'not allowed']
 ] as const) {
+  const atTop = what === 'is refused' ? 'delete #one: not allowed' : says7
   const deletesIt = async (opensAgain = true) => {
     await press('channel-delete')
     slow = /^(DELETE|PUT) /
@@ -20674,7 +20675,7 @@ for (const [what, answer, says7] of [
       await answers()
       assert.deepEqual([inFormLine(), stage.shown.length > 0], [says7, notice])
       await press('channel-cancel')
-      assert.deepEqual([has('channel-name'), inWindow()], [false, says7])
+      assert.deepEqual([has('channel-name'), inWindow()], [false, atTop])
     })
 
   test(`settings: the delete of a channel that is not open any more and that ${what} is told at the top`, async () => {
@@ -20683,7 +20684,7 @@ for (const [what, answer, says7] of [
     await press('channel-open-two')
     formLineAt = 900
     await answers()
-    assert.deepEqual([inWindow(), inFormLine(), stage.shown], [says7, '', []])
+    assert.deepEqual([inWindow(), inFormLine(), stage.shown], [atTop, '', []])
   })
 
   for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
@@ -20721,8 +20722,8 @@ for (const [what, answer, says7] of [
         waits.push(...waiting)
         const before = spansAt('group-manage-error')
         await answers()
-        assert.ok(inWindow().startsWith(`${says7}, `), inWindow())
-        assert.deepEqual(newAt('group-manage-error', before), [says7, ', '])
+        assert.equal(inWindow(), `${atTop}, #one cooldown not saved: not allowed`)
+        assert.deepEqual(newAt('group-manage-error', before), [atTop, ', '])
         assert.deepEqual([propsAt('group-manage-error')['aria-live'], stage.shown], ['polite', []])
       })
 
@@ -20749,10 +20750,10 @@ for (const [what, answer, says7] of [
       await press('channel-cancel')
       await press('channel-open-two')
       await press('channel-cooldown-30')
-      assert.equal(inWindow(), says7)
+      assert.equal(inWindow(), atTop)
       await save()
       await pass(500)
-      assert.deepEqual([inWindow(), inFormLine(), propsAt('group-manage-error')['aria-live']], [says7, '', 'off'])
+      assert.deepEqual([inWindow(), inFormLine(), propsAt('group-manage-error')['aria-live']], [atTop, '', 'off'])
     })
   }
 
@@ -20957,7 +20958,7 @@ for (const [what, answer, says7] of [
       }
       waits.push(...waiting)
       await answers()
-      assert.deepEqual([inWindow(), stage.shown], [at.startsWith('a refusal') ? `${TWO_REFUSED}; ${mayLand ? says7 : 'delete #one: not allowed'}` : says7, []])
+      assert.deepEqual([inWindow(), stage.shown], [at.startsWith('a refusal') ? `${TWO_REFUSED}; ${atTop}` : at === 'its form open' ? says7 : atTop, []])
       await press('manage-tab-roles')
       await pass(300)
       assert.deepEqual([inWindow(), stage.shown], ['', mayLand ? [`group-manage-notice: ${says7}`] : []])
@@ -21003,7 +21004,7 @@ for (const [what, answer, says7] of [
       await answers()
       if (open !== 'its form open') await press('channel-cancel')
       if (open === 'the form of another channel open') await press('channel-open-two')
-      assert.equal(inWindow(), says7)
+      assert.equal(inWindow() || inFormLine(), open === 'its form open' ? says7 : atTop)
       room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
       heard({ what: 'seers' })
       await pass(500)
@@ -23421,7 +23422,7 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
 
   test(`settings: a refused delete that is at the top first names its channel once another channel is refused, saved by ${by}`, async () => {
     await endsDelete(await waitsForDelete(), DELETE_REFUSED)
-    assert.equal(inWindow(), 'not allowed')
+    assert.equal(inWindow(), 'delete #one: not allowed')
     await refusesCooldown('two')
     assert.equal(inManage(), `delete #one: not allowed; #two ${COOLDOWN_LINE}`)
   })
@@ -23556,6 +23557,80 @@ for (const by of ['the button', 'the keys'])
     await answerAll()
     await pass(600)
     assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['one/roles ["red"]'], by === 'the keys', ''])
+})
+
+const errorSpan = () => (propsAt('group-manage-error').children as unknown as Span[]).find(({ key }) => key === 'error one')!.props as { 'aria-live'?: string; children: unknown }
+
+for (const own of [false, true])
+  test(`settings: a refusal of another channel that comes straight to the top is the only thing spoken beside a refused delete that is there, ${own ? 'the form of the deleted channel open' : 'no form open'}`, async () => {
+    const deleted = await waitsForDelete()
+    await press('channel-open-two')
+    await savedLate(picksCooldown(30))
+    await press('channel-cancel')
+    const waiting = waits.splice(0)
+    slow = null
+    await endsDelete(deleted, DELETE_REFUSED, 500)
+    if (own) await press('channel-open-one')
+    assert.deepEqual([inWindow(), errorSpan()['aria-live'], propsAt('group-manage-error')['aria-live']], [own ? 'not allowed' : 'delete #one: not allowed', undefined, own ? 'off' : 'polite'])
+    waits.push(...waiting)
+    const before = spansAt('group-manage-error').filter((one) => !one.startsWith('error '))
+    await letsGo(COOLDOWN_REFUSED)
+    await answerAll()
+    assert.equal(inManage(), `delete #one: not allowed; #two ${COOLDOWN_LINE}`)
+    assert.deepEqual(newAt('group-manage-error', before), ['delete #one: not allowed', '; ', `#two ${COOLDOWN_LINE}`])
+    assert.deepEqual([errorSpan()['aria-live'], propsAt('group-manage-error')['aria-live']], ['off', 'polite'])
+  })
+
+test('settings: a refused delete at the top names its channel when its form is closed, and that is not spoken', async () => {
+  await endsDelete(await waitsForDelete(), DELETE_REFUSED)
+  assert.deepEqual([inWindow(), propsAt('group-manage-error')['aria-live']], ['delete #one: not allowed', 'polite'])
+  await press('channel-open-one')
+  assert.deepEqual([inWindow(), propsAt('group-manage-error')['aria-live']], ['not allowed', 'off'])
+  await press('channel-cancel')
+  assert.deepEqual([inWindow(), propsAt('group-manage-error')['aria-live']], ['delete #one: not allowed', 'off'])
+})
+
+for (const own of [false, true])
+  test(`settings: the notice of a refused delete names ${own ? 'the open channel as channel' : 'its channel'}, and keeps its words when the channel is renamed`, async () => {
+    const waiting = await waitsForDelete()
+    if (own) {
+      await press('channel-open-one')
+      formLineAt = 900
+    } else scrolled = true
+    await endsDelete(waiting, DELETE_REFUSED)
+    const up = () => [stage.shown.slice(), notice.lead]
+    const said7 = [['group-manage-notice: not deleted: not allowed'], own ? 'channel not deleted' : '#one not deleted']
+    assert.deepEqual(up(), said7)
+    await renamedTo('theirs')
+    assert.deepEqual(up(), said7)
+    if (has('channel-cancel')) await press('channel-cancel')
+    assert.deepEqual([up(), inWindow()], [said7, 'delete #theirs: not allowed'])
+  })
+
+for (const [what, why, ends] of [
+  ['is broken off', 'no answer here', async ([deleted]: typeof waits) => {
+    lost = [/^DELETE /, NO_DELETE_ANSWER]
+    deleted!.go()
+    await pass(3000)
+    lost = null
+  }],
+  ['is never answered', 'no answer', async () => pass(21_000)]
+] as [string, string, (waiting: typeof waits) => Promise<void>][])
+  test(`settings: a delete that ${what} and that the group shows was not done names its channel once, at the top, in its notice and beside another refusal`, async () => {
+    const waiting = await waitsForDelete()
+    scrolled = true
+    await ends(waiting)
+    assert.deepEqual([inWindow(), stage.shown.slice(), notice.lead], [`delete #one: ${why}`, [`group-manage-notice: not deleted: ${why}`], '#one not deleted'])
+    await closeNotice()
+    scrolled = false
+    await press('channel-open-two')
+    await picksCooldown(30)()
+    lost = COOLDOWN_REFUSED
+    await submit('channel-name')
+    await pass(500)
+    lost = null
+    await press('channel-cancel')
+    assert.equal(inManage(), `delete #one: ${why}; #two ${COOLDOWN_LINE}`)
   })
 
 for (const how of ['in turn', 'at once'])

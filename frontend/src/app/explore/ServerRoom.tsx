@@ -129,7 +129,9 @@ import { store } from '@/infra/store';
 import {
   closeTold,
   byChannel,
+  errorLead,
   errorText,
+  isReadError,
   frontAtom,
   groupPageUp,
   inPlace,
@@ -169,7 +171,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone } from '@/infra/unsaved';
 import { inTurn, pressedNow } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -2286,8 +2288,8 @@ function saidOf(one: PressError | Unsaved, alone = false): { key: string; text: 
   return { key: `part ${keysOf(one).join(' ')}`, text: what ? `${what} ${text}` : text };
 }
 
-const drawn = (said: readonly { key: string; text: string; parts: string }[]) =>
-  said.flatMap(({ key, text, parts }) => [...(parts ? [<span key={`before ${key}`}>{parts}</span>] : []), <span key={key}>{text}</span>]);
+const drawn = (said: readonly { key: string; text: string; parts: string; isRead?: boolean }[]) =>
+  said.flatMap(({ key, text, parts, isRead }) => [...(parts ? [<span key={`before ${key}`}>{parts}</span>] : []), <span key={key} aria-live={isRead ? 'off' : undefined}>{text}</span>]);
 
 const FORM_LINE = 'flow-root text-sm text-decrease before:invisible before:float-left before:-mr-[100%] before:w-full before:content-[attr(data-room)]';
 
@@ -2408,7 +2410,7 @@ function ManageDialog({
   const units = lineUnits(shown);
   const isAlone = units.length === 1 && units[0]?.error === null && units[0].parts.length === 1;
   const lineSaid = units.flatMap(({ error, parts }, unit) =>
-    [...(error ? [saidOf(units.length > 1 ? byChannel(error) : error)] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
+    [...(error ? [{ ...saidOf(units.length > 1 || error.channel !== openForm?.key ? byChannel(error) : error), isRead: isReadError(shown, error) }] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
   );
   const formSaid = [shown.errorInForm?.error, shown.form?.unsaved].flatMap((one) => (one ? [saidOf(one, true)] : [])).map((said, i) => ({ ...said, parts: i > 0 ? ', ' : '' }));
   const hasFormText = formSaid.length > 0;
@@ -2444,7 +2446,7 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, title, reason: err instanceof Unknown ? err.why : messageOf(err), mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, title, reason: whyAlone(err), mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
@@ -2611,7 +2613,7 @@ function ManageDialog({
           </div>
         )}
       </div>
-      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
+      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} lead={errorLead(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
       {!notice.error && <TextNotice key={`unsaved ${told.turn ?? 0}`} id={noticeId} text={inNotice.text} what={inNotice.what} onGone={goneOf('unsaved')} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm
