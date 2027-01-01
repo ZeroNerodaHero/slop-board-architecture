@@ -3374,6 +3374,33 @@ for (const by of ['the keys', 'the button']) {
       })
 }
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const gone of ['with the power', 'while the power is gone'])
+    for (const beside of ['nothing', 'a name', 'a cooldown', 'a second name while the first is out'])
+      test(`a waiting role deleted ${gone} is told as no such role and not sent once the power is back, saved with ${beside} by ${by}`, async () => {
+        await roleWaits()
+        if (gone === 'while the power is gone') await mayOrder(false)
+        await roleDeleted('blue')
+        await mayOrder(true)
+        const isSecond = beside.startsWith('a second')
+        if (isSecond) {
+          slow = /^PUT /
+          type('channel-name', 'early')
+          await saveKey()
+        }
+        if (isSecond || beside === 'a name') type('channel-name', 'news')
+        if (beside === 'a cooldown') await press('channel-cooldown-15')
+        await save()
+        for (let n = 0; n < 4; n += 1) await answerAll()
+        await pass(1000)
+        const sent = { [beside]: ['one "early"', 'early "news"'], nothing: [], 'a name': ['one "news"'], 'a cooldown': ['one/cooldown 15'] }[beside]
+        const isClosed = isSecond && by === 'the button'
+        assert.deepEqual([puts, has('channel-name'), inWindow()], [sent, !isClosed, `${isClosed ? '#news' : 'channel'} visibility not saved: no such role`])
+        if (!isClosed) assert.deepEqual([lit('role-red', 'role-green'), keys.save!.dirty], [[false, true], false])
+      })
+}
+
 const LOST_REPEATS = [
   ['a role put in the place of the one she left', { roles: ['blue', 'red'] }, 2, 'blue', 'green'],
   ['a role beside hers in a hidden channel', { hidden: true }, 3, 'red', 'blue']
