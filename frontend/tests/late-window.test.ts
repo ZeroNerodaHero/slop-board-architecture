@@ -12097,6 +12097,17 @@ test('settings closed, the page is opened and left again with the old name while
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#songs cooldown'])
 })
 
+test('settings closed, a channel is renamed and renamed back while the read before a waiting cooldown is out, and the page was open after both: the refused cooldown does not take the older number of that read', async () => {
+  const reads = await waitingRead()
+  room = oneIs('one', 9)
+  await move('/groups/slop')
+  await pass(500)
+  await move('/home')
+  await readAnswers(reads, 'songs', 8)
+  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#one cooldown'])
+})
+
 test('a read that began while a channel was followed before does not name it once it is followed again', async () => {
   await arrive('/groups/slop')
   const before = followChannelName('slop', 'one', 'one')

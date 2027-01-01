@@ -489,7 +489,8 @@ export function hearChannelName(server: string, channel: string, name: string, s
   const heard = namesHeard.get(channelKey(server, channel));
   if (!heard) return;
   const isLater = (seq ?? 0) >= (heard.seq ?? 0);
-  const isNewest = timesBeforeRead === undefined ? isLater : heard.times === timesBeforeRead || (seq !== undefined && heard.isCounted && isLater);
+  const areCounted = seq !== undefined && heard.isCounted;
+  const isNewest = timesBeforeRead === undefined || areCounted ? isLater : heard.times === timesBeforeRead;
   if (isNewest) noteName(heard, name, seq);
 }
 
