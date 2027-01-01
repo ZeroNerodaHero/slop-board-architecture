@@ -16665,12 +16665,16 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         assert.deepEqual([parts.slice(n), keptNow(), inWindow().replace(/^#\w+ /, 'channel ')], then === 'adds blue' ? [[{ add: ['blue'], remove: [] }], ['blue'], ''] : [[], [], 'channel visibility not saved: not allowed'])
       })
 
+const numberedAt = (save_seq: number) => {
+  room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
+}
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
   for (const mirror of [false, true])
     for (const mode of ['goes next', 'is sent at once with it', 'is sent at once with it as the page is left'] as const)
       test(`settings: the form opened again learns that a list saved before cancel is stored while its own name, which ${mode}, is still out, and its next save does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since, saved by ${by}`, async () => {
         storing = true
         withThree(mirror ? { roles: ['red', 'blue'] } : {})
+        numberedAt(7)
         await openOne()
         slow = /^PUT /
         await press(mirror ? 'channel-role-blue' : 'channel-role-red')
@@ -16690,12 +16694,13 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await goAll(waits.splice(0, 1), 300)
         assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['one'])
         await press('channel-role-green')
-        await save()
+        numberedAt(9)
         await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+        await save()
         const n = parts.length
         await answeredInOrder()
         await pass(1500)
-        assert.deepEqual([parts.slice(n), inWindow()], [[{ add: ['green'], remove: [] }], ''])
+        assert.deepEqual([parts.slice(n), (turns as { seen?: number }[]).at(-1)?.seen, inWindow()], [[{ add: ['green'], remove: [] }], 9, ''])
       })
 
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
@@ -16756,6 +16761,7 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       test(`settings: the form opened again learns that a list saved before cancel is stored, also when she ticked a role before the answer and her own name, which ${mode}, is still out, and its next save does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since, saved by ${by}`, async () => {
         storing = true
         withThree(mirror ? { roles: ['red', 'blue'] } : {})
+        numberedAt(7)
         await openOne()
         slow = /^PUT /
         await press(mirror ? 'channel-role-blue' : 'channel-role-red')
@@ -16775,12 +16781,13 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await press('channel-role-green')
         await goAll(waits.splice(0, 1), 300)
         assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['one'])
-        await save()
+        numberedAt(9)
         await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+        await save()
         const n = parts.length
         await answeredInOrder()
         await pass(1500)
-        assert.deepEqual([parts.slice(n), inWindow()], [[{ add: ['green'], remove: [] }], ''])
+        assert.deepEqual([parts.slice(n), (turns as { seen?: number }[]).at(-1)?.seen, inWindow()], [[{ add: ['green'], remove: [] }], 9, ''])
       })
 
 const OUT_OF_RANGE = 'cooldown: 0 to 120 seconds'
