@@ -147,7 +147,7 @@ const look = (page) =>
           return [id, { mark: dotted ? dot.backgroundColor : own.borderBottomColor, dotted, fill: own.backgroundColor, ink: own.color }];
         })
       ),
-      picked: [...document.querySelectorAll('[role=tab][aria-selected=true]')].map((one) => one.id).join(' '),
+      picked: [...document.querySelectorAll('[aria-label=threads] [role=tab][aria-selected=true]')].map((one) => one.id).join(' '),
       groups: box(get('#home-groups')),
       none: get('#home-favorites-none, #home-recent-none')?.textContent ?? null,
       empty: list?.querySelectorAll('[data-empty]').length ?? 0,
