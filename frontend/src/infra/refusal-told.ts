@@ -87,7 +87,8 @@ function without(unsaved: Unsaved | null, { whats, whys }: Unsaved): Unsaved | n
   if (!unsaved || !whys.every((why) => unsaved.whys.includes(why))) return unsaved;
   const stays = <T,>(all: readonly T[]): T[] => all.filter((_, i) => !whats.includes(unsaved.whats[i] ?? ''));
   const { named, each } = unsaved;
-  const left = { ...unsaved, whats: stays(unsaved.whats), whys: unsaved.whys.filter((why) => !whys.includes(why)), alone: false, ...(named && { named: stays(named) }), ...(each && { each: stays(each) }) };
+  const own = each && stays(each);
+  const left = { ...unsaved, whats: stays(unsaved.whats), whys: unsaved.whys.filter((why) => !whys.includes(why) || own?.includes(why)), alone: false, ...(named && { named: stays(named) }), ...(own && { each: own }) };
   return left.whats.length > 0 && left.whys.length > 0 ? left : null;
 }
 
