@@ -51,7 +51,7 @@ function noted(key: string, one: Out): void {
   }
   void one.ends.then((end) => {
     of.out.delete(one);
-    if (end === 'stored' && one.n > of.stored) {
+    if (end === 'stored' && one.n >= of.stored) {
       of.words = one.value;
       of.arriving = { value: one.value, isShown: one.isHere };
     }

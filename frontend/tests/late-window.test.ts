@@ -10339,6 +10339,33 @@ for (const leaves of [false, true])
       assert.deepEqual(windowSent().map(({ name }) => name), ['one'])
       assert.ok(puts.some((put) => put.endsWith('/cooldown 30')))
     })
+test('settings: a rename that is out stays a reason when the older save of the shown name was found stored by a look at the group', async () => {
+  await nameLate()
+  await pressAgain('name', 'second')
+  await shutOne(SHUT.edit)
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  await nameAndSave('news')
+  const [first, second, third] = waits.splice(0)
+  slow = null
+  lost = [PUT_ONE, () => says(502, { error: 'no answer here' })]
+  third!.go()
+  await pass(12_000)
+  room = ofOne({ name: 'news', uid: 'one' })
+  first!.go()
+  await pass(12_000)
+  lost = null
+  assert.equal(propsAt('channel-name').value, 'news')
+  assert.equal(keys.save!.dirty, true)
+  windowSent()
+  await nameAndSave('news')
+  await pass(1000)
+  assert.deepEqual(windowSent().map(({ name }) => name), ['news'])
+  second!.go()
+  await pass(1000)
+})
 
 const ONE_UNREAD = /^(PUT .*\/channels\/one|GET .*\/groups\/slop)$/
 const windowAgain = async (name: string, byKey: boolean) => {
