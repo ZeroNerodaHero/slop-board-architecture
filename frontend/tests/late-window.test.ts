@@ -21853,11 +21853,97 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
 
   test(`settings: a role another owner took off after the page had it is not sent by the save of a role picked beside it before that, saved by ${by}`, async () => {
     await redLandedAndOff(false, () => press('channel-role-blue'))
+    assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
     await save()
     parts.length = 0
     await letsGo(null)
     await answerAll()
     assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+  })
+
+  const ENDS: [string, (() => Promise<void>) | null, string][] = [
+    ['is stored', () => letsGo(null), ''],
+    ['gets no answer', async () => {
+      await letsGo(BREAKS)
+      await letsGo(BREAKS)
+    }, 'channel visibility not saved: could not reach the server'],
+    ['is still out', null, '']
+  ]
+  for (const [ends, end, told] of ENDS) {
+    test(`settings: a role another owner took off goes dark at once beside the role she picked in the form opened again, and only her pick is sent, when her first save ${ends}, saved by ${by}`, async () => {
+      await redLandedAndOff(false, () => press('channel-role-blue'))
+      assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
+      await end?.()
+      assert.deepEqual([lit('role-red', 'role-blue'), inWindow()], [[false, true], told])
+      await save()
+      await answerAll()
+      assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+      if (has('channel-name')) assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
+    })
+
+    test(`settings: a role she pressed off and on beside her pick in the form opened again stays lit when another owner takes it off, and is sent, when her first save ${ends}, saved by ${by}`, async () => {
+      await redLandedAndOff(false, async () => {
+        await press('channel-role-blue')
+        await press('channel-role-red')
+        await press('channel-role-red')
+      })
+      assert.deepEqual(lit('role-red', 'role-blue'), [true, true])
+      await end?.()
+      await save()
+      await answerAll()
+      assert.deepEqual([[...(parts.at(-1)?.add ?? [])].sort(), parts.at(-1)?.remove], [['blue', 'red'], []])
+      if (has('channel-name')) assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, true, true])
+    })
+  }
+
+  const redAndGreen = async () => {
+    withGreen()
+    await elsewhere({ roles: ['green'] })
+    await openOne()
+    await picksRole()
+    slow = /^PUT /
+    await save()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await press('channel-role-green')
+    await elsewhere({ roles: ['green', 'red'] })
+    await elsewhere({ roles: ['green'] })
+  }
+  test(`settings: a role another owner took off that was the only one left lit leaves nothing lit, not everyone, and the save asks, saved by ${by}`, async () => {
+    await redAndGreen()
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), [false, false, false, false])
+    await letsGo(null)
+    const sent = puts.length
+    await save()
+    await answerAll()
+    assert.deepEqual([puts.length, inWindow()], [sent, 'channel visibility not saved: pick everyone or a role'])
+  })
+
+  test(`settings: the role she took off goes out with her next pick when another owner took off the only other one left lit, saved by ${by}`, async () => {
+    await redAndGreen()
+    await press('channel-role-blue')
+    await letsGo(null)
+    await save()
+    await answerAll()
+    assert.deepEqual(parts.at(-1), { add: ['blue'], remove: ['green'] })
+    if (has('channel-name')) assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), [false, false, true, false])
+  })
+
+  test(`settings: a role another owner took off stays lit beside her pick while a later save of hers still sends it, saved by ${by}`, async () => {
+    withGreen()
+    await openOne()
+    await picksRole()
+    slow = /^PUT /
+    await save()
+    for (const role of ['blue', 'green']) {
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press(`channel-role-${role}`)
+      if (role === 'blue') await save()
+    }
+    await elsewhere({ roles: ['red'] })
+    await elsewhere({ roles: [] })
+    assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, true, true])
   })
 }
 
