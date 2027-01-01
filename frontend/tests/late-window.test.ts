@@ -16410,9 +16410,11 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await goAll(waits.splice(0, 1), 300)
         lost = null
         assert.deepEqual(waits.map(({ ask }) => ask.split('/').at(-1)), ['one'])
+        assert.equal(inWindow(), isCarried ? `channel cooldown not saved: ${OUT_OF_RANGE}` : '')
         await press('channel-cancel')
+        assert.equal(inWindow(), isCarried ? `#one cooldown not saved: ${OUT_OF_RANGE}` : '')
         await press('channel-open-one')
-        assert.deepEqual(lit('cooldown-0', 'cooldown-300'), [false, true])
+        assert.deepEqual([lit('cooldown-0', 'cooldown-300'), inWindow()], [[false, true], `channel cooldown not saved: ${OUT_OF_RANGE}`])
         await answeredInOrder()
         await pass(1500)
         assert.deepEqual([lit('cooldown-0', 'cooldown-300'), keys.save!.dirty, inWindow()], [[false, true], true, `channel cooldown not saved: ${OUT_OF_RANGE}`])
@@ -16422,6 +16424,31 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         await pass(1000)
         assert.deepEqual([puts.slice(n), inWindow(), has('channel-name')], [[`news/cooldown ${then === 'picks another one' ? 60 : 300}`], '', by === 'the keys'])
       })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const end of ['does not come again when the name is stored', 'comes again only with that of the name when it is refused'] as const)
+    test(`settings: the reason of a cooldown out of range that she closed in its notice while the name was out ${end}, saved by ${by}`, async () => {
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-300')
+      type('channel-name', 'news')
+      await save()
+      lost = [/cooldown$/, () => says(400, { error: OUT_OF_RANGE })]
+      await goAll(waits.splice(0, 1), 300)
+      lost = null
+      await press('channel-cancel')
+      scrolled = true
+      formLineAt = 900
+      await press('channel-open-one')
+      assert.deepEqual(stage.shown, [`group-manage-notice: not saved: ${OUT_OF_RANGE}`])
+      closeNotice()
+      assert.deepEqual(stage.shown, [])
+      if (end.endsWith('refused')) lost = [/one$/, () => says(409, { error: 'name taken' })]
+      await answeredInOrder()
+      lost = null
+      await pass(1500)
+      assert.deepEqual([stage.shown, inWindow()], end.endsWith('stored') ? [[], `channel cooldown not saved: ${OUT_OF_RANGE}`] : [[`group-manage-notice: not saved: ${OUT_OF_RANGE}, name taken`], `channel cooldown and name not saved: ${OUT_OF_RANGE}, name taken`])
+    })
 
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
   for (const mode of ['in turn', 'at once'] as const)
