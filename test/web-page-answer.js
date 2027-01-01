@@ -23,6 +23,10 @@ const perms = { appearance: true, roles: true, channels: true, kick: true, ban: 
 const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [member('ann', true), member('pal1', false)], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 const LINK = { code: 'abc', url: '/join/abc', created_by: 'ann', created_at: 1, uses: 0, max_uses: null, expires_at: null, auto_approve: false, revoked: false };
 const SEALED = { ...room, public: false, shield: { id: 's1', epoch: 1, rotate_since: null, keeper: true, keepers: ['ann'] } };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const LEAF = { name: 'leaf.png', mimeType: 'image/png', buffer: PNG };
+const block = (id, col, kind) => ({ id, kind, col, row: 1, w: 5, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: kind === 'text' ? 'words' : '', file: 0, bg: 0 });
+const ABOUT = { blocks: [block('tttttttttt1', 1, 'text'), block('tttttttttt2', 6, 'image')], cols: 16, pcols: 3, followers: 1, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, changed: false };
 const ANSWERS = {
   '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
   '/api/config/turnstile': { enabled: false, siteKey: null },
@@ -43,6 +47,11 @@ const ANSWERS = {
   '/api/news': { posts: [] },
   '/api/feed': { posts: [] },
   '/api/following': [],
+  '/api/users/ann': { name: 'ann', bio: '', verified: true, avatar: null, presence: 'online', followers: 1 },
+  '/api/users/ann/avatar/use': { avatar: null, custom_avatar: null },
+  '/api/users/ann/about-blocks': ABOUT,
+  '/api/users/ann/about-blocks/draft': ABOUT,
+  '/api/users/ann/about-blocks/presets': { slots: [null, null, null] },
   '/api/dms': []
 };
 const SIZES = { computer: { viewport: { width: 1280, height: 760 } }, phone: { viewport: { width: 390, height: 760 }, hasTouch: true } };
@@ -60,8 +69,9 @@ async function open(browser, size, path, broken, { sort, sealed } = {}) {
   await context.route((url) => url.host !== host, (route) => route.abort());
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
+    const method = route.request().method();
     const later = searchParams.has('cursor');
-    const what = later ? 'later part' : pathname;
+    const what = later ? 'later part' : method === 'GET' ? pathname : `${method} ${pathname}`;
     const body = pathname === '/api/boards/tech/archive' ? part(later) : sealed && pathname === '/api/groups/garden' ? SEALED : ANSWERS[pathname];
     if (what in at.broken) at.asks += 1;
     const [status, contentType, text] = at.broken[what] ?? [body ? 200 : 404, 'application/json', JSON.stringify(body ?? { error: 'none' })];
@@ -135,6 +145,68 @@ for (const size of Object.keys(SIZES))
       await page.locator('#manage-invites-retry').click();
       await page.locator('[data-invite=abc]').waitFor();
       expect((await section.getByText("couldn't load").count()) === 0, 'it still says so');
+    };
+const cropped = async (page) => {
+  await page.locator('#crop-use:not([disabled])').click();
+  await page.locator('#crop').waitFor({ state: 'detached' });
+};
+const picked = async (page, pick) => {
+  await page.locator(pick).setInputFiles(LEAF);
+  await cropped(page);
+};
+const managed = (pick) => async (page) => {
+  await page.locator('#manage-tab-about').click();
+  await picked(page, pick);
+};
+const UPLOADS = {
+  'a chat picture': { path: '/groups/garden/general', ask: 'POST /api/chat-images', send: (page) => page.locator('#chat-picture-file').setInputFiles(LEAF) },
+  'an emote': {
+    path: '/groups/garden?manage',
+    ask: 'POST /api/groups/garden/emotes',
+    send: async (page) => {
+      await page.locator('#manage-tab-emotes').click();
+      await page.locator('#emote-file').setInputFiles(LEAF);
+      await page.locator('#crop-name').fill('leaf');
+      await page.locator('#crop-name').press('Enter');
+    }
+  },
+  'an about picture': {
+    path: '/profile/ann',
+    ask: 'PUT /api/users/ann/about-file',
+    send: async (page) => {
+      await page.locator('#about-edit').click();
+      await page.locator('#about-canvas [data-block="tttttttttt2"]').waitFor();
+      await page.evaluate((bytes) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], 'leaf.png', { type: 'image/png' }));
+        const at = document.querySelector('#about-canvas [data-block="tttttttttt2"]');
+        for (const type of ['dragover', 'drop']) at.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+      }, PNG.toString('base64'));
+    }
+  },
+  'a group image': { path: '/groups/garden?manage', ask: 'PUT /api/groups/garden/icon', send: managed('#manage-icon-pick') },
+  'a group banner': { path: '/groups/garden?manage', ask: 'PUT /api/groups/garden/banner', send: managed('#manage-banner-pick') },
+  'a profile picture': {
+    path: '/profile/ann',
+    ask: 'PUT /api/users/ann/avatar',
+    send: async (page) => {
+      await page.locator('#profile-picture').click();
+      await page.locator('#profile-change-picture').click();
+      await picked(page, '#avatar-dialog-file');
+      await page.locator('#avatar-dialog-save').click();
+    }
+  }
+};
+for (const size of Object.keys(SIZES))
+  for (const [what, { path, ask, send }] of Object.entries(UPLOADS))
+    TESTS[`${size}: ${what} gets a web page and says so`] = async (start) => {
+      const { page, at } = await start(size, path, { [ask]: WEB_PAGE });
+      await send(page);
+      const told = () => page.evaluate((lost) => [document.body.innerText, ...[...document.querySelectorAll('[aria-label]')].map((el) => el.ariaLabel)].some((words) => words.includes(lost)), LOST);
+      for (const end = Date.now() + 10000; !(await told()); await wait(100)) expect(Date.now() < end, `nothing is told, asked ${at.asks} times`);
+      const words = await page.evaluate(() => document.body.innerText);
+      expect(!/null|undefined/.test(words), `it says "${words}"`);
+      expect(at.asks === 1, `asked ${at.asks} times`);
     };
 TESTS['phone: a later part of the archive by replies that is gone leaves the threads that came'] = async (start) => {
   const { page, at } = await start('phone', '/board/tech/archive', { 'later part': GONE }, { sort: 'replies' });

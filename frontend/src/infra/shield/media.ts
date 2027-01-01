@@ -2,7 +2,7 @@ import { againIfCut, ApiError, CutShort, TOOK_TOO_LONG } from '@/infra/api';
 import { shieldConfigAtom } from '@/infra/atoms/shield-state';
 import { readVideo } from '@/infra/chat-video';
 import { pageAccount, writerChanged } from '@/infra/page-account';
-import { answerBytes, isLate, LATE_OK } from '@/infra/late-answer';
+import { answerBytes, CUT_SHORT, isLate, LATE_OK } from '@/infra/late-answer';
 import { compressChatImage } from '@/infra/picture';
 import { measurePicture } from '@/infra/picture-size';
 import type { SealedOpen } from '@/infra/sealed-urls';
@@ -115,6 +115,7 @@ async function upload(id: string, tid: string, ct: Uint8Array, onProgress?: Prog
   const body = new Blob([ct as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' });
   const res = await put(`/api/shield/blobs?id=${encodeURIComponent(id)}&token=${encodeURIComponent(tid)}`, body, onProgress, stop);
   if (!res.ok) return failOf(res);
+  if (!(await res.json().catch(() => null))) throw new ApiError(OFFLINE, CUT_SHORT);
 }
 
 async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Progress, stop?: AbortSignal): Promise<MediaRef> {

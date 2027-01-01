@@ -270,7 +270,7 @@ for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entri
 
     const answerAll = async (upload: Xhr) => {
       await upload.answer(sealed ? checked(kind) : Response.json(ID, { status: 201 }))
-      if (sealed) for (let i = requests.length; i <= (kind === 'video' ? 3 : 2); i += 1) await (await until(i)).answer(new Response(null, { status: 204 }))
+      if (sealed) for (let i = requests.length; i <= (kind === 'video' ? 3 : 2); i += 1) await (await until(i)).answer(Response.json({ id: 'kept' }, { status: 201 }))
     }
     const keyOf = (box: Box) => now(box)!.key
 
@@ -308,7 +308,7 @@ for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entri
           leave(box)
           await settle()
           assert.equal(blob.cut, true)
-          await blob.answer(new Response(null, { status: 204 }))
+          await blob.answer(Response.json({ id: 'kept' }, { status: 201 }))
           await pass(600)
           assert.equal(requests.length, 2)
           assert.notEqual(now(box)?.status, 'ready')
@@ -444,6 +444,33 @@ for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entri
     })
   }
 
+  for (const [what, page] of [
+    ['a web page', () => new Response('<!doctype html><title>log in</title>', { headers: { 'content-type': 'text/html' } })],
+    ['an empty answer', () => new Response('')]
+  ] as const) {
+    test(`a ${name} that gets ${what} fails in plain words, and goes up again only on retry`, async () => {
+      const box = made(false)
+      add(box)
+      await (await until(1)).answer(page())
+      assert.deepEqual([now(box)?.status, attachError(box.now())], ['error', lost])
+      await pass(600)
+      assert.equal(requests.length, 1)
+      retry(box)
+      await (await until(2)).answer(Response.json(ID))
+      assert.equal(now(box)?.status, 'ready')
+    })
+
+    test(`a sealed ${name} whose file gets ${what} is not taken as kept`, async () => {
+      const box = made(true)
+      add(box)
+      await (await until(1)).answer(checked(kind))
+      const blob = await until(2)
+      assert.equal(blob.path, '/api/shield/blobs')
+      await blob.answer(page())
+      assert.deepEqual([now(box)?.status, attachError(box.now()), requests.length], ['error', 'could not reach the server', 2])
+    })
+  }
+
   test(`a sealed ${name} whose check never answers fails after 180 seconds and never goes up plain`, async () => {
     const box = made(true)
     add(box)
@@ -506,7 +533,7 @@ for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entri
       const bytes = new Uint8Array(await blob.body.arrayBuffer())
       assert.equal(bytes.length, BYTES.length + 16)
       assert.notDeepEqual(bytes.slice(0, 8), BYTES)
-      await blob.answer(new Response(null, { status: 204 }))
+      await blob.answer(Response.json({ id: 'kept' }, { status: 201 }))
     }
     assert.equal(now(box)?.status, 'ready')
     assert.ok(now(box)?.sealed)
@@ -527,7 +554,7 @@ for (const sealed of [false, true]) {
     box.removePicture(first!.key)
     assert.deepEqual(requests.map((one) => one.cut), [true, false])
     await requests[1]!.answer(sealed ? checked('image') : Response.json(ID, { status: 201 }))
-    if (sealed) await (await until(3)).answer(new Response(null, { status: 204 }))
+    if (sealed) await (await until(3)).answer(Response.json({ id: 'kept' }, { status: 201 }))
     assert.deepEqual(box.pictures().map((one) => [one.key, one.status]), [[second!.key, 'ready']])
   })
 
@@ -602,7 +629,7 @@ for (const sealed of [false, true]) {
   const video = `${sealed ? 'sealed ' : ''}video`
   const taken = async (upload: Xhr) => {
     await upload.answer(sealed ? checked('video') : Response.json({ ...ID, id: 'second' }, { status: 201 }))
-    if (sealed) for (const n of [3, 4]) await (await until(n)).answer(new Response(null, { status: 204 }))
+    if (sealed) for (const n of [3, 4]) await (await until(n)).answer(Response.json({ id: 'kept' }, { status: 201 }))
   }
 
   for (const [when, how] of Object.entries(CUTS)) {
