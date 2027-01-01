@@ -4520,11 +4520,93 @@ test('settings: a cooldown that was not sent at once, because the power to set i
   for (const { go } of waits.splice(0)) go()
   await pass(1000)
   lost = null
-  assert.equal(inWindow(), 'channel cooldown and name not saved: name taken')
+  assert.equal(inWindow(), 'channel cooldown and name not saved: not allowed, name taken')
   await mayOrder(true)
   puts.length = 0
   await nameAndSave('second')
   assert.deepEqual(puts.sort(), ['one "second"', 'one/cooldown 30'])
+})
+
+const WITHOUT_POWER = [
+  ['a cooldown', 'channel cooldown', picksCooldown(30), 'one/cooldown 30'],
+  ['a role', 'channel visibility', picksRole, 'one/roles ["red"]']
+] as const
+
+for (const [part, what, picks, put] of WITHOUT_POWER) {
+  test(`settings: ${part} picked before the power to set it was gone is told when a name is saved, and nothing else is sent`, async () => {
+    await openOne()
+    await picks()
+    await mayOrder(false)
+    await nameAndSave('news')
+    await pass(500)
+    assert.deepEqual([puts, inWindow(), has('channel-name')], [['one "news"'], `${what} not saved: not allowed`, false])
+  })
+
+  test(`settings: ${part} picked before the power to set it was gone is told beside a refused name with a reason each, and sent once the power is back`, async () => {
+    await openOne()
+    await picks()
+    await mayOrder(false)
+    lost = REFUSES_NAME
+    await nameAndSave('news')
+    await pass(500)
+    lost = null
+    assert.equal(inWindow(), `${what} and name not saved: not allowed, name taken`)
+    await mayOrder(true)
+    puts.length = 0
+    await nameAndSave('second')
+    assert.deepEqual(puts.sort(), ['one "second"', put])
+  })
+
+  test(`settings: ${part} saved by the keys without the power to set it stays owed in the open form beside a stored name`, async () => {
+    await openOne()
+    await picks()
+    await mayOrder(false)
+    type('channel-name', 'news')
+    await saveKey()
+    await pass(500)
+    assert.deepEqual([inWindow(), has('channel-name')], [`${what} not saved: not allowed`, true])
+    await mayOrder(true)
+    puts.length = 0
+    type('channel-name', 'third')
+    await saveKey()
+    await pass(500)
+    assert.deepEqual(puts.map((one) => one.replace(/^news/, 'one')).sort(), ['one "third"', put])
+  })
+}
+
+test('settings: a cooldown that was not sent at once without the power to set it is still told after one more save, and sent once the power is back', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await mayOrder(false)
+  await nameAndSave('news')
+  lost = [/^PUT /, () => {
+    lost = REFUSES_NAME
+    throw new TypeError('Failed to fetch')
+  }]
+  await answerAll()
+  await nameAndSave('third')
+  await pass(500)
+  lost = null
+  assert.equal(inWindow(), 'channel cooldown and name not saved: not allowed, name taken')
+  await mayOrder(true)
+  puts.length = 0
+  await nameAndSave('second')
+  assert.deepEqual(puts.sort(), ['one "second"', 'one/cooldown 30'])
+})
+
+test('settings: a cooldown the server refused stays told when the next save was pressed without the power to set it', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await mayOrder(false)
+  await nameAndSave('news')
+  lost = [/\/cooldown$/, () => says(403, { error: 'not allowed' })]
+  await answerAll()
+  lost = null
+  assert.equal(inWindow(), 'channel cooldown not saved: not allowed')
 })
 
 test('settings: a role that was not sent at once, because the power to set it was gone, is told and sent with the next save', async () => {
@@ -4543,7 +4625,7 @@ test('settings: a role that was not sent at once, because the power to set it wa
   for (const { go } of waits.splice(0)) go()
   await pass(1000)
   lost = null
-  assert.equal(inWindow(), 'channel visibility and name not saved: name taken')
+  assert.equal(inWindow(), 'channel visibility and name not saved: not allowed, name taken')
   await mayOrder(true)
   puts.length = 0
   await nameAndSave('second')
@@ -4598,7 +4680,7 @@ for (const ends of ['it is sent with the next save', 'it is told though the same
     if (!isBack) await saveKey()
     else byOther({ cooldown: 30 })
     await goAll(held)
-    assert.equal(inWindow(), 'channel cooldown not saved')
+    assert.equal(inWindow(), 'channel cooldown not saved: not allowed')
     if (!isBack) return
     await mayOrder(true)
     puts.length = 0

@@ -35,6 +35,7 @@ interface Owed extends Part {
   by: number;
   why: string | null;
   whyOf?: number;
+  unsent?: true;
   already: boolean;
 }
 
@@ -54,6 +55,7 @@ export interface Press {
   done: (field: string) => void;
   overtaken: (field: string) => void;
   failed: (err: unknown, only?: string) => void;
+  unsent: (field: string, why: string) => void;
   gone: () => void;
 }
 
@@ -154,6 +156,10 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
         if (one) Object.assign(one, { why: messageOf(err), whyOf: n });
       }
     },
+    unsent: (field, why) => {
+      const one = book.owed.get(field);
+      if (one?.why === null && one.value === sending.find((part) => part.field === field)?.value) Object.assign(one, { why, unsent: true });
+    },
     gone: () => {
       for (const [field, one] of book.owed) if (mine(one) && one.why === null) book.owed.delete(field);
     }
@@ -175,7 +181,7 @@ function settles(book: Book): SavesEnd {
       left.flatMap((one) => one.why ?? []),
       []
     ),
-    alone: book.presses === 1
+    alone: book.presses === 1 && !left.some((one) => one.unsent)
   });
   return left.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored';
 }

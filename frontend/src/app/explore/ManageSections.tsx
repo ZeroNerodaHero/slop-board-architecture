@@ -1575,6 +1575,8 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' |
 
 const PICK_WHO = 'pick everyone or a role';
 
+const NO_POWER = 'not allowed';
+
 const timeNow = () => Date.now();
 
 function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden = false): ChannelDraft {
@@ -1991,6 +1993,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const end = ends[i];
       if (end?.status === 'rejected') press.failed(end.reason, field);
     });
+    for (const field of keptBack) press.unsent(field, NO_POWER);
     if (!same()) return;
     if (ends.some((end) => end.status === 'rejected')) {
       const [, seersEnd, cooldownEnd] = ends;
@@ -2091,6 +2094,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         else why = err;
       }
     };
+    const unsent = (['seers', 'cooldown'] as const).filter((field) => !orders && (field === 'seers' ? seersOwed(open, live, item) !== null : !isVoice(item) && cooldownOwed(open, item)));
+    const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
+    const failed = (err: unknown) => (['seers', 'cooldown', 'name'] as const).filter((field) => !isUnsent(field)).forEach((field) => press.failed(err, field));
     last.current = { draft: open, saved: false };
     setSaving({ stay, draft: open });
     press.owes(channelParts(open, live, item));
@@ -2100,7 +2106,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           showKept(open);
           throw new Error(PICK_WHO);
         }
-        await orLeft('seers', async () => {
+        if (!isUnsent('seers')) await orLeft('seers', async () => {
           if (seers !== 'send') return;
           const { roles: kept, change: part } = seersAsked(open, live, item);
           await orTried(
@@ -2114,10 +2120,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           );
         });
         if (!same()) return;
-        if (!left.includes('seers'))
+        if (!left.includes('seers') && !isUnsent('seers'))
           inOpen((now) => withSeers(now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden)));
         const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
-        await orLeft('cooldown', async () => {
+        if (!isUnsent('cooldown')) await orLeft('cooldown', async () => {
           if (!orders || isVoice(item) || !cooldownOwed(open, itemNow)) return;
           await orTried(
             savedInRoom(
@@ -2130,13 +2136,13 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           );
         });
         if (!same()) return;
-        if (!left.includes('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
+        if (!left.includes('cooldown') && !isUnsent('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         await orLeft('name', async () => {
           if (clean !== open.from) await rename(open.from, clean, open.uid, turnOf('name'));
         });
-        if (why !== null) press.failed(why);
+        if (why !== null) failed(why);
         else {
-          last.current = { draft: open, saved: true };
+          last.current = { draft: open, saved: unsent.length === 0 };
           if (!stay) close();
         }
         if (left.length > 0 && same()) showStored(open, left);
@@ -2145,8 +2151,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         const after = roomNow(room);
         inOpen((now) => renewed({ ...now, from: clean, saved: true, ...(now.name === open.name && { name: clean, typed: false }) }, after));
     } catch (err) {
-      if (!cut.aborted) press.failed(err);
+      if (!cut.aborted) failed(err);
     } finally {
+      if (!cut.aborted) for (const field of unsent) press.unsent(field, NO_POWER);
       settled(open);
     }
   }
