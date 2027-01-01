@@ -41,7 +41,7 @@ function shown(data: ThreadPages | undefined): [number, number, number | undefin
 }
 
 function card(over: Partial<Card> = {}): Card {
-  return { slug: 'a', board: 'tech', subject: 'a', opNum: 1, createdAt: 10, bumpedAt: 10, replies: 5, images: 4, views: 0, sticky: false, sunk: false, excerpt: '', thumb: null, lastPostAt: 40, ...over }
+  return { slug: 'a', board: 'tech', subject: 'a', opNum: 1, createdAt: 10, bumpedAt: 10, replies: 5, images: 4, views: 0, sticky: false, sunk: false, excerpt: '', thumb: null, lastPostAt: 40, ...over } as Card
 }
 
 test('the thread numbers follow every post that comes and goes, once', () => {
@@ -112,13 +112,27 @@ test('a reply that came before the page is counted once, and not when the page h
 test('the header takes the thread, and the card while the thread is behind', () => {
   const thread = page([post(1), post(2, 1)], 1, 1).thread
   assert.equal(threadCounts(null, undefined, false), null)
-  assert.deepEqual(threadCounts(null, card(), false), { replies: 5, images: 4, at: 40 })
+  assert.deepEqual(threadCounts(null, card(), false), { replies: 5, images: 4, views: 0, at: 40 })
   assert.deepEqual(threadCounts(thread, undefined, false), { replies: 1, images: 1, at: 20 })
-  assert.deepEqual(threadCounts(thread, card(), false), { replies: 5, images: 4, at: 40 })
-  assert.deepEqual(threadCounts(thread, card(), true), { replies: 1, images: 1, at: 20 })
-  assert.deepEqual(threadCounts(thread, card({ lastPostAt: 20 }), false), { replies: 1, images: 1, at: 20 })
+  assert.deepEqual(threadCounts(thread, card(), false), { replies: 5, images: 4, views: 0, at: 40 })
+  assert.deepEqual(threadCounts(thread, card(), true), { replies: 1, images: 1, views: 0, at: 20 })
+  assert.deepEqual(threadCounts(thread, card({ lastPostAt: 20 }), false), { replies: 1, images: 1, views: 0, at: 20 })
   assert.equal(threadCounts({ ...thread, hasMoreAfter: true }, undefined, true), null)
   assert.deepEqual(threadCounts({ ...thread, hasMoreAfter: true, lastPostAt: 90 }, undefined, true), { replies: 1, images: 1, at: 90 })
+})
+
+test('the views are the higher number of the thread and its card, and left out while unknown', () => {
+  const thread = (views?: number) => page([post(1), post(2)], 1, 0, { views }).thread
+  const views = (...known: Parameters<typeof threadCounts>) => threadCounts(...known)?.views
+  for (const fresh of [false, true]) {
+    assert.equal(views(null, card({ views: 40 }), fresh), 40)
+    assert.equal(views(thread(41), card({ views: 40 }), fresh), 41)
+    assert.equal(views(thread(39), card({ views: 40 }), fresh), 40)
+    assert.equal(views(thread(41), undefined, fresh), 41)
+    assert.equal(views(thread(), card({ views: 40 }), fresh), 40)
+    assert.equal(views(thread(41), card({ views: undefined }), fresh), 41)
+    for (const unknown of [threadCounts(thread(), undefined, fresh), threadCounts(thread(), card({ views: undefined }), fresh), threadCounts(null, card({ views: undefined }), fresh)]) assert.equal('views' in unknown!, false)
+  }
 })
 
 test('the time reads short on screen and in full words out loud', () => {
@@ -137,5 +151,11 @@ test('the line is text with its own words for a screen reader, and empty while u
   assert.match(line, /aria-label="29 images, 1250 replies, last post 20 minutes ago"/)
   assert.doesNotMatch(line, /<svg|<button/)
   assert.equal(text(draw({ images: 0, replies: 0, at })), '0i / 0r / 20m ago')
+  const seen = (views: number) => draw({ images: 1, replies: 5, views, at })
+  assert.equal(text(seen(40)), '1i / 5r / 40v / 20m ago')
+  assert.match(seen(40), /aria-label="1 image, 5 replies, 40 views, last post 20 minutes ago"/)
+  assert.match(seen(1), /5 replies, 1 view, last post/)
+  assert.equal(text(seen(1250)), '1i / 5r / 1.2kv / 20m ago')
+  assert.equal(text(seen(0)), '1i / 5r / 0v / 20m ago')
   assert.equal(text(draw(null)), '')
 })
