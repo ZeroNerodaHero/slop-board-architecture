@@ -22,6 +22,7 @@ import {
 
 import { hostOf, type SocialKind, type Socials as SocialsDoc, type SocialsSize } from '@/infra/socials';
 import { ExternalLink } from '@/shared-components/ExternalLink';
+import { SiteAddress } from '@/shared-components/SiteAddress';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -105,7 +106,7 @@ export function Socials({ name, doc, id = 'socials' }: SocialsProps) {
                 >
                   <Icon aria-hidden size={px} className="shrink-0" />
                   <span className="min-w-0 truncate font-semibold leading-tight">{word}</span>
-                  {doc.layout === 'grid' && <span className="min-w-0 max-w-full truncate text-xs text-textTertiary">{host}</span>}
+                  {doc.layout === 'grid' && <SiteAddress site={host} className="h-[calc(4em/3)] max-w-full text-xs text-textTertiary" />}
                 </ExternalLink>
               </Tooltip>
             </li>
