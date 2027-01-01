@@ -1912,13 +1912,13 @@ ENDLESS.push(
     same(it.at.asked.length, 1, 'what was sent');
     await shares(it);
   }],
-  ['share a private group: a web page in place of the link: the link is not shown, opened again it is', SHARE, async (it) => {
+  ['share a private group: a web page in place of the link and none made: told after a look at the invites, opened again it is there', SHARE, async (it) => {
     await it.context.route('**/api/groups/garden/invites/share', (route) => {
       it.at.asked.push('first');
       return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>log in</title>' });
     });
     await MEMBERSHIP['share a private group'].go(it);
-    await within(() => tells(it), 'link not shown open the window again', 'what is told', 2000);
+    await within(() => tells(it), 'link not made could not reach the server', 'what is told', 2000);
     same(it.at.asked.length, 1, 'what was sent');
     await shares(it);
   }]
