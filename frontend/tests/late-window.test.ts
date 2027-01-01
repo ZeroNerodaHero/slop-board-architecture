@@ -10845,6 +10845,44 @@ test('settings: a red that got no answer is still told after a blue saved before
   assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: no answer here', false])
 })
 
+const REMOVAL_LOST: [string, string[], (() => Promise<void>)?][] = [
+  ['while the role is still on the channel', ['blue', 'green']],
+  ['when another owner gives back the one they had taken off', ['green', 'red'], async () => {
+    await elsewhere({ roles: ['green'] })
+    await press('channel-role-green')
+  }]
+]
+for (const atOnce of [false, true])
+  for (const [how, roles, meanwhile] of REMOVAL_LOST)
+    test(`settings: a role taken off that got no answer on the second try is still told ${how}, and who sees it is answered with what is stored${atOnce ? ', sent at once with a cooldown' : ''}`, async () => {
+      await waitsAfterRepeat({ roles: ['blue', 'red'] }, 2, saveKey, meanwhile)
+      slow = /^PUT /
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-cooldown-15')
+      await saveKey()
+      for (const id of ['red', 'blue', 'green']) if (lit(`role-${id}`)[0]) await press(`channel-role-${id}`)
+      await elsewhere({ roles: [], hidden: true })
+      await saveKey()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-cooldown-60')
+      await saveKey()
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      await elsewhere({ roles: [...roles], hidden: false })
+      await press('channel-cancel')
+      await press('channel-open-one')
+      for (let i = 0; i < 2; i += 1) await press('channel-role-green')
+      await nameAndSave('news')
+      if (atOnce) breaksOnce()
+      byOther({ cooldown: 60 })
+      await answerAll()
+      await pass(1000)
+      assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: could not reach the server', false])
+    })
+
+
 test('settings: a red that got no answer is no longer told once a blue saved after it, and sent at once after a broken connection, is stored', async () => {
   const again = async () => {
     await press('channel-cancel')
