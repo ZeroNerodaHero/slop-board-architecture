@@ -6008,6 +6008,28 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([rolesKept(), inWindow()], [['blue'], ''])
   })
 
+  for (const [which, second, gone] of [
+    ['a role of an earlier lost save that was heard is deleted', ['yellow'], 'green'],
+    ['a role of a later lost save is deleted', ['green', 'yellow'], 'yellow'],
+    ['no role is deleted', ['yellow'], null]
+  ] as [string, string[], string | null][])
+    for (const how of ['alone', 'in turn', 'at once'])
+      test(`the line of a lost save that can still add a role stays when ${which}, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, and is told when settings are closed, saved by ${by}`, async () => {
+        await addStillOut(false)
+        room = { ...room, roles: [...room.roles, role('yellow')] }
+        if (gone !== 'yellow') await elsewhere({ roles: ['green'] })
+        await elsewhere({ roles: ['red', 'blue'] })
+        await losesRound(second, false)
+        if (gone) await roleDeleted(gone)
+        puts.length = 0
+        await savesBeside(how)
+        assert.deepEqual([rolePuts(), inWindow()], [[], here(lostBefore)])
+        whats.length = 0
+        await shut()
+        await pass(1000)
+        assert.deepEqual([stage.shown, whats], [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']])
+      })
+
   test(`everyone pressed stays a pick while a lost save that adds a role can still land, also when a role of another lost save is deleted, saved by ${by}`, async () => {
     await addStillOut(false)
     room = { ...room, roles: [...room.roles, role('yellow')] }
