@@ -3929,7 +3929,7 @@ test('channel window: a press of both that is itself the last one stored tells i
   second!.go()
   await pass(12_000)
   lost = null
-  assert.match(stage.shown.join(), /save channel .*no answer here/)
+  assert.match(stage.shown.join(), /save #\w+: no answer here/)
   if (has(SHUT.edit)) await shutOne(SHUT.edit)
 })
 
@@ -4768,6 +4768,27 @@ for (const [what, edit, meanwhile, answer, title, why] of [
       lost = null
       assert.deepEqual([stage.shown, notice.group, notice.lead], [[`group-action-error: not saved: ${why}`], away ? 'slop' : undefined, `${title} not saved`])
     })
+
+for (const where of ['in its window', 'on the page once it is closed', 'on another page'])
+  test(`channel window: a save nobody knows the end of names the channel as somebody else called it meanwhile, ${where}`, async () => {
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-about', 'words')
+    slow = PUT_ONE
+    await submit('channel-edit-about')
+    if (where !== 'in its window') await shutOne(SHUT.edit)
+    await theyRename()
+    if (where === 'on another page') await move('/home')
+    const [late] = waits.splice(0)
+    slow = null
+    lost = noAnswer(new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`))
+    late!.go()
+    await pass(12_000)
+    lost = null
+    const open = where === 'in its window'
+    assert.deepEqual(stage.shown, [`${open ? 'channel-edit-status' : 'group-action-error'}: save #songs: no answer here`])
+    if (!open) assert.deepEqual([notice.group, notice.lead], where === 'on another page' ? ['slop', 'save #songs'] : [undefined, undefined])
+  })
 
 test('channel window: closed, a voice channel that is not saved is named as its window names it', async () => {
   room = ofOne({ kind: 'voice' })
