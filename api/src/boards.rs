@@ -1969,75 +1969,6 @@ struct FeedShape {
 
 const IMAGE_SHOWN: &str = "NOT i.nsfw AND NOT i.graphic AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id)";
 const VIDEO_SHOWN: &str = "f.kind = 'video' AND still.nsfw IS NOT TRUE AND still.graphic IS NOT TRUE AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id IN (f.id, f.video_id, f.poster))";
-const SIZES_KNOWN_PERCENT: i64 = 90;
-const TOTALS_FRESH: Duration = Duration::from_secs(60);
-
-#[derive(Clone, Copy, Debug, PartialEq, FromRow)]
-struct MediaTotals {
-    images: i64,
-    videos: i64,
-    bytes: Option<i64>,
-    up_to: i64,
-}
-
-type TotalsRead = (Instant, Option<MediaTotals>);
-
-#[derive(Default)]
-pub(crate) struct TotalsCache(tokio::sync::Mutex<Option<TotalsRead>>);
-
-impl TotalsCache {
-    async fn read(&self, db: &sqlx::PgPool) -> Option<MediaTotals> {
-        let mut held = self.0.lock().await;
-        if let Some((at, totals)) = *held {
-            if at.elapsed() < TOTALS_FRESH {
-                return totals;
-            }
-        }
-        let totals = match media_totals(db).await {
-            Ok(totals) => Some(totals),
-            Err(e) => {
-                log::warn!("totals of the board pictures: {e}");
-                held.and_then(|(_, before)| before)
-            }
-        };
-        *held = Some((Instant::now(), totals));
-        totals
-    }
-}
-
-fn totals_sql() -> String {
-    format!(
-        "WITH images AS (
-             SELECT max(i.bytes)::bigint AS bytes
-             FROM board_post_images pi
-             JOIN chat_images i ON i.id = pi.image_id
-             JOIN board_posts p ON p.id = pi.post_id
-             JOIN board_threads t ON t.id = p.thread_id
-             JOIN boards b ON b.id = t.board_id
-             WHERE b.archived_at IS NULL AND {IMAGE_SHOWN}
-             GROUP BY COALESCE(i.sha256, i.id::text)
-         ), videos AS (
-             SELECT max(f.bytes)::bigint + COALESCE(max(still.bytes), 0) AS bytes
-             FROM board_post_files f
-             JOIN board_posts p ON p.id = f.post_id
-             JOIN board_threads t ON t.id = p.thread_id
-             JOIN boards b ON b.id = t.board_id
-             LEFT JOIN chat_images still ON still.id = f.poster
-             WHERE b.archived_at IS NULL AND {VIDEO_SHOWN}
-             GROUP BY COALESCE(f.sha256, f.id::text)
-         ), counted AS (
-             SELECT (SELECT count(*) FROM images) AS images, (SELECT count(bytes) FROM images) AS sized, (SELECT count(*) FROM videos) AS videos,
-                    COALESCE((SELECT sum(bytes) FROM images), 0) + COALESCE((SELECT sum(bytes) FROM videos), 0) AS bytes
-         )
-         SELECT images, videos, CASE WHEN sized * 100 >= images * {SIZES_KNOWN_PERCENT} THEN bytes::bigint END AS bytes,
-                COALESCE((SELECT max(public_id) FROM board_posts), 0) AS up_to
-         FROM counted"
-    )
-}
-
-async fn media_totals(db: &sqlx::PgPool) -> Result<MediaTotals, sqlx::Error> {
-    sqlx::query_as(&totals_sql()).fetch_one(db).await
-}
 
 async fn shown_media(db: &sqlx::PgPool, posts: &[Uuid]) -> Result<HashSet<Uuid>, sqlx::Error> {
     let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
@@ -2120,11 +2051,7 @@ async fn feed(State(s): State<AppState>, Query(q): Query<ListQuery>, Query(shape
     }
     let next = posts.last().and_then(|p| p.get("postId")).cloned();
     let next = if (rows.len() as i64) == limit { next.unwrap_or(Value::Null) } else { Value::Null };
-    let mut answer = json!({ "posts": posts, "next": next });
-    if with_pictures {
-        answer["media"] = s.media_totals.read(&s.db).await.map_or(Value::Null, |t| json!({ "images": t.images, "videos": t.videos, "bytes": t.bytes, "upTo": t.up_to }));
-    }
-    Ok(cached(answer, 2))
+    Ok(cached(json!({ "posts": posts, "next": next }), 2))
 }
 
 const NEWS_SLUG_MAX: usize = 80;
@@ -5239,7 +5166,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn the_gallery_counts_public_board_pictures_only() {
+    async fn the_gallery_lists_public_board_pictures_in_pages() {
         let mut s = admin_state().await;
         let shared = s.db.clone();
         let own = format!("gallery_{}", &crate::github_gate::random_hex()[..16]);
@@ -5274,7 +5201,7 @@ mod tests {
         sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) SELECT id, '\x01', 'a' FROM board_threads").execute(&db).await.unwrap();
 
         let empty = asked(s.clone()).await;
-        assert_eq!((ids(&empty), empty["media"].clone()), (vec![], json!({ "images": 0, "videos": 0, "bytes": 0, "upTo": 0 })));
+        assert_eq!((ids(&empty), empty["next"].clone()), (vec![], Value::Null));
 
         let (first, first_no) = post(live, "two pictures").await.unwrap();
         attach(first, image("one", Some(100), false).await.unwrap(), 0).await.unwrap();
@@ -5292,33 +5219,31 @@ mod tests {
         clip(bad_film, "bad", image("bad still", Some(1_000_000), true).await.unwrap()).await.unwrap();
         let (old, _) = post(kept, "in the archive").await.unwrap();
         attach(old, image("old", Some(20), false).await.unwrap(), 0).await.unwrap();
-        let (gone, last_no) = post(hidden, "a board that is gone").await.unwrap();
+        let (gone, _) = post(hidden, "a board that is gone").await.unwrap();
         attach(gone, image("gone", Some(1_000_000), false).await.unwrap(), 0).await.unwrap();
         image("private", Some(1_000_000), false).await.unwrap();
         image("one", Some(999), false).await.unwrap();
 
-        let totals = media_totals(&db).await.unwrap();
-        assert_eq!(totals, MediaTotals { images: 2, videos: 1, bytes: Some(100 + 20 + 5000 + 30), up_to: last_no });
         let listed = asked(s.clone()).await;
         assert_eq!(ids(&listed), [film_no, again_no, first_no], "newest first, and only posts with something to show");
         assert_eq!(listed["posts"][2]["images"].as_array().unwrap().len(), 1, "a picture that was taken down is left out of its post");
-        assert_eq!(listed["media"]["images"], json!(0), "the totals are kept for a minute");
+        assert!(listed.get("media").is_none() && listed["next"].is_null(), "{listed}");
+
+        let page = |before: Option<i64>| {
+            let s = s.clone();
+            async move {
+                let mut query = list_query(None, None);
+                (query.0.before, query.0.limit) = (before, Some(2));
+                body_of(feed(State(s), query, Query(FeedShape { with: Some("pictures".into()) })).await.unwrap()).await
+            }
+        };
+        let newest = page(None).await;
+        assert_eq!((ids(&newest), newest["next"].clone()), (vec![film_no, again_no], json!(again_no)));
+        let older = page(Some(again_no)).await;
+        assert_eq!((ids(&older), older["next"].clone()), (vec![first_no], Value::Null), "the last page says so");
 
         let plain = body_of(feed(State(s.clone()), list_query(None, None), Query(FeedShape { with: None })).await.unwrap()).await;
-        assert!(plain.get("media").is_none() && ids(&plain).len() == 6, "{plain}");
-
-        attach(old, image("no size", None, false).await.unwrap(), 1).await.unwrap();
-        assert_eq!(media_totals(&db).await.unwrap(), MediaTotals { images: 3, bytes: None, ..totals }, "a size is told once nearly all are known");
-        let many: Vec<Uuid> = sqlx::query_scalar("INSERT INTO chat_images (id, mime, sha256, bytes) SELECT gen_random_uuid(), 'image/webp', 'm' || n, 1 FROM generate_series(1, 16) n RETURNING id").fetch_all(&db).await.unwrap();
-        for (n, id) in many.into_iter().enumerate() {
-            let (each, _) = post(kept, "one more").await.unwrap();
-            attach(each, id, (n % 10) as i16).await.unwrap();
-        }
-        let sized = |t: MediaTotals| (t.images, t.bytes);
-        attach(old, image("no size either", None, false).await.unwrap(), 2).await.unwrap();
-        assert_eq!(sized(media_totals(&db).await.unwrap()), (20, Some(5150 + 16)), "18 of 20 is enough");
-        attach(old, image("nor this", None, false).await.unwrap(), 3).await.unwrap();
-        assert_eq!(sized(media_totals(&db).await.unwrap()), (21, None));
+        assert_eq!(ids(&plain).len(), 6, "{plain}");
 
         db.close().await;
         sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();

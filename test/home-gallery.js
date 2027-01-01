@@ -13,10 +13,12 @@ const BOARDS = SLUGS.map((slug, i) => ({ slug, title: slug, hue: 40 + i * 110, s
 const image = (id) => ({ id, src: `/api/chat-images/${id}` });
 const film = { kind: 'video', name: 'clip.mp4', size: 5e6, src: '/api/chat-videos/film', poster: '/api/chat-images/still' };
 const postOf = (id, more = {}) => ({ postId: id, board: SLUGS[id % 3], slug: `t${id % 5}`, subject: SUBJECTS[id % 5], kind: 'reply', text: WORDS[id % 8], images: [], audio: null, file: null, reply: null, at: NOW - (41 - id) * HOUR, closed: false, sunk: false, ...more });
-const SEEN = [[40, { images: [image('a')] }], [38, { images: [image('b')] }], [37, { file: film }], [33, { images: [image('c'), image('d')] }], [30, { images: [image('e')] }], [22, { images: [image('f')] }], [21, { images: [image('g')] }]];
-const LISTED = SEEN.map(([id, more]) => postOf(id, more));
-const FEED = Array.from({ length: 40 }, (_, i) => LISTED.find((post) => post.postId === 40 - i) || postOf(40 - i));
-const TOTALS = { images: 412, videos: 23, bytes: 1288490189, upTo: 40 };
+const ALL = 120;
+const PAGE = 48;
+const NEWEST = 400;
+const mediaOf = (n) => (n % 7 === 2 ? { file: film } : n % 7 === 5 ? { file: { ...film, src: `/api/chat-videos/bare${n}`, poster: null } } : { images: [image(`p${n}`)] });
+const MEDIA = Array.from({ length: ALL }, (_, n) => postOf(NEWEST - n * 2, { at: NOW - (n + 1) * HOUR, ...mediaOf(n) }));
+const FEED = Array.from({ length: 40 }, (_, n) => MEDIA.find((post) => post.postId === NEWEST - n) || postOf(NEWEST - n, { at: NOW - (n + 1) * HOUR }));
 const NEWS = [['phone home redesign', 'bulletin first on phones', 2], ['hello ppl', 'the site is open', 9]].map(([title, body, days], i) => ({ id: `n${i}`, slug: `n${i}`, title, body, href: null, publishedAt: NOW - days * 24 * HOUR }));
 const drawing = (name) => {
   const hue = (name.charCodeAt(name.lastIndexOf('/') + 1) * 67) % 360;
@@ -27,7 +29,7 @@ const check = (name, ok, info = '') => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${info}`);
 };
-async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', shape = 'block', gallery = { posts: LISTED, media: TOTALS }, before, still = true, ...extra } = {}) {
+async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', shape = 'block', media = MEDIA, feed = FEED, before, path = '/', still = true, ...extra } = {}) {
   const host = new URL(BASE).host;
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce', ...extra });
   await context.addInitScript(
@@ -61,7 +63,7 @@ async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', sh
     });
     ws.send(JSON.stringify({ type: 'ready' }));
   });
-  let answer = () => {};
+  const state = { media, wait: null, broken: false };
   const asked = [];
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
@@ -69,13 +71,16 @@ async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', sh
     asked.push(p + search);
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});
     if (p === '/api/feed' && search.includes('with=pictures')) {
-      if (gallery === 'late') {
-        await new Promise((go) => (answer = go));
-        return json({ posts: LISTED, media: TOTALS });
-      }
-      return gallery === 'broken' ? json({ error: 'down' }, 503) : json(gallery);
+      const query = new URLSearchParams(search);
+      const page = () => {
+        const all = state.media.filter((post) => post.postId < Number(query.get('before') ?? Infinity));
+        const posts = all.slice(0, Number(query.get('limit') ?? 18));
+        return json({ posts, next: all.length > posts.length ? posts.at(-1).postId : null });
+      };
+      if (state.wait) await state.wait;
+      return state.broken ? json({ error: 'down' }, 503) : page();
     }
-    if (p === '/api/feed') return json({ posts: gallery.posts?.length === 0 ? [] : FEED });
+    if (p === '/api/feed') return json({ posts: feed });
     if (p === '/api/boards') return json({ boards: BOARDS, totals: BOARDS[0], at: 1 });
     if (p === '/api/board-threads') return json({ boards: SLUGS.map((slug) => ({ slug, threads: [], next: null })) });
     if (p.startsWith('/api/chat-images/')) {
@@ -90,127 +95,301 @@ async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', sh
   });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
-  await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector(width < 768 ? 'main' : gallery.posts?.length === 0 ? '#home-feed li' : '#home-feed a');
-  const live = (id, more) => sockets.at(-1).send(JSON.stringify({ type: 'board_feed', ...postOf(id, more) }));
-  const gone = (id) => sockets.at(-1).send(JSON.stringify({ type: 'board_post_removed', board: postOf(id).board, slug: postOf(id).slug, postId: id }));
-  return { context, page, asked, live, gone, answer: () => answer() };
+  const phone = width < 768;
+  await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(`${phone ? '[data-post]' : '#home-feed a'}, #home-feed li[aria-hidden], #home-boards-new-list li`, { state: 'attached' });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const send = (frame) => sockets.forEach((ws) => ws.send(JSON.stringify(frame)));
+  const live = (id, more) => send({ type: 'board_feed', ...postOf(id, more) });
+  const gone = (id) => send({ type: 'board_post_removed', board: postOf(id).board, slug: postOf(id).slug, postId: id });
+  const pages = () => asked.filter((url) => url.includes('with=pictures'));
+  return { context, page, asked, pages, live, gone, state, phone };
 }
+const TAB = '#home-media-title';
+const posts = (phone) => (phone ? '#home-boards-new' : '#new-title');
 const look = (page) =>
   page.evaluate(() => {
-    const box = (el) => el && (({ left, top, right, bottom }) => ({ left, top, right, bottom }))(el.getBoundingClientRect());
-    const gallery = document.querySelector('#home-gallery');
-    const words = document.querySelector('#home-gallery-totals');
-    const line = words && words.getBoundingClientRect();
-    const parts = line ? [...words.children].filter((part) => part.textContent && part.getBoundingClientRect().top < line.bottom - 1) : [];
+    const box = (el) => el && (({ left, top, right, bottom }) => [left, top, right, bottom].map((n) => Math.round(n * 100) / 100))(el.getBoundingClientRect());
+    const get = (at) => document.querySelector(at);
+    const gallery = get('#home-gallery');
+    const first = get('#new-title, #home-boards-new');
+    const mark = first?.firstElementChild;
     return {
-      tiles: gallery ? [...gallery.querySelectorAll('a')].map((a) => ({ ...box(a), post: Number(a.hash.slice(2)), play: !!a.querySelector('[data-play-mark]') })) : [],
-      bones: gallery ? gallery.querySelectorAll('[aria-busy] > *').length : 0,
-      words: parts.map((part) => part.textContent).join(''),
-      wordsBox: parts.length > 0 ? { left: parts[0].getBoundingClientRect().left, right: parts.at(-1).getBoundingClientRect().right } : null,
-      title: box(document.querySelector('#new-title')),
-      feed: box(document.querySelector('#home-feed')),
-      news: box(document.querySelector('#home-news')),
-      newsTitle: box(document.querySelector('#home-news-title')),
+      tabs: [box(first), box(get('#home-media-title'))],
+      on: [...document.querySelectorAll('#new-title, #home-boards-new, #home-media-title')].filter((tab) => tab.getAttribute('aria-selected') === 'true').map((tab) => tab.textContent).join(),
+      box: box(get('#home-feed, #home-boards-new-panel, #home-gallery')),
+      news: box(get('#home-news')),
+      map: box(get('#home-boards-map')),
+      tiles: gallery ? [...gallery.querySelectorAll('a')].map((a) => ({ post: Number(a.hash.slice(2)), play: !!a.querySelector('[data-play-mark]'), picture: !!a.querySelector('img'), box: box(a) })) : [],
+      bones: gallery ? [...gallery.querySelectorAll('[aria-busy] > *')].map(box) : [],
+      words: gallery && gallery.querySelectorAll('a').length === 0 ? gallery.innerText.trim() : '',
+      top: gallery?.scrollTop ?? null,
+      bar: gallery ? gallery.offsetWidth - gallery.clientWidth : 0,
+      mark: mark && { name: mark.getAttribute('aria-label'), bars: getComputedStyle(mark).backgroundImage !== 'none', size: [mark.offsetWidth, mark.offsetHeight] },
+      title: first?.textContent,
+      line: first && getComputedStyle(first).borderBottomColor,
+      focus: document.activeElement?.id || document.activeElement?.hash || '',
+      panel: get('[aria-selected=true]#new-title, [aria-selected=true]#home-boards-new, [aria-selected=true]#home-media-title')?.getAttribute('aria-controls'),
       wide: document.documentElement.scrollWidth <= document.documentElement.clientWidth
     };
   });
-const tiles = (page, count) => page.waitForFunction((count) => document.querySelectorAll('#home-gallery a').length === count, count);
-const drawn = (page) => page.waitForFunction(() => [...document.querySelectorAll('#home-gallery img, #home-feed img')].every((img) => img.complete && img.naturalWidth > 0));
+const until = async (page, good, what) => {
+  let now;
+  for (const end = Date.now() + 8000; Date.now() < end; await page.waitForTimeout(50)) if (good((now = await look(page)))) return now;
+  throw new Error(`${what}: ${JSON.stringify({ ...now, tiles: now.tiles.slice(0, 3), bones: now.bones.length })}`);
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const places = ({ tabs, box, news, map }) => [tabs, box, news, map];
+const scrollTo = (page, top) => page.evaluate((top) => (document.querySelector('#home-gallery').scrollTop = top), top);
 const shot = async (page, name) => {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
+  await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 };
-const places = ({ title, feed, news, newsTitle }) => JSON.stringify([title, feed, news, newsTitle]);
-async function states(browser, engine) {
-  const seen = {};
-  for (const [name, gallery] of Object.entries({ loading: 'late', failed: 'broken', empty: { posts: [], media: { images: 0, videos: 0, bytes: 0, upTo: 40 } }, loaded: undefined })) {
-    const { context, page, answer } = await open(browser, { gallery });
-    if (name === 'loading') await page.waitForSelector('#home-gallery [aria-busy]');
-    else if (name === 'loaded') await tiles(page, 6);
-    else await page.waitForFunction(() => !document.querySelector('#home-gallery [aria-busy]') && !document.querySelector('#home-gallery-totals')?.textContent);
-    seen[name] = await look(page);
-    await shot(page, `${engine}-${name}`);
-    if (name === 'loading') {
-      answer();
-      await tiles(page, 6);
-      seen.landed = await look(page);
+const PHONE = { width: 390, height: 844, hasTouch: true, path: '/?view=boards' };
+const SIZES = (engine) => [{}, { width: NARROW[engine], height: 900 }, PHONE, { ...PHONE, width: 667, height: 375 }];
+
+async function sizes(browser, engine) {
+  for (const size of SIZES(engine)) {
+    for (const shape of ['block', 'soft', 'bubble']) {
+      const { context, page, phone, pages } = await open(browser, { ...size, shape, theme: shape === 'bubble' ? 'dark' : 'yotsuba' });
+      const at = `${engine} ${size.width ?? 1440} ${shape}`;
+      const before = await look(page);
+      check(`${at}: starts on new posts, no media asked`, before.on === 'new posts' && pages().length === 0 && before.tiles.length === 0, before.on);
+      const [[left], [, , right]] = before.tabs;
+      check(`${at}: a tab at each end`, Math.abs(left - before.box[0]) < 0.6 && Math.abs(right - before.box[2]) < 0.6, JSON.stringify([before.tabs, before.box]));
+      await page.locator(TAB).click();
+      const after = await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+      check(`${at}: switching moves nothing`, same(places(before), places(after)) && after.wide && after.bar === 0, JSON.stringify([places(before), places(after)]));
+      const cols = after.tiles.filter(({ box }) => box[1] === after.tiles[0].box[1]).length;
+      const [l, t, r, b] = after.tiles[0].box;
+      check(`${at}: the columns, the shape and the gaps`, cols === (phone ? 4 : 6) && Math.abs((r - l) / (b - t) - (phone ? 4 / 3 : 3 / 2)) < 0.02 && Math.abs(after.tiles[1].box[0] - r - 4) < 0.1 && Math.abs(after.tiles.at(cols).box[1] - b - 4) < 0.1, `${cols} ${r - l}x${b - t}`);
+      if (!size.width) check(`${at}: three and a half rows show`, Math.abs((after.box[3] - after.box[1]) / (b - t + 4) - 3.5) < 0.2, `${(after.box[3] - after.box[1]) / (b - t + 4)}`);
+      check(`${at}: newest first, videos with a mark`, after.tiles.every(({ post, play }, i) => post === MEDIA[i].postId && play === !!MEDIA[i].file), after.tiles.map(({ post }) => post).join());
+      await shot(page, `${engine}-${size.width ?? 1440}x${size.height ?? 900}-${shape}-media`);
+      await page.locator(posts(phone)).click();
+      const again = await until(page, ({ on }) => on === 'new posts', 'the list');
+      check(`${at}: and back`, same(places(before), places(again)));
+      await context.close();
     }
+  }
+}
+async function keys(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const { context, page, phone } = await open(browser, size);
+    const at = `${engine} ${size.width ?? 1440}`;
+    const [first, last] = [posts(phone).slice(1), TAB.slice(1)];
+    await page.locator(`#${first}`).focus();
+    const steps = [];
+    for (const [key, id] of [['ArrowRight', last], ['ArrowRight', first], ['ArrowLeft', last], ['Home', first], ['End', last]]) {
+      await page.keyboard.press(key);
+      const now = await look(page);
+      steps.push(now.focus === id && now.on === (id === last ? 'media' : 'new posts') && (await page.locator(`#${now.panel}`).getAttribute('role')) === 'tabpanel');
+    }
+    check(`${at}: arrows, home and end pick a tab`, steps.every(Boolean), steps.join());
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    const ring = await page.locator(TAB).evaluate((el) => getComputedStyle(el).outlineStyle);
+    check(`${at}: the focus shows`, ring === 'solid', ring);
+    await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    const { focus } = await look(page);
+    check(`${at}: tab goes into the pictures`, focus === `#p${NEWEST}`, focus);
+    const lit = await page.evaluate(async () => {
+      await new Promise((done) => setTimeout(done, 250));
+      const [caption, border] = [...document.activeElement.children].slice(-2);
+      return [getComputedStyle(caption).display === 'none' ? 'none' : getComputedStyle(caption).opacity, getComputedStyle(border).opacity, caption.innerText.replace(/\s+/g, ' ')];
+    });
+    check(`${at}: focus shows the border${phone ? '' : ' and the caption'}`, lit[1] === '1' && (phone ? lit[0] === 'none' : lit[0] === '1' && lit[2].includes(MEDIA[0].subject) && lit[2].includes('1h')), lit.join(' '));
     await context.close();
   }
-  const { loading, failed: broken, empty, loaded, landed } = seen;
-  check(`${engine}: nothing moves with the gallery loading, failed, empty or there`, [loading, broken, empty, landed].every((one) => places(one) === places(loaded)), Object.entries(seen).map(([name, one]) => `${name} ${one.feed.top}`).join(', '));
-  check(`${engine}: quiet places while it loads`, loading.bones === 6 && loading.tiles.length === 0, `${loading.bones}`);
-  check(`${engine}: nothing there when it failed or is empty`, [broken, empty].every((one) => one.tiles.length === 0 && one.bones === 0 && one.words === ''), `${broken.words}|${empty.words}`);
-  check(`${engine}: the totals`, loaded.words === '412 images · 23 videos · 1.2 GB', loaded.words);
-  check(`${engine}: the six newest, a video with its mark`, loaded.tiles.map(({ post, play }) => `${post}${play ? 'v' : ''}`).join() === '40,38,37v,33,33,30', loaded.tiles.map(({ post }) => post).join());
-  check(`${engine}: the last picture ends at the edge of the list`, Math.abs(loaded.tiles.at(-1).right - loaded.feed.right) < 0.02, `${loaded.tiles.at(-1).right} and ${loaded.feed.right}`);
 }
-async function widths(browser, engine) {
-  const { context, page } = await open(browser);
-  await tiles(page, 6);
-  const rows = [];
-  for (const width of [NARROW[engine], 800, 860, 920, 980, 1040, 1100, 1160, 1280, 1600, 1920]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-    rows.push({ width, ...(await look(page)) });
-    if (width <= 1040) await shot(page, `${engine}-narrow-${width}`);
+async function asks(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const { context, page, pages, asked, phone } = await open(browser, size);
+    const at = `${engine} ${size.width ?? 1440}`;
+    await page.waitForTimeout(700);
+    check(`${at}: home alone asks for no media`, pages().length === 0);
+    if (!phone) {
+      await page.locator(TAB).hover();
+      await page.waitForTimeout(400);
+      check(`${at}: the pointer over the tab asks once, and for no picture`, pages().length === 1 && (await look(page)).on === 'new posts', pages().join());
+    }
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    await page.waitForTimeout(300);
+    check(`${at}: opening it is one ask`, pages().length === 1, pages().join());
+    await scrollTo(page, 100000);
+    await until(page, ({ tiles }) => tiles.length === PAGE * 2, 'the second page');
+    const now = await look(page);
+    check(`${at}: far tiles wait for the reader`, now.tiles.at(-1).picture === false || now.tiles.slice(-4).every(({ picture, post }) => picture || !MEDIA.find((one) => one.postId === post).images.length), '');
+    await scrollTo(page, 100000);
+    const all = await until(page, ({ tiles }) => tiles.length === ALL, 'the last page');
+    check(`${at}: every one once, in order`, same(all.tiles.map(({ post }) => post), MEDIA.map(({ postId }) => postId)));
+    await scrollTo(page, 100000);
+    await page.waitForTimeout(400);
+    check(`${at}: the end is quiet`, pages().length === 3 && (await look(page)).tiles.length === ALL, pages().join());
+    const big = asked.filter((url) => /chat-images\/[^?]*$/.test(url));
+    check(`${at}: small copies only`, big.length === 0, big.join());
+    await context.close();
   }
-  const cut = rows.filter(({ tiles, words, wordsBox, title, feed, wide }) => !wide || !words || wordsBox.left < title.right || wordsBox.right > feed.right + 0.02 || (tiles.length > 0 && (tiles[0].left < wordsBox.right || Math.abs(tiles.at(-1).right - feed.right) > 0.02)));
-  const counts = rows.map(({ tiles }) => tiles.length);
-  check(`${engine}: a narrow line has fewer pictures and never cuts a word`, cut.length === 0 && counts.every((n, i) => i === 0 || n >= counts[i - 1]), rows.map(({ width, tiles, words }) => `${width}: ${tiles.length} ${words}`).join(', '));
-  await context.close();
 }
 async function living(browser, engine) {
-  const { context, page, asked, live, gone } = await open(browser, { gallery: { posts: [postOf(41, { images: [image('held')] }), ...LISTED], media: { ...TOTALS, upTo: 41 } } });
-  await page.waitForFunction(() => document.querySelector('#home-gallery a')?.hash === '#p40');
-  check(`${engine}: a picture held back leaves its place to the next`, (await look(page)).tiles.length === 6);
-  const first = (id) => page.waitForFunction((id) => document.querySelector('#home-gallery a')?.hash === `#p${id}`, id);
-  live(42, { images: [image('new')] });
-  await first(42);
-  const after = await look(page);
-  check(`${engine}: a new picture comes in by itself and is counted`, after.tiles.length === 6 && after.words.startsWith('413 images'), after.words);
-  gone(42);
-  await first(40);
-  check(`${engine}: a removed post takes its picture along`, (await look(page)).words.startsWith('412 images'));
-  await page.locator('#home-gallery a').nth(2).hover();
-  await page.waitForSelector('[data-preview]');
-  live(43, { images: [image('later')] });
-  await page.waitForTimeout(300);
-  check(`${engine}: nothing slides under the mouse`, (await look(page)).tiles[0].post === 40);
-  const card = await page.evaluate(() => {
-    const el = document.querySelector('[data-preview]');
-    return { words: el.textContent, pictures: el.querySelectorAll('[data-picture]').length, bottom: el.getBoundingClientRect().bottom, line: document.querySelector('#home-gallery a').getBoundingClientRect().top };
-  });
-  check(`${engine}: the preview of the post stands over the pictures`, card.words.includes(postOf(37).subject) && card.pictures > 0 && card.bottom <= card.line, JSON.stringify(card));
-  await page.mouse.move(700, 300);
-  await first(43);
-  const big = asked.filter((url) => /chat-images\/(a|b|c|d|e|f|g|new|later)$/.test(url));
-  check(`${engine}: only small copies, and one ask for the list`, big.length === 0 && asked.filter((url) => url.includes('with=pictures')).length === 1, big.join());
-  await page.locator('#home-gallery a').first().click();
-  await page.waitForURL(/\/board\/random\/t3#p43$/);
-  check(`${engine}: a press opens the post`, true);
+  for (const size of [{}, PHONE]) {
+    const { context, page, live, gone, phone, state } = await open(browser, { ...size, still: false });
+    const at = `${engine} ${size.width ?? 1440}`;
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    await page.mouse.move(size.width ? 200 : 700, size.width ? 5 : 250);
+    live(501, { images: [image('new')] });
+    await until(page, ({ tiles }) => tiles[0].post === 501, 'the new one');
+    check(`${at}: a new one comes in at the front`, true);
+    gone(501);
+    await until(page, ({ tiles }) => tiles[0].post === NEWEST, 'the removed one left');
+    check(`${at}: a removed post takes its picture along`, true);
+    await scrollTo(page, 90);
+    await page.waitForTimeout(200);
+    const was = await look(page);
+    live(503, { images: [image('later')] });
+    await page.waitForTimeout(500);
+    const now = await look(page);
+    check(`${at}: nothing moves under somebody who scrolled`, now.top === 90 && same(was.tiles.map(({ post, box }) => [post, box]).slice(0, 24), now.tiles.map(({ post, box }) => [post, box]).slice(0, 24)), `${now.tiles[0].post}`);
+    await scrollTo(page, 0);
+    await until(page, ({ tiles }) => tiles[0].post === 503, 'it comes at the top');
+    check(`${at}: it is there at the top`, true);
+    if (!phone) {
+      await page.locator('#home-gallery a').nth(8).hover();
+      const held = await until(page, ({ mark }) => mark.bars, 'the red bars');
+      live(505, { images: [image('held')] });
+      await page.waitForTimeout(400);
+      const still = await look(page);
+      check(`${at}: the gallery holds the feed`, still.tiles[0].post === 503 && held.title === 'new posts' && held.mark.name === 'paused' && same(held.mark.size, [8, 8]) && same(held.tabs, was.tabs), JSON.stringify([held.title, held.mark]));
+      const caption = await page.evaluate(async () => {
+        await new Promise((done) => setTimeout(done, 250));
+        const tile = document.querySelector('#home-gallery a:hover');
+        return [...tile.children].slice(-2).map((one) => getComputedStyle(one).opacity).join() + ` ${document.querySelectorAll('[data-preview]').length}`;
+      });
+      check(`${at}: hover shows the border and the caption, no card`, caption === '1,1 0', caption);
+      await shot(page, `${engine}-hover`);
+      await page.mouse.move(700, 250);
+      await until(page, ({ tiles, mark }) => tiles[0].post === 505 && !mark.bars, 'the held one');
+      check(`${at}: and lets it go`, true);
+      await page.locator(posts(false)).click();
+      await page.locator('#home-feed li a').nth(2).hover();
+      const list = await until(page, ({ mark }) => mark.bars, 'the red bars over the list');
+      check(`${at}: the list holds it the same way, the green line stays`, same(list.tabs, was.tabs) && list.title === 'new posts' && list.line !== was.line, `${list.line}`);
+      await shot(page, `${engine}-held`);
+    }
+    state.media = [];
+    await context.close();
+  }
+}
+async function back(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const { context, page, pages } = await open(browser, size);
+    const at = `${engine} ${size.width ?? 1440}`;
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    await scrollTo(page, 100000);
+    await until(page, ({ tiles }) => tiles.length === PAGE * 2, 'the second page');
+    await page.waitForTimeout(200);
+    await scrollTo(page, 300);
+    await page.waitForTimeout(200);
+    const was = await look(page);
+    await page.locator('#home-gallery a').nth(30).evaluate((link) => link.click());
+    await page.waitForURL(/\/board\//);
+    await page.goBack();
+    const now = await until(page, ({ top }) => top === 300, 'the place');
+    check(`${at}: back keeps the tab and the place`, now.on === 'media' && same(now.tiles.map(({ post }) => post), was.tiles.map(({ post }) => post)) && pages().length === 2, `${now.on} ${now.top} ${pages().length}`);
+    await page.locator(posts(!!size.width)).click();
+    await page.locator(TAB).click();
+    await until(page, ({ top }) => top === 300, 'the place after a look at the list');
+    check(`${at}: a look at the list keeps it too`, pages().length === 2, `${pages().length}`);
+    await page.reload();
+    const again = await until(page, ({ top }) => top === 300, 'the place after a reload');
+    check(`${at}: and a reload`, again.on === 'media');
+    await context.close();
+  }
+  const { context, page } = await open(browser);
+  await page.locator(TAB).click();
+  await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+  await page.locator('#home-boards-title').click();
+  await page.waitForURL(/\/board$/);
+  await page.locator('a[href="/"]').first().click();
+  const fresh = await until(page, ({ box }) => box !== null, 'home again');
+  check(`${engine}: a new visit starts on new posts`, fresh.on === 'new posts', fresh.on);
   await context.close();
 }
-async function words(browser, engine) {
-  const { context, page } = await open(browser, { before: { 'boards:filters': JSON.stringify({ words: ['laptop'] }) } });
-  await page.waitForSelector('#home-gallery a');
-  const { tiles: shown } = await look(page);
-  check(`${engine}: a hidden word hides the picture`, shown.length > 0 && shown.every(({ post }) => postOf(post).subject !== 'old laptop thread'), shown.map(({ post }) => post).join());
+async function filters(browser, engine) {
+  const held = postOf(NEWEST + 1, { images: [image('held')] });
+  const { context, page, pages } = await open(browser, { media: [held, ...MEDIA], before: { 'boards:filters': JSON.stringify({ words: ['laptop'] }) } });
+  await page.locator(TAB).click();
+  const { tiles } = await until(page, ({ tiles }) => tiles.length > 12 && tiles[0].post !== held.postId, 'the gallery');
+  check(`${engine}: a hidden word hides its pictures`, tiles.every(({ post }) => postOf(post).subject !== 'old laptop thread'), tiles.map(({ post }) => post).join());
+  check(`${engine}: a picture held back leaves its place to the next`, tiles[0].post === MEDIA.find((post) => post.subject !== 'old laptop thread').postId, `${tiles[0].post}`);
   await context.close();
+  const none = await open(browser, { before: { 'boards:filters': JSON.stringify({ words: SUBJECTS.slice(0, 5) }) } });
+  await none.page.locator(TAB).click();
+  const empty = await until(none.page, ({ words }) => words !== '', 'the end of a hidden list');
+  check(`${engine}: with everything hidden it looks to the end, then says so`, empty.words === 'no media yet' && none.pages().length === 3, `${empty.words} ${none.pages().length}`);
+  await none.context.close();
+  check(`${engine}: a hidden word costs no extra page`, pages().length <= 2, pages().join());
+}
+async function states(browser, engine) {
+  for (const size of [{}, PHONE, { ...PHONE, width: 667, height: 375 }]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const two = await open(browser, { ...size, media: MEDIA.slice(0, 2), shape: 'bubble', theme: 'dark' });
+    two.state.broken = true;
+    await two.page.route(/with=pictures/, (route) => route.fallback());
+    await two.page.locator(TAB).click();
+    const broken = await until(two.page, ({ words }) => words !== '', 'the failed load');
+    check(`${at}: a failed load says so with try again`, /^media did not load\s+try again$/.test(broken.words), broken.words);
+    await shot(two.page, `${engine}-${size.width ?? 1440}-failed`);
+    two.state.broken = false;
+    let go;
+    two.state.wait = new Promise((done) => (go = done));
+    await two.page.locator('#home-gallery-retry').click();
+    const loading = await until(two.page, ({ bones }) => bones.length === 24, 'the quiet tiles');
+    await shot(two.page, `${engine}-${size.width ?? 1440}-loading`);
+    go();
+    const few = await until(two.page, ({ tiles }) => tiles.length === 2, 'two pictures');
+    check(`${at}: two pictures stand where the quiet tiles were`, same(few.tiles.map(({ box }) => box), loading.bones.slice(0, 2)), JSON.stringify([few.tiles.map(({ box }) => box), loading.bones.slice(0, 2)]));
+    await shot(two.page, `${engine}-${size.width ?? 1440}-two`);
+    const empty = await open(browser, { ...size, shape: 'bubble', theme: 'dark', media: [], feed: FEED.map((post) => ({ ...post, images: [], file: null })) });
+    await empty.page.locator(TAB).click();
+    const none = await until(empty.page, ({ words }) => words !== '', 'no media');
+    check(`${at}: no media yet`, none.words === 'no media yet', none.words);
+    check(`${at}: every state has the same places`, [broken, loading, few, none].every((one) => same([one.box, one.news, one.map], [few.box, few.news, few.map])));
+    await shot(empty.page, `${engine}-${size.width ?? 1440}-empty`);
+    await two.context.close();
+    await empty.context.close();
+  }
 }
 async function phone(browser, engine) {
-  const { context, page, asked } = await open(browser, { width: 390, height: 844, hasTouch: true });
-  await page.waitForTimeout(1500);
-  check(`${engine}: a phone asks for none of it`, !asked.some((url) => url.includes('with=pictures')) && (await page.locator('#home-gallery').count()) === 0);
+  const { context, page } = await open(browser, { ...PHONE, path: '/' });
+  const seen = await page.evaluate(() => document.querySelector('#home-pages').scrollLeft);
+  await page.locator('#home-tab-1').click();
+  await page.waitForFunction(() => document.querySelector('#home-pages').scrollLeft === innerWidth);
+  await page.locator(TAB).tap();
+  await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+  const can = await page.evaluate(() => {
+    const box = document.querySelector('#home-gallery');
+    return [getComputedStyle(box).touchAction, box.scrollHeight > box.clientHeight, document.querySelector('#home-page-1').scrollHeight <= document.querySelector('#home-page-1').clientHeight];
+  });
+  check(`${engine}: a phone scrolls the gallery and not the page`, seen === 0 && can[0] === 'auto' && can[1] && can[2], can.join());
+  const tall = await page.locator(TAB).evaluate((el) => {
+    const row = el.closest('h2').getBoundingClientRect();
+    const { left, width } = el.getBoundingClientRect();
+    return row.height === 44 && [row.top + 1, row.bottom - 1].every((y) => document.elementFromPoint(left + width / 2, y) === el);
+  });
+  check(`${engine}: a finger has the whole row`, tall);
   await context.close();
 }
+const PARTS = [sizes, keys, asks, living, back, filters, states, phone].filter((part) => !process.env.ONLY || process.env.ONLY.split(',').includes(part.name));
 (async () => {
   await Promise.all(
     [chromium, webkit].filter((type) => !process.env.ENGINE || process.env.ENGINE === type.name()).map(async (type) => {
       const browser = await type.launch();
-      for (const part of [states, widths, living, words, phone]) {
+      for (const part of PARTS) {
         try {
           await part(browser, type.name());
         } catch (e) {

@@ -5,19 +5,14 @@ export interface GetFeedResponse {
   posts: FeedPost[]
 }
 
-export interface MediaTotals {
-  images: number
-  videos: number
-  bytes: number | null
-  upTo: number
-}
-
 export interface GetGalleryResponse extends GetFeedResponse {
-  media?: MediaTotals | null
+  next: number | null
 }
 
-export function getGallery(options?: RequestOptions): Promise<GetGalleryResponse> {
-  return request<GetGalleryResponse>('GET', '/api/feed?with=pictures', undefined, options)
+const GALLERY_PAGE = 48
+
+export function getGallery(before: number | null, options?: RequestOptions): Promise<GetGalleryResponse> {
+  return request<GetGalleryResponse>('GET', `/api/feed?with=pictures&limit=${GALLERY_PAGE}${before === null ? '' : `&before=${before}`}`, undefined, options)
 }
 
 export function getFeed(seen = 0, options?: RequestOptions): Promise<GetFeedResponse> {

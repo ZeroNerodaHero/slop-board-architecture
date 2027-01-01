@@ -3,7 +3,7 @@ import { type RefObject, useLayoutEffect, useState } from 'react'
 import { PHONE_HEIGHT } from '@/app/home/treemap'
 
 export const PAGE_TOP = 10
-export const FEED_HEAD = 32
+export const FEED_HEAD = 44
 export const FEED_ROW = 50
 export const FEED_GAP = 2
 const FEED_LEAST = FEED_ROW * 2.5 + FEED_GAP * 2

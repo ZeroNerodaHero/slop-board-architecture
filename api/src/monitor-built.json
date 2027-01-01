@@ -282,23 +282,21 @@
       "id": "home-gallery",
       "group": "home",
       "name": "newest images and videos",
-      "what": "Shows the six newest images and videos from the boards as small pictures, and how many there are in all.",
-      "where": "home page on a computer, right end of the \"new posts\" title",
+      "what": "Shows the newest images and videos from the boards as a gallery, in the place of the new posts.",
+      "where": "home page, the \"media\" tab beside \"new posts\", on a phone under the boards",
       "link": "https://nodentity.xyz/",
       "date": "2026-12-31",
       "pr": 2995,
       "how": [
-        "Left of the pictures are the totals: images, videos and their size. They count posts on the boards only, never private messages or groups.",
-        "The size shows once nearly all images have a known size.",
-        "Press a picture to go to its post. Rest the mouse on one to see the post over it.",
-        "A new one comes in by itself. In a narrow window there are fewer pictures, or only the totals."
+        "Press \"media\" for the gallery and \"new posts\" for the list. Both have the same size, and back from a post brings the same tab.",
+        "Press a picture to go to its post. On a computer, rest the mouse on one to see its board, age and subject.",
+        "Scroll down for older ones. A new one comes in at the front by itself."
       ],
       "also": [
         "gallery",
         "new pictures",
         "latest images",
-        "media totals",
-        "storage used"
+        "media tab"
       ]
     },
     {
@@ -333,7 +331,7 @@
       "date": "2026-12-17",
       "pr": 914,
       "how": [
-        "The heading changes from \"new posts\" to \"paused\".",
+        "The mark beside \"new posts\" turns into two red bars. Resting on the media tab's pictures does the same.",
         "Posts that came in while you waited show up when the mouse leaves."
       ],
       "also": [
@@ -7280,6 +7278,17 @@
       "what": "A row that held only the board's name. The name is still in the bottom row, next to the replies and views.",
       "date": "2027-01-01",
       "pr": 3454
+    },
+    {
+      "id": "home-media-totals",
+      "name": "counts of images and videos on home",
+      "what": "The small pictures and the counts beside \"new posts\". The pictures are in the media tab now, the counts are gone.",
+      "date": "2027-01-01",
+      "pr": 3459,
+      "also": [
+        "media totals",
+        "storage used"
+      ]
     },
     {
       "id": "news-post-page",

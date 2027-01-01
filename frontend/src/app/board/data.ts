@@ -1,4 +1,4 @@
-import { type QueryKey, type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { type InfiniteData, type QueryKey, type UseQueryResult, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -6,7 +6,7 @@ import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, putCard, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
 import { boardKeys } from '@/app/board/keys'
-import { boardsCopy, feedCopy, galleryCopy, patchLastCards } from '@/app/board/last-lists'
+import { boardsCopy, feedCopy, patchLastCards } from '@/app/board/last-lists'
 import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import type { GetAsksResponse } from '@/contracts/ask'
 import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
@@ -59,6 +59,7 @@ export const FRAMED = { staleTime: Infinity, refetchOnWindowFocus: false } as co
 
 export const FEED_MAX = 72
 export const BOARDS_FRESH_MS = 60_000
+const GALLERY_FRESH_MS = 60_000
 const COUNTS_MS = 500
 const GIVEN_UP_MS = 300_000
 
@@ -233,9 +234,32 @@ export function loadFeed(waiting = 0): Promise<GetFeedResponse> {
   return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data, waiting)
 }
 
-export async function loadGallery(): Promise<GetGalleryResponse> {
-  const data = await afterWords(boardKeys.gallery, await getGallery(loadOptions(boardKeys.gallery)))
+async function galleryPage(before: number | null): Promise<GetGalleryResponse> {
+  const data = await afterWords(boardKeys.gallery, await getGallery(before, loadOptions(boardKeys.gallery)))
   return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
+}
+
+export function useGalleryPages(on: boolean) {
+  const query = useInfiniteQuery({
+    queryKey: boardKeys.gallery,
+    queryFn: ({ pageParam }) => galleryPage(pageParam),
+    initialPageParam: null as number | null,
+    getNextPageParam: (last) => last.next,
+    staleTime: GALLERY_FRESH_MS,
+    enabled: on,
+    meta: COMES_BACK,
+    ...TAB_LONG
+  })
+  const { failure, retry } = useFailure(boardKeys.gallery, query)
+  return {
+    pages: query.data?.pages,
+    failure,
+    retry,
+    unloaded: query.hasNextPage,
+    more: query.hasNextPage && !query.isFetching,
+    broken: query.isFetchNextPageError,
+    next: () => void query.fetchNextPage()
+  }
 }
 
 function newestInFeed(data: GetFeedResponse): number {
@@ -605,9 +629,7 @@ export function removedFrame(frame: ServerFrame): number | null {
   const drop = (data: GetFeedResponse | undefined) => dropFeedPost(data, frame.postId)
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, drop)
   feedCopy.patch(drop)
-  const dropPictures = (data: GetGalleryResponse | undefined) => dropFeedPost(data, frame.postId)
-  queryClient.setQueryData<GetGalleryResponse>(boardKeys.gallery, dropPictures)
-  galleryCopy.patch(dropPictures)
+  queryClient.setQueryData<InfiniteData<GetGalleryResponse>>(boardKeys.gallery, (data) => data && { ...data, pages: data.pages.map((page) => dropFeedPost(page, frame.postId) ?? page) })
   return frame.postId
 }
 

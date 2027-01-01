@@ -23,6 +23,7 @@ import { compactCount } from '@/utils/count';
 import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
 import { useHeldFeed } from '@/app/home/feed-hold';
+import { FeedTabKeeper } from '@/app/home/feed-tabs';
 import { PhoneHome } from '@/app/home/PhoneHome';
 import { ThreadTabs, ThreadTiles } from '@/app/home/recent';
 import { BoardCats } from '@/app/home/side';
@@ -258,7 +259,11 @@ dropWords('home-groups');
 export function HomePage() {
   const phone = useIsMobile();
   useHeldFeed();
-  return <WindowKeeper>{phone ? <PhoneHome /> : <WideHome />}</WindowKeeper>;
+  return (
+    <WindowKeeper>
+      <FeedTabKeeper>{phone ? <PhoneHome /> : <WideHome />}</FeedTabKeeper>
+    </WindowKeeper>
+  );
 }
 
 function WideHome() {

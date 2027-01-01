@@ -8,9 +8,11 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
 import { useEarlyFilters } from '@/app/board/prefs'
 import { useArrivals } from '@/app/home/arrivals'
-import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
+import { setFeedHover, useFeedPosts } from '@/app/home/feed-hold'
+import { FeedTabRow, useFeedTab } from '@/app/home/feed-tabs'
 import { allowsPost, quoteOf, TEXT_MOST } from '@/app/home/feed-words'
 import { Gallery } from '@/app/home/gallery'
+import { useKeptTop } from '@/app/home/kept-top'
 import { NEWS_KEY, newsCopy } from '@/app/home/last-news'
 import { NewsPreviewCard, useNewsPreviewAhead } from '@/app/home/NewsPreviewCard'
 import { newsSlot } from '@/app/home/news-slot'
@@ -26,7 +28,7 @@ import { olderThan } from '@/infra/tab-return'
 import { Button } from '@/shared-components/Button'
 import { ClosedText } from '@/shared-components/ClosedText'
 import { RowText } from '@/shared-components/RowText'
-import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
+import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { ThreadPreviewCard } from '@/shared-components/ThreadPreviewCard'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { signPieces } from '@/shared-components/direction-marks'
@@ -50,16 +52,6 @@ const CUT = `${CELL} pointer-events-none`
 const AGE = 'text-right text-textTertiary'
 const NEW_COLS = 'grid-cols-[4.5rem_minmax(0,2fr)_minmax(0,3fr)_1.75rem_4.375rem] max-md:grid-cols-[4.25rem_minmax(0,2fr)_minmax(0,3fr)_1.625rem_4.125rem]'
 const NEWS_COLS = 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.375rem] max-md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)_4.125rem]'
-
-function NewPill() {
-  const paused = useFeedHeld()
-  return (
-    <span id="new-title" className={cn(SECTION_TITLE, 'bubble:before:hidden text-sm', paused ? 'border-decrease bubble:before:bg-decrease' : NEW_LINE)}>
-      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', paused ? 'bg-decrease' : 'bg-increase')} />
-      {paused ? 'paused' : 'new posts'}
-    </span>
-  )
-}
 
 function NewRow({ post, eager }: { post: FeedPost; eager: boolean }) {
   const [onAge, setOnAge] = useState(false)
@@ -105,6 +97,8 @@ function NewPosts() {
   const top = useRef<number | undefined>(undefined)
   const settling = useRef<number | undefined>(undefined)
   const first = shown[0]?.postId
+  const { seen } = useFeedTab()
+  useKeptTop(box, 'feed-posts', seen('posts'))
 
   useLayoutEffect(() => {
     const el = box.current
@@ -127,6 +121,8 @@ function NewPosts() {
     <div
       ref={box}
       data-tip-clip=""
+      role="tabpanel"
+      aria-labelledby="new-title"
       id="home-feed"
       className={cn(NEW_BOX, HIDE_BARS)}
       onScrollEnd={(e) => {
@@ -209,19 +205,17 @@ function HeadlineRow({ item }: { item: SiteNewsPost }) {
 }
 
 export function SiteNews() {
+  const { tab } = useFeedTab()
   const { posts: headlines, loading, failed, retrying, retry } = useHomeNews()
   useNewsPreviewAhead()
   const show = newsSlot({ loading, failed, count: headlines.length })
   return (
     <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
-      <section aria-labelledby="new-title" data-title="new posts" className={PANE}>
-        <div className="flex min-h-9 items-center justify-between gap-3">
-          <h2 className="flex shrink-0 items-center">
-            <NewPill />
-          </h2>
-          <Gallery />
-        </div>
-        <NewPosts />
+      <section aria-label="newest" data-title="new posts" className={PANE}>
+        <h2 className="flex min-h-9 items-center">
+          <FeedTabRow title="new-title" panel="home-feed" />
+        </h2>
+        {tab === 'media' ? <Gallery place="feed-media" className="h-[13.25rem]" hovers /> : <NewPosts />}
       </section>
       <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
         <h2 className="flex min-h-9 items-center">

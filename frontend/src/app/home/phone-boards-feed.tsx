@@ -11,7 +11,9 @@ import { boardHue } from '@/app/home/board-hue'
 import { useArrivals } from '@/app/home/arrivals'
 import { FEED_ROW, wholeRows } from '@/app/home/boards-room'
 import { useFeedLoad } from '@/app/home/feed-hold'
+import { FeedTabRow, useFeedTab } from '@/app/home/feed-tabs'
 import { stillPosts } from '@/app/home/feed-still'
+import { Gallery } from '@/app/home/gallery'
 import { useKeptTop } from '@/app/home/kept-top'
 import { allows } from '@/contracts/board-filters'
 import type { FeedPost } from '@/contracts/model'
@@ -32,13 +34,20 @@ const FLOOR = 'pb-[max(10px,env(safe-area-inset-bottom))]'
 const STILL = 'touch-pan-x touch-pinch-zoom'
 const BOX = cn('min-h-0 flex-1 overflow-x-hidden rounded-t-card', HIDE_BARS)
 
-function FeedShell({ stands, children }: { stands: boolean; children: ReactNode }) {
+function FeedShell({ stands, near, children }: { stands: boolean; near: boolean; children: ReactNode }) {
+  const { tab } = useFeedTab()
   return (
-    <section aria-labelledby="home-boards-new" className={cn('relative', stands && 'flex min-h-0 flex-1 flex-col')}>
-      <h2 id="home-boards-new" className={cn('flex h-[32px] items-center pl-[7px] pt-[10px] font-code text-[10px] font-normal text-textTertiary', stands && `shrink-0 ${STILL}`)}>
-        new
+    <section aria-label="newest" className={cn('relative', stands && 'flex min-h-0 flex-1 flex-col')}>
+      <h2 id="home-boards-newest" className={cn('flex h-[44px] items-end pb-0.5 bubble:items-center bubble:pb-0', stands && `shrink-0 ${STILL}`)}>
+        <FeedTabRow title="home-boards-new" panel="home-boards-new-panel" />
       </h2>
-      {children}
+      {tab === 'media' ? (
+        <Gallery place="boards-media" near={near} className={stands ? 'min-h-0 flex-1 overscroll-y-contain' : 'h-[310px]'} under={stands ? FLOOR : undefined} quiet={stands ? STILL : undefined} />
+      ) : (
+        <div id="home-boards-new-panel" role="tabpanel" aria-labelledby="home-boards-new" className={cn(stands && 'flex min-h-0 flex-1 flex-col')}>
+          {children}
+        </div>
+      )}
     </section>
   )
 }
@@ -116,11 +125,11 @@ function FeedRow({ post, hue, near, slides = false }: { post: FeedPost; hue: num
   )
 }
 
-export function FeedBones({ stands }: { stands: boolean }) {
+export function FeedBones({ stands, near }: { stands: boolean; near: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const whole = useWhole(box)
   return (
-    <FeedShell stands={stands}>
+    <FeedShell stands={stands} near={near}>
       <div ref={box} className={cn(stands && cn(BOX, STILL, 'overflow-y-hidden'))}>
         <Skeleton className="flex flex-col gap-[2px]">
           {Array.from({ length: stands ? whole + 2 : ROWS }, (_, at) => (
@@ -132,9 +141,9 @@ export function FeedBones({ stands }: { stands: boolean }) {
   )
 }
 
-export function FeedOutline({ stands }: { stands: boolean }) {
+export function FeedOutline({ stands, near }: { stands: boolean; near: boolean }) {
   return (
-    <FeedShell stands={stands}>
+    <FeedShell stands={stands} near={near}>
       <Slots stands={stands} />
     </FeedShell>
   )
@@ -190,18 +199,19 @@ function StandingList({ posts, hues, near, restore }: ListProps & { restore: boo
 export function PhoneFeed({ hues, near, stands, restore }: { hues: ReadonlyMap<string, number>; near: boolean; stands: boolean; restore: boolean }) {
   const { posts, failed, retry } = useFeedLoad()
   const { ready } = useEarlyFilters()
+  const { seen } = useFeedTab()
   const lists = stands && !failed && !!posts && ready
   const [past, setPast] = useState({ lists: false, listed: false })
   if (past.lists !== lists) setPast({ lists, listed: past.listed || past.lists })
   if (failed) {
     return (
-      <FeedShell stands={stands}>
+      <FeedShell stands={stands} near={near}>
         <Slots stands={stands} />
         <div
           id="home-boards-new-failed"
           aria-live="polite"
           className={cn(
-            'absolute inset-x-0 top-[32px] flex flex-col items-center justify-center gap-3 rounded-card border border-primaryStroke bg-backgroundSecondary text-sm text-textSecondary',
+            'absolute inset-x-0 top-[44px] flex flex-col items-center justify-center gap-3 rounded-card border border-primaryStroke bg-backgroundSecondary text-sm text-textSecondary',
             stands ? `bottom-[max(10px,env(safe-area-inset-bottom))] ${STILL}` : 'bottom-0'
           )}
         >
@@ -213,10 +223,10 @@ export function PhoneFeed({ hues, near, stands, restore }: { hues: ReadonlyMap<s
       </FeedShell>
     )
   }
-  if (!posts || !ready) return <FeedBones stands={stands} />
+  if (!posts || !ready) return <FeedBones stands={stands} near={near} />
   return (
-    <FeedShell stands={stands}>
-      {stands ? <StandingList posts={posts} hues={hues} near={near} restore={restore || past.listed} /> : <FlowList posts={posts} hues={hues} near={near} />}
+    <FeedShell stands={stands} near={near}>
+      {stands ? <StandingList posts={posts} hues={hues} near={near} restore={restore || past.listed || seen('posts')} /> : <FlowList posts={posts} hues={hues} near={near} />}
     </FeedShell>
   )
 }
