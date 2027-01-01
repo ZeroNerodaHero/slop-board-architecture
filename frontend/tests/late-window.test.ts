@@ -5960,6 +5960,69 @@ for (const by of ['the keys', 'the button']) {
     await press('channel-role-blue')
   }
 
+  const wholeListLost = async () => {
+    withThree({ roles: ['red', 'green'] })
+    numbered(7)
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await save()
+    if (!has('channel-name')) await press('channel-open-one')
+    await press('channel-role-blue')
+    await save()
+    globalThis.dispatchEvent(new Event('pagehide'))
+    await pass(300)
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    slow = null
+    await pass(1000)
+    assert.deepEqual([rolePuts().at(-1), inWindow()], ['one/roles ["blue"]', lostBefore])
+    if (!has('channel-name')) await press('channel-open-one')
+  }
+  const redDeleted = async () => {
+    room = { ...room, roles: room.roles.filter((one) => one.id !== 'red') }
+    numbered(8)
+    await elsewhere({ roles: ['green'] })
+  }
+  const closesTold = async () => {
+    whats.length = 0
+    await shut()
+    await pass(1000)
+    return [stage.shown, whats]
+  }
+
+  for (const ends of ['is told when settings are closed', 'is not told once that list arrived'])
+    test(`the line of a lost list of roles picked after everyone stays over a save of nothing in the form opened again after cancel, and ${ends}, saved by ${by}`, async () => {
+      await wholeListLost()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await redDeleted()
+      assert.deepEqual([lit('seers-everyone', 'role-blue', 'role-green'), inWindow()], [[false, false, true], lostBefore])
+      await savesNothing()
+      assert.equal(inWindow(), here(lostBefore))
+      const arrives = ends.startsWith('is not')
+      if (arrives) {
+        numbered(9)
+        await elsewhere({ roles: ['blue'] })
+      }
+      assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
+    })
+
+  for (const ends of ['is told when settings are closed without a save', 'is not told when that list arrived before settings are closed'])
+    test(`a lost list of roles picked after everyone and taken back ${ends}, saved by ${by}`, async () => {
+      await wholeListLost()
+      await press('channel-role-blue')
+      await redDeleted()
+      assert.deepEqual([lit('seers-everyone', 'role-blue', 'role-green'), inWindow()], [[true, false, false], lostBefore])
+      const arrives = ends.startsWith('is not')
+      if (arrives) {
+        numbered(9)
+        await elsewhere({ roles: ['blue'] })
+      }
+      assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
+    })
+
   for (const how of ['alone', 'in turn', 'at once'])
     test(`the line of a lost list of roles picked after everyone stays in a channel open to everyone, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, and is told when settings are closed, saved by ${by}`, async () => {
       await pickedAfterEveryone()
