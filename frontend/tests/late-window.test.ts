@@ -10430,7 +10430,7 @@ test('channel window: a rename that is not saved waits for a newer one that is s
   newer!.go()
   await pass(500)
   lost = null
-  assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [['group-action-error: not saved: not your channel'], '#one not saved'])
+  assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [['group-action-error: not saved: not your channel'], '#one name not saved'])
 })
 
 test('channel window: a rename left unwritten is not told when the newer one in settings breaks off and its second try is stored', async () => {
@@ -10476,13 +10476,13 @@ test('channel window: a refused rename takes the place of an older one without a
   newer!.go()
   await pass(500)
   lost = null
-  assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [['group-action-error: not saved: not your channel'], '#one not saved'])
+  assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [['group-action-error: not saved: not your channel'], '#one name not saved'])
 })
 
 for (const first of ['older', 'newer'])
-  for (const [again, words, reason] of [
-    ['name', 'newer', 'not your channel'],
-    ['about', 'other words', first === 'older' ? 'not allowed, not your channel' : 'not your channel, not allowed']
+  for (const [again, words, title, reason] of [
+    ['name', 'newer', 'name', 'not your channel'],
+    ['about', 'other words', 'about and name', 'not your channel, not allowed']
   ] as const)
     test(`channel window: a rename and then ${again === 'name' ? 'another name' : 'an about'} are refused, the ${first} one answered first: ${again === 'name' ? 'only the reason of the last save stands' : 'both reasons stand'}`, async () => {
       await nameLate()
@@ -10499,7 +10499,7 @@ for (const first of ['older', 'newer'])
       for (const answer of first === 'older' ? answers : answers.reverse()) await answer()
       await pass(1000)
       lost = null
-      assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [[`group-action-error: not saved: ${reason}`], '#one not saved'])
+      assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [[`group-action-error: not saved: ${reason}`], `#one ${title} not saved`])
     })
 
 test('channel window: a rename that gets no answer is told after a newer one was refused as taken', async () => {
@@ -18172,10 +18172,10 @@ for (const [what, edit, meanwhile, answer, title, why] of [
   ['the name, the about is stored', { name: 'news', about: 'words' }, null, allBut('name', 'other'), '#other name', 'changed somewhere else'],
   ['the only part, the about', { about: 'words' }, null, NOTHING_WRITTEN, '#one about', 'changed somewhere else'],
   ['the only part, the name somebody else changed', { name: 'news' }, theyRename, NOTHING_WRITTEN, '#songs name', 'changed somewhere else'],
-  ['both', { name: 'news', about: 'words' }, null, NOTHING_WRITTEN, '#one', 'changed somewhere else'],
-  ['both, after somebody else changed the name', { name: 'news', about: 'words' }, theyRename, NOTHING_WRITTEN, '#songs', 'changed somewhere else'],
-  ['a name that is taken', { name: 'news' }, null, TAKEN, '#one', 'name taken'],
-  ['both, the name is taken', { name: 'news', about: 'words' }, null, TAKEN, '#one', 'name taken']
+  ['both', { name: 'news', about: 'words' }, null, NOTHING_WRITTEN, '#one about and name', 'changed somewhere else'],
+  ['both, after somebody else changed the name', { name: 'news', about: 'words' }, theyRename, NOTHING_WRITTEN, '#songs about and name', 'changed somewhere else'],
+  ['a name that is taken', { name: 'news' }, null, TAKEN, '#one name', 'name taken'],
+  ['both, the name is taken', { name: 'news', about: 'words' }, null, TAKEN, '#one about and name', 'name taken']
 ] as const)
   for (const away of [false, true])
     test(`channel window: closed, not saved: ${what}: the title names the channel${away ? ' behind its group on another page' : ''}`, async () => {
@@ -19646,7 +19646,7 @@ test('a channel saved from the room, the window shut and the page left: no answe
     store.set(auth.meAtom, next)
     await givesUp(PUT_ONE)
     assert.deepEqual(stage.shown, next === 'ann' ? ['group-action-error: not saved: no answer'] : [])
-    if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['slop', '#one not saved'])
+    if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['slop', '#one about not saved'])
     leave()
   }
 })

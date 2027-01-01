@@ -274,11 +274,11 @@ test('two presses are both named, more of them are changes', () => {
 test('a press that names itself on its own page does so alone and beside its like, and beside another press the notice reads as before', () => {
   const save = (what: string, why = 'no answer') => undone('saved', what, new Error(why), undefined, true)
   const one = save('#music about')
-  const two = withMore(one, save('#songs', 'name taken'))
+  const two = withMore(one, save('#songs name', 'name taken'))
   assert.deepEqual(refusalWords(one, false), { text: 'not saved: no answer', lead: '#music about not saved' })
   assert.deepEqual(refusalWords(one, true), refusalWords(one, false))
-  assert.deepEqual(refusalWords(two, false), { text: 'not saved: no answer; name taken', lead: '#music about not saved and #songs not saved' })
-  assert.deepEqual(refusalWords(withMore(two, save('#talk')), false), { text: 'not saved: no answer; name taken; no answer', lead: '#music about not saved, #songs not saved and #talk not saved' })
+  assert.deepEqual(refusalWords(two, false), { text: 'not saved: no answer; name taken', lead: '#music about not saved and #songs name not saved' })
+  assert.deepEqual(refusalWords(withMore(two, save('#talk about')), false), { text: 'not saved: no answer; name taken; no answer', lead: '#music about not saved, #songs name not saved and #talk about not saved' })
   assert.deepEqual(refusalWords(withMore(one, not('kicked', 'fo3')), false), { text: 'not saved and not kicked: no answer' })
   assert.deepEqual(refusalWords(withMore(one, not('kicked', 'fo3')), true), { text: 'not saved and not kicked: no answer', lead: '#music about not saved and fo3 not kicked' })
 })
@@ -302,15 +302,15 @@ test('a later save of a channel takes away the reason of an older one that sent 
   assert.deepEqual(words(save('#music', 'too long', 1, 'about'), save('#music', 'not allowed', 2, 'name')), { text: 'not saved: too long, not allowed', lead: '#music about and name not saved' })
 })
 
-test('two saves of one channel name it once, with both parts, or alone when one of them was the whole save', () => {
+test('two saves of one channel name it once, with both parts, whichever was refused first, and a delete beside them stands alone', () => {
   const save = (what: string, doing = 'saved') => undone(doing, what, new Error('no answer'), undefined, true)
   const lead = (...all: ReturnType<typeof save>[]) => refusalWords(all.reduce((now, next) => withMore(now, next)), false).lead
   assert.equal(lead(save('#music about'), save('#music name')), '#music about and name not saved')
   assert.equal(lead(save('#music about'), save('#music name'), save('#music about')), '#music about and name not saved')
   assert.equal(lead(save('music about'), save('music name')), 'music about and name not saved')
-  assert.equal(lead(save('#music'), save('#music name')), '#music not saved')
+  assert.equal(lead(save('#music name'), save('#music about')), '#music about and name not saved')
   assert.equal(lead(save('#music about'), save('#songs name')), '#music about not saved and #songs name not saved')
-  assert.equal(lead(save('#music'), save('#music about'), save('#music name'), save('#songs')), '#music not saved and #songs not saved')
+  assert.equal(lead(save('#music name'), save('#music about'), save('#music name'), save('#songs about')), '#music about and name not saved and #songs about not saved')
   assert.equal(lead(save('#music', 'deleted'), save('#music about'), save('#music name'), save('#songs')), '#music not deleted, #music about not saved, #music name not saved and #songs not saved')
   assert.equal(lead(save('#music about'), save('#songs name'), save('#music name')), '#music about and name not saved and #songs name not saved')
   assert.equal(lead(save('#music name'), save('#music', 'deleted')), '#music name not saved and #music not deleted')
@@ -332,6 +332,19 @@ test('fields of channels told after settings closed: one channel is named once, 
   assert.equal(away(save('#music', 'cooldown'), refused('about'), refused('color')), 'changes')
 })
 
+test('channels saved from their own windows name their parts, for one channel, for two and for three', () => {
+  const save = (channel: string, title: string, what: string, why = 'not allowed') => undone('saved', `${channel} ${what}`, new Error(why), undefined, { [channel]: title })
+  const words = (...saves: ReturnType<typeof save>[]) => {
+    const { lead, text } = refusalWords(saves.reduce((now, next) => withMore(now, next)), false)
+    return [lead, text]
+  }
+  const [name, about] = [save('u2', '#songs', 'name'), save('u2', '#songs', 'about', 'too long')]
+  assert.deepEqual(words(name), ['#songs name not saved', 'not saved: not allowed'])
+  assert.deepEqual(words(name, about), ['#songs about and name not saved', 'not saved: too long, not allowed'])
+  assert.deepEqual(words(name, save('u3', '#talk', 'about', 'too long')), ['#songs name not saved and #talk about not saved', 'not saved: not allowed; too long'])
+  assert.deepEqual(words(name, save('u3', '#talk', 'about'), save('u4', '#news', 'name')), ['#songs name not saved, #talk about not saved and #news name not saved', 'not saved: not allowed'])
+})
+
 test('a channel renamed between two saves that are not stored is named once, by the name it has now', () => {
   const part = (title: string, what: string) => namedByChannel({ whats: [`channel ${what}`], whys: ['not allowed'], alone: true, of: { u2: title } })
   const save = (title: string, what: string) => undone('saved', what, new Error('no answer'), undefined, { u2: title })
@@ -344,7 +357,7 @@ test('a channel renamed between two saves that are not stored is named once, by 
     assert.equal(refusalWords(withMore(part('#music', 'name'), { ...part('#songs', 'cooldown'), of: { u3: '#songs' }, named: ['u3 cooldown'] }), away).what, '#music name not saved and #songs cooldown')
     assert.equal(refusalWords(withMore(part('#music', 'cooldown'), part('#songs', 'cooldown')), away).what, '#songs cooldown')
     assert.equal(refusalWords(withMore(save('#music', 'u2 about'), save('#songs', 'u2 name')), away).lead, '#songs about and name not saved')
-    assert.equal(refusalWords(withMore(save('#music', 'u2'), save('#songs', 'u2 name')), away).lead, '#songs not saved')
+    assert.equal(refusalWords(withMore(save('#music', 'u2 name'), save('#songs', 'u2 about')), away).lead, '#songs about and name not saved')
     assert.equal(refusalWords(withMore(unknown('#music'), unknown('#songs')), away).text, 'save #songs: no answer')
   }
 })
