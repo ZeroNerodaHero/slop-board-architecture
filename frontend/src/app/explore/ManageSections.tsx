@@ -2477,7 +2477,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const left: ChannelField[] = [];
     const isThere = (field: ChannelField, err: unknown) => {
       const now = channelOf(roomNow(room).channels, open);
-      if (unsure || !refusedForSure(err) || leftUnwritten(err) || !now) return false;
+      if (unsure || !refusedForSure(err) || leftUnwritten(err) || roleGone(err) || !now) return false;
       return (field === 'seers' || field === 'cooldown') && isOnPage(from(field), field, { seers, cooldown }, roomNow(room), now);
     };
     const orLeft = (field: ChannelField) => (err: unknown) => {
@@ -2718,7 +2718,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         const quiet = err instanceof Overtaken && !cut.aborted;
         if (!leftUnwritten(err) && !quiet && (field === 'seers' || field === 'cooldown') && refusedForSure(err) && !aboutTheChannel(err)) {
           const now = channelOf(roomNow(room).channels, open);
-          if (!now || !isOnPage(open, field, { seers: sentSeers, cooldown: open.cooldown }, roomNow(room), now)) {
+          if (!now || roleGone(err) || !isOnPage(open, field, { seers: sentSeers, cooldown: open.cooldown }, roomNow(room), now)) {
             noteRefusal(asked, field, err);
             turnedDown.push(field);
             if (roleGone(err)) gone = dropGone(open);
