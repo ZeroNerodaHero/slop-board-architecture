@@ -1865,7 +1865,10 @@ function withoutWait(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
   const isHere = (id: string) => room.roles.some((role) => role.id === id);
   const isSpent = (word: string) => idsIn(word).some((id) => !isHere(id) && addsOf(now, word).includes(id));
-  if (item && !isResting(now) && now.tried.seers.some(isSpent)) return { ...now, tried: { ...now.tried, seers: now.tried.seers.filter((word) => !isSpent(word)) } };
+  if (item && !isResting(now) && now.tried.seers.some(isSpent)) {
+    if (now.roles.some(isHere)) return { ...withoutDeleted(now, room), stillAdds: now.stillAdds?.filter(isHere) };
+    return { ...now, tried: { ...now.tried, seers: now.tried.seers.filter((word) => !isSpent(word)) } };
+  }
   if (!item || !isResting(now) || now.roles.every(isHere)) return now;
   if (!isWaitOver(now, room, item)) {
     const left = withoutDeleted(now, room);
@@ -2482,7 +2485,7 @@ function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom
     const replaces = press.picked?.seers && owed.seers !== undefined && isOlder && seersPicked(open) !== 'hidden';
     const isOver = !mayLand(press, 'seers') || isShown || isStored('seers', press, numbers[i] ?? 0);
     const asks = isOver ? (isTakenOff(press) && item.hidden ? 'pick' : null) : replaces ? 'send' : seersOwed(open, room, item, numbers[i]);
-    const litAgain = asks === null && !isOver && press.picked?.seers && before.some((one) => one.picked?.seers && seersPicked(one) === 'everyone') ? (sentBy.get(press.opening)?.remove ?? []).filter((id) => press.roles.includes(id) && keptIds(room, item).includes(id)) : [];
+    const litAgain = asks === null && !isOver && press.picked?.seers && before.some((one) => one.picked?.seers && seersPicked(one) === 'everyone') ? (sentBy.get(press.opening)?.remove ?? []).filter((id) => press.roles.includes(id) && room.roles.some((role) => role.id === id)) : [];
     const seers = litAgain.length > 0 ? 'send' : asks;
     if (!older.has(press.opening)) older.set(press.opening, { seers: owed.seers, at: at.seers });
     if (seersPicked(open) === 'hidden') {

@@ -16257,6 +16257,34 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
         if (then !== 'adds blue') assert.equal(inWindow(), `${closes ? '#news' : 'channel'} visibility not saved: not allowed`)
       })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const theirs of ['put green in its place', 'took it off and hid the channel'] as const)
+    for (const mode of ['in turn', 'at once', 'at once as the page is left'] as const)
+      test(`settings: the last role taken off and lit again is sent when the page already shows that another owner ${theirs}, ${mode}, saved by ${by}`, async () => {
+        storing = true
+        withThree({ roles: ['red'] })
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-red')
+        await save()
+        await press('channel-role-red')
+        await elsewhere(theirs === 'put green in its place' ? { roles: ['green'] } : { roles: [], hidden: true })
+        assert.deepEqual(lit('role-red'), [true])
+        const n = parts.length
+        await save()
+        if (mode === 'at once') {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+        } else if (mode !== 'in turn') {
+          globalThis.dispatchEvent(new Event('pagehide'))
+          waits.splice(0, 1)
+        }
+        await pass(300)
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts.slice(n).at(-1), keptNow(), isHiddenNow(), inWindow()], [{ add: ['red'], remove: [] }, theirs === 'put green in its place' ? ['green', 'red'] : ['red'], false, ''])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
