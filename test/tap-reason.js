@@ -40,7 +40,7 @@ function answer(p) {
   if (p === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
   if (p === '/api/following' || p === '/api/dms' || p === '/api/search') return [];
   if (p === '/api/news') return { posts: [] };
-  if (p === '/api/people') return [];
+  if (p === '/api/people') return Array.from({ length: 30 }, (_, i) => ({ name: `person${i}`, presence: 'offline', verified: false, oauth_verified: false, avatar: null }));
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
   return undefined;
