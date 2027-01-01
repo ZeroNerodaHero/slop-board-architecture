@@ -4699,6 +4699,36 @@ test('settings: a role that was not sent at once, because the power to set it wa
   assert.deepEqual(puts.sort(), ['one "second"', 'one/roles ["red"]'])
 })
 
+const LANDED = [
+  ['a cooldown', picksCooldown(30), { cooldown: 30 }, { cooldown: 60 }],
+  ['a role', picksRole, { roles: ['red'] }, { roles: ['blue'] }]
+] as const
+
+for (const [part, picks, heardAs, later] of LANDED)
+  for (const name of ['refused', 'stored'])
+    test(`settings: ${part} that was stored and heard before the power to set it was gone is not sent over another owner's newer one, the name beside it ${name}`, async () => {
+      await openOne()
+      slow = /^PUT /
+      await picks()
+      await submit('channel-name')
+      await elsewhere(heardAs as ByOther)
+      await mayOrder(false)
+      type('channel-name', 'news')
+      await saveKey()
+      lost = [/^PUT /, () => {
+        lost = name === 'refused' ? REFUSES_NAME : null
+        throw new TypeError('Failed to fetch')
+      }]
+      await answerAll()
+      lost = null
+      assert.equal(inWindow(), name === 'refused' ? 'channel name not saved: name taken' : '')
+      await mayOrder(true)
+      await elsewhere(later as ByOther)
+      puts.length = 0
+      await nameAndSave('second')
+      assert.deepEqual(puts.map((put) => put.replace(/^news/, 'one')), ['one "second"'])
+    })
+
 test('settings: a role taken back while the power to set it was gone is asked about once it is back and the role is heard', async () => {
   byOther({ hidden: true })
   await openOne()
