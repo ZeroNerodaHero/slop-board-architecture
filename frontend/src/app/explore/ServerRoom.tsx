@@ -149,6 +149,8 @@ import {
   tellEnd,
   tellPageError,
   withError,
+  withErrorInForm,
+  withoutOwn,
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
@@ -717,7 +719,8 @@ export function ServerPage({ server }: { server: string }) {
   const ownError = pageErrorOf(front, server);
   const actionError = ownError?.error ?? '';
   const refusal = pageRefusalOf(front, server);
-  const refused = refusal && { ...refusal, unsaved: retitled(refusal.unsaved, channelTitles(room)) };
+  const titlesUp = useTitlesAt([refusal?.id], channelTitles(room));
+  const refused = refusal && { ...refusal, unsaved: retitled(refusal.unsaved, titlesUp) };
   const setActionError = (text: string) => {
     if (here.current) tellPageError(server, text);
   };
@@ -1539,8 +1542,9 @@ function ChannelDialog({
     const behind = (['name', 'about'] as const).filter((field) => (typed[field] === 0 || (field === 'name' && isPutBack)) && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]));
     const same = (['name', 'about'] as const).filter((field) => typed[field] > 0 && stored[field] === base.seenIn[field] && stored.seen[field]! > (base.seen[field] ?? Infinity));
     if (behind.length + same.length > 0) setBase(same.reduce((next, field) => ({ ...next, ...withSeen(next, stored, field) }), behind.reduce((next, field) => withField(next, stored, field), base)));
-    const isOver = typed.name > 0 && !sending && !refused && ![base.name, stored.name].includes(clean) && (base.name !== stored.name || base.seen.name !== stored.seen.name) && !(stored.seen.name! < base.seen.name!);
-    if (isOver) setBase((now) => withField(now, stored, 'name'));
+    const mine = { name: clean, about: about.trim() };
+    const over = (['name', 'about'] as const).filter((field) => typed[field] > 0 && !sending && !refused && ![base[field], stored[field]].includes(mine[field]) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]) && !(stored.seen[field]! < base.seen[field]!));
+    if (over.length > 0) setBase((now) => over.reduce((next, field) => withField(next, stored, field), now));
     for (const field of behind) if (base[field] !== stored[field]) show(field, stored[field]);
     if (isPutBack && behind.includes('name') && base.name !== stored.name) {
       settle(['name'], typed);
@@ -2201,6 +2205,13 @@ function ManageBodySkeleton() {
 
 const channelTitles = (room: GroupRoom | null | undefined): Titles => Object.fromEntries((room?.channels ?? []).flatMap((item) => (item.uid ? [[item.uid, channelTitle(item.name, item)]] : [])));
 
+function useTitlesAt(up: readonly unknown[], titles: Titles): Titles {
+  const [kept, setKept] = useState({ up, titles });
+  if (kept.up.every((one, i) => one === up[i])) return kept.titles;
+  setKept({ up, titles });
+  return titles;
+}
+
 function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: string } {
   if (told === null) return { text: '' };
   const unsaved = inPartOrder(told);
@@ -2300,7 +2311,7 @@ function ManageDialog({
 
   const tell: Tell = (next) => {
     if (next === null) return hush();
-    if (next.over) return setTold((now) => withoutUnsaved(now, next, phone));
+    if (next.over) return setTold((now) => (next.whats.length === 0 ? withoutOwn(now, next.of ?? {}, form.current) : withoutUnsaved(now, next, phone)));
     if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const open = form.current;
     const sights = { line: lineInSight(line.current), form: lineInSight(formLine.current, line.current?.parentElement) };
@@ -2313,7 +2324,8 @@ function ManageDialog({
     if (!heldBack) heardOf(kind)();
   };
 
-  const named = toldNow(told, channelTitles(room));
+  const titles = channelTitles(room);
+  const named = toldNow(told, titles);
   const shown = inPlace(named, openForm);
   const { error } = shown.line;
   const inLine = lineParts(shown).map((part, _, all) => {
@@ -2322,19 +2334,21 @@ function ManageDialog({
   });
   const lineText = [error?.why, inLine.join('; ')].filter(Boolean).join(', ');
   const inForm = wordsOf(shown.form?.unsaved ?? null, true);
-  const formText = inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text;
+  const formText = [shown.errorInForm?.error.why, inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text].filter(Boolean).join(', ');
   const isInFormAlone = formText !== '' && lineText === '';
   const keepForm = useCallback((next: OpenForm | null) => {
     form.current = next;
     setOpenForm(next);
   }, []);
   const lineIn = (longest: string) => (
-    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={shown.form?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
+    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={(shown.form ?? shown.errorInForm)?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
       {formText}
     </p>
   );
-  const owed = noticeOf(named, phone);
   const waits = useAtomValue(frontAtom) !== null && phone;
+  const isUp = !waits && noticeOf(told, phone).unsaved !== null;
+  const titlesUp = useTitlesAt([isUp, told.line.unsaved, told.form?.unsaved], titles);
+  const owed = noticeOf(toldNow(told, titlesUp), phone);
   const notice = waits ? NOTHING_TOLD.line : owed;
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
   useLayoutEffect(() => {
@@ -2352,8 +2366,11 @@ function ManageDialog({
     } catch (err) {
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
-        const inSight = lineInSight(line.current);
-        setTold((now) => withError(now, { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err) }, inSight));
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err) };
+        const open = form.current;
+        const isOfForm = open !== null && Object.hasOwn(afterClose?.(err).of ?? {}, open.key);
+        const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
+        setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, inSight)));
       } else onUnsaved(afterClose ? afterClose(err) : undone(doing, what, err));
     }
   };
