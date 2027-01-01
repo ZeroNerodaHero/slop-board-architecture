@@ -3662,6 +3662,14 @@ for (const by of ['the keys', 'the button']) {
       await save()
       await pass(1000)
       assert.deepEqual([puts, parts, shown(), inWindow()], [beside ? ['one "news"'] : [], [], [false, false, false], 'channel visibility not saved: pick everyone or a role'])
+      await save()
+      await pass(1000)
+      assert.deepEqual([parts, shown(), inWindow()], [[], [false, false, false], 'channel visibility not saved: pick everyone or a role'])
+      puts.length = 0
+      await press('channel-role-green')
+      await save()
+      await pass(1000)
+      assert.deepEqual([puts.length, parts], [1, [{ add: ['green'], remove: ['red'] }]])
     })
 
   test(`a role ticked in a channel another owner hid is added alone when the repeat gets no answer, saved by ${by}`, async () => {
