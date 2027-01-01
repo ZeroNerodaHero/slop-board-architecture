@@ -26,6 +26,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0022-group-save-turns", include_str!("../migrations/0022-group-save-turns.sql")),
     ("0023-channel-save-turns", include_str!("../migrations/0023-channel-save-turns.sql")),
     ("0024-board-post-cards", include_str!("../migrations/0024-board-post-cards.sql")),
+    ("0025-picture-bytes", include_str!("../migrations/0025-picture-bytes.sql")),
 ];
 
 const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
@@ -42,6 +43,7 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
     "0021-profile-rev",
     "0022-group-save-turns",
     "0023-channel-save-turns",
+    "0025-picture-bytes",
 ];
 
 const BUSY_TABLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);

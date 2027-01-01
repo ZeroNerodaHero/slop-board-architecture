@@ -391,6 +391,14 @@ async fn fetch(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
     ))
 }
 
+pub(crate) async fn length(store: &Store, key: &str) -> Result<Option<u64>, String> {
+    match part(store, key, 0, 0).await? {
+        Some((_, Some(len))) => Ok(Some(len)),
+        Some(_) => Err(format!("s3 get {key}: no length")),
+        None => Ok(None),
+    }
+}
+
 pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) -> Result<Option<Vec<u8>>, String> {
     Ok(part(store, key, start, end).await?.map(|(bytes, _)| bytes))
 }

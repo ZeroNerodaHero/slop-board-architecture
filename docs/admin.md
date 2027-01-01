@@ -183,6 +183,17 @@ threads and posts), `news` (write, publish, edit, delete; below), `bans` (ban, l
 file posted to the boards, newest first, with a link to its post, and `take down` behind a confirm
 that names the post).
 
+`uploads` is a grid (`Uploads.tsx`): a square preview from the picture's small copy (`?thumb=320`, the
+picture itself when there is none), under it the age and the size. Two icons lie on the preview: go to, and take
+down. Go to, and a press on the preview, open `/boards/<slug>/<thread>#<number>`: the thread's posts load
+on until that post is there, scroll to it and mark it (`useLanding` in `BoardPosts.tsx`). Where nothing
+hovers, a line above the age names the board and number. A card taken down stays where it is.
+
+The size of a picture is `chat_images.bytes`, written when the picture is stored. Rows without it (older
+ones, and those a version without the column wrote) are asked from storage by `chat_images::weigh` when
+`GET /api/admin/board-uploads` lists them: one byte each, four at a time, and the answer is kept. The list waits 400 ms
+for them at most and leaves out what is not known yet.
+
 `take down` is `POST /api/admin/board-uploads/<id>/take-down` on the main api. It is soft: it adds
 the upload to `media_removed` (and a board video's clip and poster with it), purges its paths from
 the edge cache, and keeps the row and the stored file. A removed upload answers 410 `removed` on

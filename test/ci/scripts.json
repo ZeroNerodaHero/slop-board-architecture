@@ -3,6 +3,7 @@
   "job": { "minutes": 40, "start": 150, "spare": 180, "closing": 90 },
   "lanes": { "monitor": 3 },
   "helpers": {
+    "admin-site": "the admin site admin-uploads builds and serves",
     "about-mock": "the page and the api of about-held-draft, about-left-press, about-list-numbers, about-long-text, about-typed-cut and notice-typing",
     "clip": "the video of picture-turn and video-stop",
     "copy-check": "part of dms",
@@ -120,6 +121,7 @@
     { "script": "press-twice", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "last-row-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
     { "script": "second-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 100, "webkit": 120 } },
+    { "script": "admin-uploads", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 75 } },
     { "script": "ask-keepers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 145, "webkit": 155 } },
     { "script": "gallery-swipe", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 95 }, "env": { "LANES": "4" } },
     { "script": "group-joins", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 194, "webkit": 227 } },

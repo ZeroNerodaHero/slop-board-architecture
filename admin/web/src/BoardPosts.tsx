@@ -5,8 +5,36 @@ import { listPosts, MAIN_SITE } from './api';
 import { byId, IconAction, List, More, ROW, Thumb, usePaged, When } from './board-kit';
 import { BanForm } from './BoardForms';
 import { cn } from './cn';
+import { postOf } from './nav';
 import { PostText } from './PostText';
 import { buttonClass, Chip, Cut, ExternalLink, Tooltip } from './ui';
+
+const LANDED = 'bg-primaryBlue/10';
+
+const rowOf = (post: number) => `post-${post}`;
+
+function useLanding(posts: { rows: { id: number }[] | null; more: boolean; busy: boolean; error: string | null; next: () => void }) {
+  const [post] = useState(() => postOf(window.location.hash));
+  const [looking, setLooking] = useState(post !== null);
+  const { rows, more, busy, error, next } = posts;
+
+  useLayoutEffect(() => {
+    if (!looking || post === null || !rows) return;
+    const row = document.getElementById(rowOf(post));
+    if (!row) {
+      if (error || (!busy && (!more || (rows[rows.length - 1]?.id ?? 0) > post))) setLooking(false);
+      else if (!busy) next();
+      return;
+    }
+    setLooking(false);
+    const pane = row.closest('#thread-panel-posts');
+    const { top, height } = row.getBoundingClientRect();
+    const seen = pane?.getBoundingClientRect() ?? { top: 0, height: window.innerHeight };
+    (pane ?? window).scrollBy(0, top - seen.top - Math.max(0, (seen.height - height) / 2));
+  }, [looking, post, rows, more, busy, error, next]);
+
+  return post;
+}
 
 function Posts({ slug, thread, version, wide, onRefused }: { slug: string; thread: string; version: number; wide: boolean; onRefused: () => void }) {
   const fetchPage = useCallback((page: number) => listPosts(slug, thread, page), [slug, thread]);
@@ -14,6 +42,7 @@ function Posts({ slug, thread, version, wide, onRefused }: { slug: string; threa
   const [banning, setBanning] = useState<number | null>(null);
   const { refresh } = posts;
   const seen = useRef(version);
+  const landed = useLanding(posts);
 
   useEffect(() => {
     if (seen.current === version) return;
@@ -26,14 +55,14 @@ function Posts({ slug, thread, version, wide, onRefused }: { slug: string; threa
       <List id="posts" rows={posts.rows} error={posts.error} busy={posts.busy} onRetry={posts.refresh} empty="no posts">
         {posts.rows?.map((p) =>
           'removedBy' in p ? (
-            <li key={p.id} className={ROW}>
+            <li key={p.id} id={rowOf(p.id)} className={cn(ROW, p.id === landed && LANDED)}>
               <code className="font-code text-textSecondary">&gt;&gt;{p.id}</code>
               <Chip tone="red">removed</Chip>
               <span className="text-textSecondary [overflow-wrap:anywhere]">by {p.removedBy ?? 'unknown'}</span>
               <When at={p.removedAt} />
             </li>
           ) : (
-            <li key={p.id} className={cn(ROW, 'flex-col items-stretch')}>
+            <li key={p.id} id={rowOf(p.id)} className={cn(ROW, 'flex-col items-stretch', p.id === landed && LANDED)}>
               <span className="flex items-start gap-3">
                 <span className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 max-lg:min-h-11">
                   <code className="font-code text-textSecondary">&gt;&gt;{p.id}</code>

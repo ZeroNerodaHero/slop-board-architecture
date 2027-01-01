@@ -119,3 +119,13 @@ export function ago(at: string | number | null | undefined, now: number = Date.n
   if (d < 30) return `${d}d ago`;
   return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
+
+const KB = 1024;
+
+export function size(bytes: number | null | undefined): string {
+  if (!bytes || bytes < 0) return '';
+  const kb = Math.max(1, Math.round(bytes / KB));
+  if (kb < KB) return `${kb} KB`;
+  const mb = bytes / (KB * KB);
+  return `${mb < 9.95 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}

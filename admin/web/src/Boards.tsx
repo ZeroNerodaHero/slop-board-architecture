@@ -3,11 +3,12 @@ import { type MouseEvent, type ReactNode, useRef, useState } from 'react';
 import { archiveBoard, type Board, listBoards, restoreBoard, setBoardOrder } from './api';
 import { Bar, bySlug, FOCUS, List, plural, ROW, useAsk, useFail, usePaged } from './board-kit';
 import { BoardForm } from './BoardForms';
-import { BansView, NewsView, UploadsView } from './BoardViews';
+import { BansView, NewsView } from './BoardViews';
 import { cn } from './cn';
 import { boardPath, go, linkClick } from './nav';
 import { DragHandle, movedTo, useReorder } from './Reorderable';
 import { Button, Chip, Segmented } from './ui';
+import { UploadsView } from './Uploads';
 
 const VIEWS = ['boards', 'news', 'bans', 'uploads'] as const;
 
