@@ -67,10 +67,49 @@ test('a refusal out of sight has one notice and a silent line, and the line stay
   assert.deepEqual(noticeOf(closed, true), NONE)
 })
 
-test('a second refusal joins the notice that is up, also when the line is in sight again', () => {
-  const now = withUnsaved(withUnsaved(NOTHING_TOLD, about, false), title, true)
-  assert.deepEqual([noticeOf(now, false).unsaved, now.line.unsaved], [both, both])
-})
+for (const phone of [false, true])
+  test(`a second refusal does not join the notice that is up and is the next one after ok, also when the line is in sight again${phone ? ', on a phone' : ''}`, () => {
+    const up = told.withNoticeUp(withUnsaved(NOTHING_TOLD, about, false), phone)
+    const now = withUnsaved(up, title, true)
+    assert.deepEqual([noticeOf(now, phone).unsaved, now.line.unsaved], [about, both])
+    const next = told.withNoticeUp(noticeClosed(now, 'unsaved', phone), phone)
+    assert.deepEqual([noticeOf(next, phone).unsaved, next.line.unsaved], [title, phone ? title : both])
+    assert.notEqual(next.turn, now.turn)
+    assert.deepEqual(noticeOf(noticeClosed(next, 'unsaved', phone), phone), NONE)
+  })
+
+for (const phone of [false, true])
+  test(`a question that comes and ends while another notice is up is not told after ok${phone ? ', on a phone' : ''}`, () => {
+    const up = told.withNoticeUp(withUnsaved(NOTHING_TOLD, TAKEN, false), phone)
+    const now = noticeClosed(withoutUnsaved(withUnsaved(up, ASKS, false), ASKS, phone), 'unsaved', phone)
+    assert.deepEqual([noticeOf(now, phone), now.line.unsaved], [NONE, phone ? null : TAKEN])
+  })
+
+for (const phone of [false, true])
+  test(`errors that come while a notice is up are the next notice, all of them in the order they came${phone ? ', on a phone' : ''}`, () => {
+    const [second, third] = ['second', 'third'].map((why) => ({ what: 'not saved', why }))
+    const up = told.withNoticeUp(withError(NOTHING_TOLD, BROKE, null, false), phone)
+    const now = withUnsaved(withError(withError(up, second!, null, true), third!, null, true), about, false)
+    assert.deepEqual(noticeOf(now, phone), { error: BROKE, unsaved: null })
+    const next = told.withNoticeUp(noticeClosed(now, 'error', phone), phone)
+    assert.equal(noticeOf(next, phone).error?.why, [second!, third!].map(errorText).join('; '))
+    const last = told.withNoticeUp(noticeClosed(next, 'error', phone), phone)
+    assert.deepEqual(noticeOf(last, phone), { error: null, unsaved: about })
+    assert.deepEqual(noticeOf(noticeClosed(last, 'unsaved', phone), phone), NONE)
+  })
+
+for (const phone of [false, true])
+  test(`an error and a refusal of the open channel that come while a notice is up are told after it${phone ? ', on a phone' : ''}`, () => {
+    const sights = { line: true, form: true }
+    const up = told.withNoticeUp(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: false }), phone)
+    const now = told.withErrorInForm(told.withUnsaved(up, { ...inForm, whats: ['channel about'] }, MUSIC, sights), BROKE, MUSIC, true)
+    assert.deepEqual(noticeOf(now, phone).unsaved, inForm)
+    const error = told.withNoticeUp(noticeClosed(now, 'unsaved', phone), phone)
+    assert.deepEqual(noticeOf(error, phone), { error: BROKE, unsaved: null })
+    const last = told.withNoticeUp(noticeClosed(error, 'error', phone), phone)
+    assert.deepEqual([noticeOf(last, phone).error, noticeOf(last, phone).unsaved?.whats], [null, ['channel about']])
+    assert.deepEqual(noticeOf(noticeClosed(last, 'unsaved', phone), phone), NONE)
+  })
 
 test('a second refusal out of sight names what the line names', () => {
   const now = withUnsaved(withUnsaved(NOTHING_TOLD, about, true), title, false)
@@ -313,15 +352,18 @@ test('two tries that can still land are both kept over a save of a third channel
   assert.deepEqual([told.withoutLanded(noticed, false), told.withoutLanded(after, true)], [noticed, after])
 })
 
-test('a channel renamed by another owner keeps its old name in a notice of two channels that is up, and a part that joins has the new one', () => {
+test('a channel renamed by another owner keeps its old name in a notice of two channels that is up, and a part that comes meanwhile has the new one in the next notice', () => {
   const both = [ofChannel('music', 'name', 'name taken'), ofChannel('songs', 'cooldown', 'not allowed')].reduce((now, one) => withUnsaved(now, one, false), NOTHING_TOLD)
   const titles = { music: '#music', songs: '#songs' }
-  const [up, more] = [both, withUnsaved(both, ofChannel('songs', 'visibility', 'no answer'), false)].map((now) => noticeOf(now, false).unsaved!)
-  const first = told.namesUp(told.NO_NAMES, up!, titles)
-  const names = told.namesUp(first, more!, { ...titles, songs: '#tunes' })
+  const renamed = { ...titles, songs: '#tunes' }
+  const up = told.withNoticeUp(both, false)
+  const first = told.namesUp(told.NO_NAMES, noticeOf(up, false).unsaved!, titles)
+  const more = withUnsaved(up, ofChannel('songs', 'visibility', 'no answer'), false)
   const still = '#music name not saved and #songs cooldown not saved: name taken; not allowed'
-  assert.deepEqual([wordsIn(told.withNames(up!, first)), wordsIn(told.withNames(up!, told.namesUp(first, up!, { ...titles, songs: '#tunes' })))], [still, still])
-  assert.equal(wordsIn(told.withNames(more!, names)), '#music name not saved, #songs cooldown not saved and #tunes visibility not saved: name taken; not allowed, no answer')
+  for (const now of [up, more]) assert.equal(wordsIn(told.withNames(noticeOf(now, false).unsaved!, told.namesUp(first, noticeOf(now, false).unsaved!, renamed))), still)
+  const next = told.withNoticeUp(noticeClosed(more, 'unsaved', false), false)
+  const drawn = noticeOf(next, false).unsaved!
+  assert.equal(wordsIn(told.withNames(drawn, told.namesUp(told.NO_NAMES, drawn, renamed))), '#tunes visibility not saved: no answer')
 })
 
 test('a line about the open channel and another one names only the other one', () => {
@@ -446,17 +488,37 @@ test('a delete goes when its channel goes, and nothing else does', () => {
   assert.deepEqual([order(left), left.quiet, left.deletes], [[BROKE.why], true, undefined])
 })
 
-test('a part that joins a notice carries the new name of its channel, and the part that was up keeps the old one', () => {
+test('a part that comes while a notice is up has the new name of its channel in the next notice, and the one that is up keeps the old one', () => {
   const visibility = { whats: ['channel visibility'], whys: ['not allowed'], alone: false, of: { music: '#music' } }
   const cooldown = { whats: ['channel cooldown'], whys: ['no answer'], alone: false, of: { music: '#songs' } }
-  const up = withUnsaved(NOTHING_TOLD, visibility, false)
+  const up = told.withNoticeUp(withUnsaved(NOTHING_TOLD, visibility, false), false)
   const first = told.namesUp(told.NO_NAMES, noticeOf(up, false).unsaved, { music: '#music' })
-  assert.equal(told.namesUp(first, noticeOf(up, false).unsaved, { music: '#songs' }), first)
-  const both = noticeOf(withUnsaved(up, cooldown, false), false).unsaved!
-  const names = told.namesUp(first, both, { music: '#songs' })
-  const words = refusalWords(told.withNames({ ...both, named: both.whats.map((what) => what.replace('channel', 'music')) }, names), true)
-  assert.equal(words.what, '#music visibility not saved and #songs cooldown')
-  assert.equal(told.namesUp(names, null, { music: '#songs' }), told.NO_NAMES)
+  const both = withUnsaved(up, cooldown, false)
+  assert.equal(told.namesUp(first, noticeOf(both, false).unsaved, { music: '#songs' }), first)
+  assert.deepEqual(noticeOf(both, false).unsaved, visibility)
+  const next = told.withNoticeUp(noticeClosed(both, 'unsaved', false), false)
+  const drawn = noticeOf(next, false).unsaved!
+  assert.deepEqual([drawn.whats, next.turn !== up.turn], [['channel cooldown'], true])
+  assert.deepEqual(told.namesUp(told.NO_NAMES, drawn, { music: '#songs' }), { music: '#songs', 'music cooldown': '#songs' })
+  assert.equal(told.namesUp(first, null, { music: '#songs' }), told.NO_NAMES)
+})
+
+for (const phone of [false, true])
+  test(`a second delete waits behind the notice that is up, also when another part of settings opens${phone ? ', on a phone' : ''}`, () => {
+    const music = { ...SONGS, channel: 'music', why: 'delete #music: no answer here' }
+    const up = told.withNoticeUp(withError(NOTHING_TOLD, SONGS, null, false), phone)
+    for (const now of [withError(up, music, null, true), told.leftPart(withError(up, music, null, true)), told.pressedAgain(withError(up, music, null, true), null)]) {
+      assert.equal(noticeOf(now, phone).error, SONGS)
+      const next = told.withNoticeUp(noticeClosed(now, 'error', phone), phone)
+      assert.equal(noticeOf(next, phone).error, music)
+      assert.deepEqual(noticeOf(noticeClosed(next, 'error', phone), phone), NONE)
+    }
+  })
+
+test('two deletes that failed before the notice comes up stand in one notice, in the order pressed', () => {
+  const [songs, music] = ['songs', 'music'].map((channel, pressed) => ({ what: null, why: channel, channel, mayLand: true, pressed }))
+  const line = withError(withError(NOTHING_TOLD, music!, null, true), songs!, null, true)
+  assert.equal(noticeOf(told.withNoticeUp(line, true), true).error?.why, 'songs; music')
 })
 
 test('two deletes stand in the order pressed, whichever is told first, also in the notice of a phone with the first channel open', () => {
@@ -467,4 +529,87 @@ test('two deletes stand in the order pressed, whichever is told first, also in t
   assert.equal(noticeOf(told.withErrorInForm(withError(NOTHING_TOLD, second!, open, true), first!, open, true), true).error?.why, 'songs; music')
   const again = withError(late, { ...first!, pressed: 2 }, null, true)
   assert.deepEqual(order(again), ['music', BROKE.why, 'songs'])
+})
+
+for (const phone of [false, true])
+  test(`a save with nothing to send takes the notice of its own channel away, and the refusal of another channel that waited comes up${phone ? ', on a phone' : ''}`, () => {
+    const sights = { line: false, form: false }
+    const up = told.withNoticeUp(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, sights), phone)
+    const now = told.withNoticeUp(told.withoutOwn(told.withUnsaved(up, ofNews, MUSIC, sights), { music: '#music' }, MUSIC), phone)
+    assert.deepEqual(noticeOf(now, phone).unsaved?.whats, ['channel cooldown'])
+    assert.deepEqual(noticeOf(noticeClosed(now, 'unsaved', phone), phone), NONE)
+  })
+
+for (const phone of [false, true])
+  for (const first of ['the delete', 'the refused delete'])
+    test(`a delete refused in the form of its channel and a delete of another channel without an answer are both told, ${first} first${phone ? ', on a phone' : ''}`, () => {
+      const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', mayLand: false }
+      const tells = [(now: told.Told) => withError(now, SONGS, MUSIC, false), (now: told.Told) => told.withErrorInForm(now, refused, MUSIC, false)]
+      const [one, two] = first === 'the delete' ? tells : tells.reverse()
+      const now = two!(told.withNoticeUp(one!(NOTHING_TOLD), phone))
+      const next = told.withNoticeUp(noticeClosed(now, 'error', phone), phone)
+      const whys = [now, next].map((each) => noticeOf(each, phone).error?.why)
+      assert.deepEqual(whys, first === 'the delete' ? [SONGS.why, refused.why] : [refused.why, SONGS.why])
+      assert.deepEqual(noticeOf(noticeClosed(next, 'error', phone), phone), NONE)
+    })
+
+for (const phone of [false, true])
+  test(`a refusal whose notice is up stays when a delete fails behind it, and the delete is told after ok${phone ? ', on a phone' : ''}`, () => {
+    const up = told.withNoticeUp(withUnsaved(NOTHING_TOLD, ofNews, false), phone)
+    const now = withError(up, SONGS, null, false)
+    assert.deepEqual(noticeOf(now, phone), { error: null, unsaved: ofNews })
+    const next = told.withNoticeUp(noticeClosed(now, 'unsaved', phone), phone)
+    assert.deepEqual(noticeOf(next, phone), { error: SONGS, unsaved: null })
+    assert.deepEqual(noticeOf(noticeClosed(next, 'error', phone), phone), NONE)
+  })
+
+for (const isUp of [true, false])
+  test(`a question that still stands is told when the same question of another channel beside it has ended, ${isUp ? 'after the notice that is up' : 'in the notice that comes up'}`, () => {
+    const [music, garden] = ['music', 'garden'].map((key) => ({ ...ASKS, of: { [key]: `#${key}` } }))
+    const away = { line: false, form: true }
+    const read = told.withUnsaved(NOTHING_TOLD, { ...inForm, of: { two: '#two' } }, { opening: 1, key: 'two' }, { line: true, form: true })
+    const before = isUp ? told.withNoticeUp(told.withUnsaved(read, { ...TAKEN, of: { songs: '#songs' } }, null, away), false) : read
+    const asked = [music!, garden!].reduce((now, one) => told.withUnsaved(now, one, null, away), before)
+    const now = told.withUnsaved(withoutUnsaved(asked, music!, false), ofNews, null, away)
+    assert.deepEqual(noticeOf(isUp ? noticeClosed(now, 'unsaved', false) : now, false).unsaved?.named, ['garden visibility', 'news cooldown'])
+  })
+
+test('a delete refused in its form stands at the top beside the error that is there once the form closes, until the next press', () => {
+  const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', mayLand: false }
+  for (const inSight of [true, false]) {
+    const both = told.withErrorInForm(withError(NOTHING_TOLD, BROKE, MUSIC, true), refused, MUSIC, inSight)
+    const moved = told.inPlace(both, null)
+    assert.deepEqual([order(moved), moved.quiet, moved.errorInForm], [[BROKE.why, refused.why], true, undefined])
+    assert.equal(noticeOf(moved, false).error, inSight ? null : refused)
+    assert.equal(noticeOf(moved, true).error?.why, [BROKE, refused].map(errorText).join('; '))
+    assert.deepEqual([order(told.pressedAgain(moved, null)), order(told.leftPart(moved)), order(told.withoutOwn(moved, { music: '#music' }, null)), order(told.withoutGone(moved, () => false))], [[], [], [BROKE.why], [BROKE.why]])
+  }
+})
+
+test('a save that can still land keeps its notice up at the next press, and one that comes meanwhile waits behind it', () => {
+  const late = (channel: string) => {
+    const one = ofChannel(channel, 'visibility', 'no answer')
+    return { ...one, late: { isOut: () => true, unsaved: one } }
+  }
+  const up = told.withNoticeUp(withUnsaved(NOTHING_TOLD, late('music'), false), false)
+  const now = told.hushed(withUnsaved(up, late('songs'), false), null)
+  assert.deepEqual(noticeOf(now, false), noticeOf(up, false))
+  const next = told.withNoticeUp(noticeClosed(now, 'unsaved', false), false)
+  assert.deepEqual(Object.keys(noticeOf(next, false).unsaved?.of ?? {}), ['songs'])
+})
+
+for (const phone of [false, true])
+  test(`a delete that waits behind a notice of another delete has the name its channel has when it comes up${phone ? ', on a phone' : ''}`, () => {
+    const lost = (channel: string) => ({ what: null, why: `delete #${channel}: no answer here`, channel, title: `#${channel}`, reason: 'no answer here', mayLand: true })
+    const both = ['songs', 'garden'].reduce((now, channel) => told.withNoticeUp(withError(now, lost(channel), null, false), phone), NOTHING_TOLD)
+    const now = told.withNoticeUp(told.withTitles(both, { songs: '#old songs', garden: '#roses' }), phone)
+    assert.equal(noticeOf(now, phone).error?.why, lost('songs').why)
+    assert.equal(noticeOf(told.withNoticeUp(noticeClosed(now, 'error', phone), phone), phone).error?.why, 'delete #roses: no answer here')
+  })
+
+test('two deletes refused while a notice is up stand in the next one, each with its channel', () => {
+  const refused = (channel: string) => ({ what: 'not deleted', why: 'not allowed', channel, title: `#${channel}`, reason: 'not allowed', mayLand: false })
+  const up = told.withNoticeUp(withError(NOTHING_TOLD, SONGS, null, false), true)
+  const now = ['music', 'garden'].reduce((each, channel) => withError(each, refused(channel), null, false), up)
+  assert.equal(noticeOf(told.withNoticeUp(noticeClosed(now, 'error', true), true), true).error?.why, 'delete #music: not allowed; delete #garden: not allowed')
 })
