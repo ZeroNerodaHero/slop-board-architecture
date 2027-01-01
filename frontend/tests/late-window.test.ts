@@ -5207,17 +5207,18 @@ for (const by of ['the keys', 'the button']) {
   const numbered = (save_seq: number) => {
     room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
   }
-  const addStillOut = async (hidden = true, save_seq?: number, isGivenUp = false) => {
+  const addStillOut = async (hidden = true, save_seq?: number, isGivenUp = false, adds = ['green']) => {
     withThree({ roles: ['red', 'blue'] })
+    if (adds.includes('yellow')) room = { ...room, roles: [...room.roles, role('yellow')] }
     if (save_seq !== undefined) numbered(save_seq)
     await openOne()
     await press('channel-role-red')
-    await press('channel-role-green')
+    for (const id of adds) await press(`channel-role-${id}`)
     await elsewhere({ roles: [], hidden })
     slow = /^PUT /
     await save()
     await press('channel-role-red')
-    await press('channel-role-green')
+    for (const id of adds) await press(`channel-role-${id}`)
     await save()
     if (isGivenUp) globalThis.dispatchEvent(new Event('pagehide'))
     else {
@@ -5940,6 +5941,24 @@ for (const by of ['the keys', 'the button']) {
     await pass(1000)
     assert.deepEqual([rolesKept(), inWindow()], [[], ''])
   })
+
+  for (const ticksFirst of [false, true])
+    test(`a role a lost save of hers had added beside a role that is deleted since does not light over the everyone she pressed${ticksFirst ? ' after another role' : ''}, saved by ${by}`, async () => {
+      await addStillOut(false, 7, false, ['green', 'yellow'])
+      room = { ...room, roles: room.roles.filter((one) => one.id !== 'yellow') }
+      await elsewhere({ roles: [] })
+      assert.deepEqual(allLit(), only('everyone'))
+      if (ticksFirst) await press('channel-role-blue')
+      await press('channel-seers-everyone')
+      numbered(8)
+      await elsewhere({ roles: ['green'] })
+      assert.deepEqual([allLit(), inWindow()], [only('everyone'), here(lostBefore)])
+      storing = true
+      puts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), rolesKept(), allLit(), inWindow()], [['one/roles []'], [], by === 'the keys' && only('everyone'), ''])
+    })
 
   for (const [why, answer] of NO_ANSWER)
     test(`the line of a role ticked in a save that ended with ${why}, and unticked, stays when another owner opens the channel, and is told when settings are closed, saved by ${by}`, async () => {
