@@ -17761,6 +17761,44 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       assert.deepEqual([has('channel-name'), lit('cooldown-0', 'cooldown-300'), inOpenForm(), inWindow()], [true, [true, false], line, `#one cooldown not saved: ${OUT_OF_RANGE}`])
     })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const atOnce of [false, true])
+    for (const [what, pick, beside, path, answer, line] of [
+      ['a role changed somewhere else', () => press('channel-role-red'), 'cooldown-15', ROLES_PUT, () => says(409, { error: 'changed somewhere else', code: 'save_left' }), 'visibility not saved: changed somewhere else'],
+      ['a cooldown changed somewhere else', () => press('channel-cooldown-30'), 'role-blue', COOLDOWN_PUT, () => says(409, { error: 'changed somewhere else', code: 'save_left' }), 'cooldown not saved: changed somewhere else'],
+      ['a name changed somewhere else', () => type('channel-name', 'news'), 'role-blue', PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' }), 'name not saved: changed somewhere else'],
+      ['a role that was deleted', () => press('channel-role-red'), 'cooldown-15', ROLES_PUT, ROLE_GONE[1], 'visibility not saved: no such role']
+    ] as [string, () => unknown, string, RegExp, () => Response, string][])
+      test(`settings: ${what}, saved before cancel, ${by === 'the keys' ? 'gives way in' : 'does not hold open'} the form opened again, which saves another part ${atOnce ? 'sent at once with it' : 'after it'}, saved by ${by}`, async () => {
+        storing = true
+        await openOne()
+        slow = /^PUT /
+        await pick()
+        await save()
+        if (has('channel-name')) await press('channel-cancel')
+        await press('channel-open-one')
+        await press(`channel-${beside}`)
+        await save()
+        if (atOnce) {
+          breaksOnce()
+          waits.splice(0, 1)[0]!.go()
+          await pass(300)
+        }
+        if (what.endsWith('deleted')) deletes('red')
+        lost = [path, answer]
+        if (path === ROLES_PUT) {
+          await goAll(waits.splice(0, 1), 300)
+          byOther({ cooldown: 15 })
+        }
+        await answeredInOrder()
+        lost = null
+        await pass(1500)
+        const stays = by === 'the keys'
+        assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [stays, `${stays ? 'channel' : '#one'} ${line}`, []])
+        assert.equal(puts.filter((put) => put.includes(beside === 'role-blue' ? '"blue"' : 'cooldown 15')).length, 1)
+        if (stays) assert.deepEqual([lit(beside, 'cooldown-30'), !what.endsWith('deleted') && lit('role-red')[0], propsAt('channel-name').value, keys.save!.dirty], [[true, false], false, 'one', false])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
