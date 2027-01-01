@@ -20761,6 +20761,52 @@ for (const [channel, starts] of STARTS)
     })
 
 
+const twoWait = async () => {
+  room = { ...room, roles: [...room.roles, role('gold')] }
+  withThree({ roles: ['blue', 'red', 'gold'] })
+  await openOne()
+  for (const id of ['blue', 'red']) await press(`channel-role-${id}`)
+  await elsewhere({ roles: ['blue', 'red', 'green'] })
+  slow = /^PUT /
+  await saveKey()
+  for (const id of ['blue', 'red']) await press(`channel-role-${id}`)
+  await saveKey()
+  breaksOnce()
+  await answerAll()
+  await elsewhere({ roles: ['green'] })
+  assert.deepEqual([lit('role-red', 'role-blue', 'role-green', 'role-gold'), keys.save!.dirty], [[true, true, true, false], true])
+  puts.length = 0
+  parts.length = 0
+}
+
+for (const by of ['the keys', 'the button'])
+  for (const gone of ['with the power', 'while the power is gone'])
+    for (const first of ['nothing else', 'a name saved before', 'a cooldown saved before', 'one more role ticked'])
+      test(`two roles wait and one is deleted ${gone}: with the power the other goes out alone and the deleted one is told as no such role, ${first}, by ${by}`, async () => {
+        const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+        await twoWait()
+        if (gone === 'while the power is gone') await mayOrder(false)
+        await roleDeleted('blue')
+        await mayOrder(true)
+        if (first.includes('before')) {
+          if (first === 'a name saved before') type('channel-name', 'news')
+          else await press('channel-cooldown-15')
+          await save()
+          await pass(1000)
+          assert.deepEqual([puts, has('channel-name'), lit('role-red')], [[first === 'a name saved before' ? 'one "news"' : 'one/cooldown 15'], true, [true]])
+          puts.length = 0
+          parts.length = 0
+        }
+        const more = first === 'one more role ticked' ? ['gold'] : []
+        for (const id of more) await press(`channel-role-${id}`)
+        await save()
+        await pass(1000)
+        const name = first === 'a name saved before' ? 'news' : 'one'
+        assert.deepEqual([rolePuts().map((ask) => [ask.split('/')[0], ask.includes('"blue"')]), parts.map(({ add, remove }) => [[...add].sort(), remove]), inWindow()], [[[name, false]], [[[...more, 'red'], []]], here('channel visibility not saved: no such role')])
+        assert.deepEqual([has('channel-name'), lit('role-red'), keys.save!.dirty], [true, [true], false])
+      })
+
+
 const UNSAVED_PICKS: [string, () => Promise<unknown>, boolean][] = [
   ['settings ask who sees it', () => askedOverEveryone(), true],
   ['a role waits', () => roleWaits(), true],

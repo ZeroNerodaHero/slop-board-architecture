@@ -1847,21 +1847,28 @@ function withAddsIn(before: ChannelDraft, next: ChannelDraft, adds: string[]): C
   return { ...next, addsIn: { ...known, ...Object.fromEntries(fresh.map((word) => [word, idsIn(word).filter((id) => adds.includes(id))])) } };
 }
 
+const addsOf = (now: ChannelDraft, word: string): string[] => now.addsIn?.[word] ?? Object.values(now.addsIn ?? {}).flat();
+
+function withoutDeleted(now: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const isHere = (id: string) => room.roles.some((role) => role.id === id);
+  const here = (ids?: string[]) => ids?.filter(isHere);
+  const isSpent = (word: string) => idsIn(word).some((id) => !isHere(id) && addsOf(now, word).includes(id));
+  const seers = now.tried.seers.flatMap((word) => {
+    const left = isSpent(word) ? [] : idsIn(word).filter(isHere);
+    return idsIn(word).length === 0 ? [word] : left.length > 0 ? [seersWord(left)] : [];
+  });
+  return { ...now, roles: now.roles.filter(isHere), lent: here(now.lent), given: here(now.given), touched: here(now.touched), was: { ...now.was, roles: now.was.roles.filter(isHere) }, tried: { ...now.tried, seers: [...new Set(seers)] } };
+}
+
 function withoutWait(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
   const isHere = (id: string) => room.roles.some((role) => role.id === id);
-  const addedIn = (word: string) => now.addsIn?.[word] ?? Object.values(now.addsIn ?? {}).flat();
-  const isSpent = (word: string) => idsIn(word).some((id) => !isHere(id) && addedIn(word).includes(id));
+  const isSpent = (word: string) => idsIn(word).some((id) => !isHere(id) && addsOf(now, word).includes(id));
   if (item && !isResting(now) && now.tried.seers.some(isSpent)) return { ...now, tried: { ...now.tried, seers: now.tried.seers.filter((word) => !isSpent(word)) } };
   if (!item || !isResting(now) || now.roles.every(isHere)) return now;
   if (!isWaitOver(now, room, item)) {
-    const here = (ids?: string[]) => ids?.filter(isHere);
-    const roles = now.roles.filter(isHere);
-    const seers = now.tried.seers.flatMap((word) => {
-      const left = isSpent(word) ? [] : idsIn(word).filter(isHere);
-      return idsIn(word).length === 0 ? [word] : left.length > 0 ? [seersWord(left)] : [];
-    });
-    return { ...now, roles, rests: roles, lent: here(now.lent), given: here(now.given), touched: here(now.touched), was: { ...now.was, roles: now.was.roles.filter(isHere) }, tried: { ...now.tried, seers: [...new Set(seers)] } };
+    const left = withoutDeleted(now, room);
+    return { ...left, rests: left.roles };
   }
   const roles = keptIds(room, item);
   return {
@@ -2906,9 +2913,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isPick = (open.picked?.seers === 'shown' || (isResting(open) && !isWaitOver(open, room, draftItem))) && !isAside && seersOwed(open, room, draftItem) === 'send';
     const isBeside = (!isVoice(draftItem) && cooldownOwed(open, draftItem)) || seersOwed(open, room, draftItem) !== null;
     const savesName = open.nameTouched !== undefined && nameOwed(open, room, draftItem) && (!isBeside || stillWaits(nameAt(room, open), 'name', cleanName(open.name)));
-    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const left = withoutDeleted(open, room);
+    const isLess = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
+    const gone = { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE) };
+    const shown: ChannelDraft = { ...(isLess ? left : open), ...UNTAPPED, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
-    if (isPick || isGone || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
+    if (isPick || isGone || isLess || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
       ? { ...shown, aside: true, picked: { ...open.picked, seers: undefined } }
       : isAnswer(shown)
@@ -2921,7 +2931,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     held.lostPick = undefined;
     const tellsGone = allHeld(lineOf(held)).length > 0 && (seersOwed(held, room, draftItem) === null || (held.roles.length > 0 && seersPicked(held) === held.gone?.rest));
     if (open.gone && !tellsGone) setDraft((now) => now && { ...now, gone: undefined });
-    if (!tellsGone) held.gone = undefined;
+    if (!tellsGone) held.gone = isLess ? gone : undefined;
     if (open.picked?.seers === true && seersPicked(open) === 'everyone') {
       const savedAll = everyoneSaved();
       setDraft((now) => now && { ...now, savedAll });
