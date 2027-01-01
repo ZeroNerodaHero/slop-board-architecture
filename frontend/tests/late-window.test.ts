@@ -6715,6 +6715,31 @@ test('channel window: sent once more, each field says what the page had seen of 
   assert.deepEqual([edit, turn.parts], [{ name: 'news', about: 'words', uid: 'one' }, { about: { n: turn.n, seen: 9 }, name: { n: turn.n, seen: 7 } }])
 })
 
+for (const [what, parts] of [['name', ['name']], ['about', ['about']], ['name and the about', ['name', 'about']]] as const)
+  test(`channel window: the ${what} saved at once ${what === 'about' ? 'does not say' : 'says'} what the page had seen of the name`, async () => {
+    room = counted()
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    for (const part of parts) type(`channel-edit-${part}`, 'news')
+    await submit('channel-edit-name')
+    const [{ body }] = wholePuts as [{ body: { turn: { n: number; seen?: number; parts: Record<string, { n: number; seen?: number; after?: unknown }> } } }]
+    const { n, seen, parts: told } = body.turn
+    assert.deepEqual([seen, Object.fromEntries(Object.entries(told).map(([part, { after: _after, ...one }]) => [part, one]))], [undefined, Object.fromEntries(parts.map((part) => [part, part === 'name' ? { n, seen: 7 } : { n }]))])
+  })
+
+test('settings: a rename sent at once says what the page had seen of the name, and a cooldown sent at once does not', async () => {
+  room = counted()
+  await openOne()
+  type('channel-name', 'news')
+  await submit('channel-name')
+  const [{ body }] = wholePuts as [{ body: { turn: { seen?: number } } }]
+  assert.equal(body.turn.seen, 7)
+  await press('channel-open-news')
+  turns.length = 0
+  await pickAndSave('channel-cooldown-30')
+  assert.deepEqual(turns.map((turn) => 'seen' in turn), [false])
+})
+
 test('channel window: a change heard while it is open is not said to be seen, for it still shows the words from before', async () => {
   room = counted()
   await arrive('/groups/slop')

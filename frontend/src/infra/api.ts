@@ -792,16 +792,17 @@ export interface SaveTurn {
   pressed: Pressed;
   parts?: Record<string, Pressed>;
   late: boolean;
+  tells?: string;
   leaving?: unknown;
 }
 
 const orderOf = ({ pressed: { n, seen, after }, late }: Pick<SaveTurn, 'pressed' | 'late'>) => ({ n, ...(late && seen !== undefined && { seen, ...(after?.length && { after }) }) });
 
-const inOrder = (turn?: Pick<SaveTurn, 'pressed' | 'late'>, parts?: Record<string, Pressed>) =>
+const inOrder = (turn?: Pick<SaveTurn, 'pressed' | 'late' | 'tells'>, parts?: Record<string, Pressed>) =>
   turn && {
     page: SAVE_PAGE,
-    ...orderOf(turn),
-    ...(parts && { parts: Object.fromEntries(Object.entries(parts).map(([part, pressed]) => [part, orderOf({ pressed, late: turn.late })])) })
+    ...orderOf(parts ? turn : { ...turn, late: turn.late || turn.tells !== undefined }),
+    ...(parts && { parts: Object.fromEntries(Object.entries(parts).map(([part, pressed]) => [part, orderOf({ pressed, late: turn.late || turn.tells === part })])) })
   };
 
 const inItsTurn = (turn?: SaveTurn, timeoutMs = SAVE_WAIT_MS): RequestOptions => ({
@@ -1119,7 +1120,7 @@ export const api = {
   setChannelOrder: (server: string, order: string[]) => request<{ order: string[] }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels`, { order }),
   editChannel: (server: string, channel: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn) => {
     const path = `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`;
-    return givesUp ? savedInTurn<SavedChannel>('PUT', path, edit, turn) : request<SavedChannel>('PUT', path, edit);
+    return givesUp ? savedInTurn<SavedChannel>('PUT', path, edit, turn && { ...turn, ...(edit.name !== undefined && { tells: 'name' }) }) : request<SavedChannel>('PUT', path, edit);
   },
   deleteChannel: (server: string, channel: string, uid?: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
