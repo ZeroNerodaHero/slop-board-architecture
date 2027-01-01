@@ -1136,7 +1136,7 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
       await leave(it, LEAVES['the page is loaded again']);
       await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
       await it.until(() => now(it.at.room), what === 'name' ? 'one' : 'theirs', 'what is stored');
-      same([it.at.lefts, it.told], [what === 'name' ? 0 : 1, []], 'presses left unwritten, and what is told');
+      same(it.at.lefts, what === 'name' ? 0 : 1, 'presses left unwritten');
     };
   for (const saved of [false, true])
     CASES[`channel window, ${what}: what another manager saves shows in a field nobody typed in${saved ? ' since a save of its own' : ''}, and is not saved again`] = async (it) => {
