@@ -7861,10 +7861,9 @@ for (const closes of [false, true])
   test(`settings ${closes ? 'closed' : 'open'}, two parts of one channel not saved: ${closes ? 'the channel is named once with both' : 'the line says channel'}, over both reasons`, async () => {
     await openOne()
     await savedLate(picksRole, picksCooldown(30))
-    await mayOrder(false)
     await nameAndSave('news')
     if (closes) await shut()
-    await refusedNow([ROLES_PUT, () => says(403, { error: "you can't say who sees a channel" })])
+    await refusedNow([/^PUT .*\/(roles|cooldown)$/, () => says(403, { error: puts.at(-1)!.includes('/roles') ? "you can't say who sees a channel" : 'not allowed' })])
     const whys = "you can't say who sees a channel, not allowed"
     if (closes) assert.deepEqual(inNotice(), [[`group-action-error: not saved: ${whys}`], undefined, '#news visibility and cooldown'])
     else assert.equal(inWindow(), `channel visibility and cooldown not saved: ${whys}`)
