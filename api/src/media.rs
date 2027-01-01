@@ -288,6 +288,10 @@ fn public_sql(kind: Kind) -> String {
     format!("SELECT x.posted_kind IS NOT DISTINCT FROM 'public'{on_news} FROM {} x WHERE {THIS_ONE}", kind.table())
 }
 
+pub(crate) fn posted_picture_sql() -> String {
+    format!("SELECT EXISTS (SELECT 1 FROM chat_images x WHERE {THIS_ONE} AND (x.posted_kind IS NOT NULL OR {ON_PUBLISHED_NEWS}) AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = x.id))")
+}
+
 pub(crate) async fn access(db: &PgPool, kind: Kind, id: Uuid, viewer: Option<Uuid>, site_admin: bool) -> Result<Option<Access>, sqlx::Error> {
     match sqlx::query_scalar(&public_sql(kind)).bind(id).fetch_optional(db).await? {
         None => return Ok(None),

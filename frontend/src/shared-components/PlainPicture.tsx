@@ -1,7 +1,9 @@
-import { type ImgHTMLAttributes, type ReactNode, useState } from 'react';
+import { type ImgHTMLAttributes, type ReactNode, useRef, useState } from 'react';
 
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { usePictureBack } from '@/infra/lost-pictures';
+import type { PictureSize } from '@/infra/picture-size';
+import { useBox, useSmallCopy } from '@/infra/small-copy';
 
 interface Loss {
   src: string;
@@ -46,15 +48,21 @@ export function usePlainPicture(src: string | null, { forAnyone = true, keepsSha
   };
 }
 
+const OUT_OF_SIGHT = { objectPosition: '-9999px 0' };
+
 interface PlainPictureProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'onError'> {
   src: string;
   instead?: ReactNode;
   forAnyone?: boolean;
   keepsShape?: boolean;
+  box?: PictureSize | 'own';
 }
 
-export function PlainPicture({ src, instead, forAnyone, keepsShape, loading, decoding, style, ...rest }: PlainPictureProps) {
-  const { round, lost, back, shape, onLost, waiting } = usePlainPicture(src, { forAnyone, keepsShape });
+export function PlainPicture({ src, instead, forAnyone, keepsShape, box, loading, decoding, style, ...rest }: PlainPictureProps) {
+  const drawn = useRef<HTMLImageElement>(null);
+  const measured = useBox(drawn, box === 'own');
+  const copy = useSmallCopy(src, box === 'own' ? measured : box);
+  const { round, lost, back, shape, onLost, waiting } = usePlainPicture(copy.src ?? src, { forAnyone, keepsShape });
   return (
     <>
       {lost && instead ? (
@@ -64,11 +72,14 @@ export function PlainPicture({ src, instead, forAnyone, keepsShape, loading, dec
           alt=""
           {...rest}
           key={round}
-          src={src}
+          ref={drawn}
+          src={copy.src ?? copy.asking ?? undefined}
           loading={back ? 'eager' : loading}
           decoding={back ? 'sync' : decoding}
-          style={shape ? { ...style, aspectRatio: shape } : style}
-          onError={(e) => onLost(e.currentTarget)}
+          style={{ ...style, ...(shape && { aspectRatio: shape }), ...(!copy.src && OUT_OF_SIGHT) }}
+          onError={(e) => {
+            if (copy.src && !copy.lost()) onLost(e.currentTarget);
+          }}
         />
       )}
       {waiting}

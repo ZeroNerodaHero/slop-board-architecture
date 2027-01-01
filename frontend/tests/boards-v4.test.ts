@@ -246,7 +246,7 @@ test('thread images keep a fixed ratio and open in the group viewer', () => {
   assert.match(thread, /<PostAttachments/)
   assert.match(thread, /<MediaView/)
   assert.doesNotMatch(thread.slice(thread.indexOf('<MediaView')).split('/>')[0]!, /shown=/)
-  assert.match(attachRow, /ratio=\{ratioOf\(entry\.image\.aspect\)\}/)
+  assert.match(attachRow, /const ratio = ratioOf\(entry\.image\.aspect\)[\s\S]*?ratio=\{ratio\}/)
   assert.match(thread, /OpenMediaContext/)
   assert.doesNotMatch(thread, /expand image|collapse image|function Shot/)
   assert.doesNotMatch(compose, /expand image|collapse image/)

@@ -118,11 +118,12 @@ interface PictureProps {
 }
 
 function Picture({ open, src, thumb, ratio, guess, high, onLoad, onSize, onError }: PictureProps) {
-  const [early] = useState(!open);
+  const [near] = useState(!open);
+  const [early] = useState(near || thumb !== null);
   const [ready, setReady] = useState(false);
   const [small, setSmall] = useState<number>();
   const waits = early && !ready;
-  const shape = ratio ?? (early ? (guess ?? small ?? 1) : undefined);
+  const shape = ratio ?? (early ? (guess ?? small ?? (near ? 1 : undefined)) : undefined);
   return (
     <div
       style={shape === undefined ? undefined : { width: `min(${SPAN}cqw, calc(${high} * ${shape}))`, aspectRatio: waits ? shape : undefined }}

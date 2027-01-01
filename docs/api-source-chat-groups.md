@@ -374,10 +374,14 @@ message's are for those who may read them.
 
 `const RATE_PER_WINDOW`: Pictures per login per ten minutes. A chat, not a gallery.
 
-`const THUMB_SIDES`: The small copies of a public picture, by their short side: 160 (rows and tiles), 320 (the catalog,
-link cards) and 816 (the cards of a board on a phone). `?thumb=<side>` draws one on the first ask and keeps it beside the original; a
-picture that is animated or not larger is sent as it is, and one that is not public gets none. Deleting, the sweep and
-the purge at Cloudflare go over this list. A card at 430 px draws its picture 408 by 272 points. With three pixels per point a
+`const THUMB_SIDES`: The small copies of a picture, by their short side: 160 (rows and tiles), 320 (the catalog,
+link cards, and every picture drawn small on a screen with one dot per point) and 816 (the cards of a board on a phone, and every
+picture drawn small on a sharper screen). `?thumb=<side>` draws one on the first ask and keeps it beside the original; a
+picture that is animated or not larger is sent as it is. A picture of a private chat or group has them too, with the same question
+who may see it asked first and the same `private, no-store`; one that is not sent yet gets none. The pictures of an about page have them
+under `about/<row uuid>/<id>-t<side>.webp` (`Whose`). A copy keeps the color profile, and see-through edges get no dark rim.
+At most 2 are drawn at a time (3 with an overdue one) with 64 MB of pictures waiting, and after 250 ms the full picture is sent instead,
+so a page full of new pictures never holds up an upload. Deleting, the sweep and the purge at Cloudflare go over this list. A card at 430 px draws its picture 408 by 272 points. With three pixels per point a
 picture 3:2 or wider needs a short side of 816, and a square or tall one (it would need 1224) still has two pixels per point.
 
 `pub`: A chat picture kept: the row (postgres makes the id, the same as every other id, with the

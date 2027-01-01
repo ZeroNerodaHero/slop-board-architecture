@@ -343,7 +343,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     await annPage.waitForSelector(`#friend-chat-log p[data-id="${pushed.id}"] img`, { state: 'attached', timeout: 10000 });
     await annPage.waitForFunction(drawn, `#friend-chat-log p[data-id="${pushed.id}"] img`, { timeout: 10000 });
     const src = await annPage.getAttribute(`#friend-chat-log p[data-id="${pushed.id}"] img`, 'src');
-    expect((src || '').endsWith(`/api/chat-images/${bensPicture}`), `the pushed picture is drawn from ${src}`);
+    expect((src || '').split('?')[0].endsWith(`/api/chat-images/${bensPicture}`), `the pushed picture is drawn from ${src}`);
     expect(((await annPage.textContent(`#friend-chat-log p[data-id="${pushed.id}"]`)) || '').includes('look'), 'the words stand with the picture');
     expect(!(await annPage.$(`#friend-chat-unread-${BEN}`)), 'a picture line on screen must not count as new');
     expect(await annPage.isDisabled('#friend-chat-send'), 'send must be off with nothing typed and no picture');
@@ -364,7 +364,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     await annPage.press('#friend-chat-text', 'Enter');
     await annPage.waitForFunction(() => !document.querySelector('#friend-chat-picture-panel') && !document.querySelector('#friend-chat-picture[data-attached]'), null, { timeout: 10000 });
     await annPage.waitForFunction(
-      (id) => [...document.querySelectorAll('#friend-chat-log p[data-mine] img')].some((img) => (img.getAttribute('src') || '').endsWith(`/api/chat-images/${id}`)),
+      (id) => [...document.querySelectorAll('#friend-chat-log p[data-mine] img')].some((img) => (img.getAttribute('src') || '').split('?')[0].endsWith(`/api/chat-images/${id}`)),
       annsPicture,
       { timeout: 10000 }
     );

@@ -2,7 +2,9 @@ import { RiFilmLine, RiPlayFill } from '@remixicon/react'
 
 import { useLostPicture } from '@/app/board/lost-picture'
 import { StillImage } from '@/app/board/still-image'
+import type { PictureSize } from '@/infra/picture-size'
 import { useRemoved } from '@/infra/removed-pictures'
+import { useSmallCopy } from '@/infra/small-copy'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { KeptImage } from '@/shared-components/KeptImage'
 import { RemovedTile } from '@/shared-components/RemovedTile'
@@ -37,6 +39,7 @@ export function LeadThumb({
   src,
   video = false,
   side,
+  box,
   mark = 'md',
   eager = false,
   home = false,
@@ -49,6 +52,7 @@ export function LeadThumb({
   src: string | null
   video?: boolean
   side?: ThumbSide
+  box?: PictureSize | null
   mark?: LeadMark | null
   eager?: boolean
   home?: boolean
@@ -59,11 +63,14 @@ export function LeadThumb({
   className?: string
 }) {
   const removed = useRemoved(src)
-  const picture = useLostPicture(removed ? null : src && side ? thumbSrc(src, side) : src, !onBroken)
+  const copy = useSmallCopy(removed ? null : src, side ? undefined : box)
+  const picture = useLostPicture(removed ? null : src && side ? thumbSrc(src, side) : copy.src, !onBroken)
+  const early = !side && src !== null && copy.src === null
   const { shown: from, again } = picture
   if (removed) return <RemovedTile edge={!!edge} className={edge === 'top' ? 'rounded-t-card' : undefined} />
   if (!from && !video) return null
   const lost = () => {
+    if (!side && copy.lost()) return
     picture.lost()
     if (src) onBroken?.(src)
   }
@@ -71,7 +78,7 @@ export function LeadThumb({
     picture.drawn()
     if (src) onDrawn?.(src)
   }
-  const tile = video && (!from || again)
+  const tile = video && !early && (!from || again)
   return (
     <>
       {tile && (
@@ -84,7 +91,7 @@ export function LeadThumb({
       ) : from ? (
         <KeptImage key={picture.asks} src={from} eager={eager} home={home} onLoad={drawn} onError={lost} className={cn(tile && 'absolute inset-0', className)} />
       ) : null}
-      {video && from && !again && mark && <PlayMark mark={mark} />}
+      {video && (from || early) && !again && mark && <PlayMark mark={mark} />}
     </>
   )
 }

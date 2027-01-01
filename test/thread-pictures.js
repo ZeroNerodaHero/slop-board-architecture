@@ -362,8 +362,8 @@ const TESTS = {
           await page.keyboard.press('ArrowRight');
           await until(page, (now) => now.picture?.startsWith('pic3'), 'not at the next');
           await wait(400);
-          const again = state.asked.slice(had).filter((one) => (width < 768 ? !one.includes('thumb') : one.includes('show=1')));
-          expect(!again.length, `opening ${turn} asked for ${again}`);
+          const again = state.asked.slice(had).filter((one) => !one.includes('thumb'));
+          expect(!again.some((one) => one.includes('show=1')) && new Set(again).size === again.length, `opening ${turn} asked for ${again}`);
           await page.keyboard.press('Escape');
           await shut(page);
         }

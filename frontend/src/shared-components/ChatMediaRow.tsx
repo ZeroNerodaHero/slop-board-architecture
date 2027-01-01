@@ -123,7 +123,8 @@ export function ChatMediaRow({ ids, video, sizes, small = false }: { ids: string
       className={cn('flex w-fit max-w-full gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain', !flush && 'mt-1')}
     >
       {tiles.map((tile, i) => {
-        const style: CSSProperties = { height, width: thumbWidth(tile.size, height) };
+        const width = thumbWidth(tile.size, height);
+        const style: CSSProperties = { height, width };
         if (tile.kind === 'video')
           return (
             <VideoTile
@@ -152,7 +153,7 @@ export function ChatMediaRow({ ids, video, sizes, small = false }: { ids: string
             onClick={(e) => open(i, e.currentTarget)}
             className={THUMB}
           >
-            <MediaBox src={srcOf(id)} className="h-full w-full" onError={() => failed(id)} />
+            <MediaBox src={srcOf(id)} box={[width, height]} shape={tile.size} className="h-full w-full" onError={() => failed(id)} />
           </button>
         );
       })}

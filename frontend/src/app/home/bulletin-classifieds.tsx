@@ -9,6 +9,7 @@ import { ReplyText } from '@/app/home/bulletin-replies'
 import { bodyOf, type BulletinItem, type CardBody, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
+import { useBox } from '@/infra/small-copy'
 import type { Signs } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces, useSigns } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -68,9 +69,11 @@ function BodyText({ body, breaks, signs, lineH, className }: { body: CardBody; b
 
 function Pic({ src, className, style, lead = false, video = false }: { src: string; className?: string; style?: CSSProperties; lead?: boolean; video?: boolean }) {
   const phone = useIsMobile()
+  const frame = useRef<HTMLSpanElement>(null)
+  const box = useBox(frame)
   return (
-    <span className={cn('relative block shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', className)} style={style}>
-      <LeadThumb src={src} video={video} eager={lead || !phone} home />
+    <span ref={frame} className={cn('relative block shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', className)} style={style}>
+      <LeadThumb src={src} box={box} video={video} eager={lead || !phone} home />
     </span>
   )
 }

@@ -8,6 +8,7 @@ import { ReplyText } from '@/app/home/bulletin-replies'
 import { bodyOf, type BulletinItem, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
+import { useBox } from '@/infra/small-copy'
 import type { Signs } from '@/shared-components/about/sign-font'
 import { signPieces, useSigns } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
@@ -32,9 +33,11 @@ function Lines({ lines, clamp, signs, className }: { lines: string[]; clamp: num
 
 function Frame({ pic, lead = false, video = false }: { pic: string; lead?: boolean; video?: boolean }) {
   const phone = useIsMobile()
+  const frame = useRef<HTMLSpanElement>(null)
+  const box = useBox(frame)
   return (
-    <PictureFrame>
-      <LeadThumb src={pic} video={video} eager={lead || !phone} home />
+    <PictureFrame ref={frame}>
+      <LeadThumb src={pic} box={box} video={video} eager={lead || !phone} home />
     </PictureFrame>
   )
 }

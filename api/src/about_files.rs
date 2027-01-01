@@ -1,6 +1,6 @@
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody, QueryRejection};
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
@@ -15,6 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::about_blocks::locked;
 use crate::arriving::Arriving;
 use crate::auth::Me;
+use crate::chat_images::{new_thumb, stored_thumb, thumb_asked, Small, Whose, THUMB_SIDES};
 use crate::s3;
 use crate::{valid_name, ApiError, ApiResult, AppState, Name};
 
@@ -37,6 +38,20 @@ struct FileQuery {
 
 pub(crate) fn about_key(row: uuid::Uuid, id: i64, ext: &str) -> String {
     format!("about/{row}/{id}.{ext}")
+}
+
+pub(crate) fn about_keys(row: uuid::Uuid, id: i64, mime: &str) -> Vec<String> {
+    let whole = about_key(row, id, ext_of(mime));
+    if !mime.starts_with("image/") {
+        return vec![whole];
+    }
+    std::iter::once(whole).chain(THUMB_SIDES.map(|side| Whose::About { row, file: id }.small_key(side))).collect()
+}
+
+pub(crate) fn file_srcs(name: &str, id: i64) -> Vec<String> {
+    let whole = file_src(name, id);
+    let small = THUMB_SIDES.map(|side| format!("{whole}?thumb={side}"));
+    std::iter::once(whole).chain(small).collect()
 }
 
 pub(crate) fn file_src(name: &str, id: i64) -> String {
@@ -167,7 +182,7 @@ async fn put_file(
     Err(ApiError::new(StatusCode::CONFLICT, "try again"))
 }
 
-async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)>, headers: HeaderMap) -> Result<Response, ApiError> {
+async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)>, RawQuery(query): RawQuery, headers: HeaderMap) -> Result<Response, ApiError> {
     let name = raw.trim().to_lowercase();
     if !valid_name(&name) {
         return Err(ApiError::bad_name());
@@ -175,9 +190,13 @@ async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)
     if id <= 0 {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad file"));
     }
+    let (side, _) = thumb_asked(query.as_deref())?;
     let Some(file) = file_row(&s.db, &name, id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file"));
     };
+    if let Some(side) = side.filter(|_| file.mime.starts_with("image/")) {
+        return small_file(&s, &name, id, &file, side).await;
+    }
     let mut out = HeaderMap::new();
     out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&file.mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
     out.insert(header::CACHE_CONTROL, HeaderValue::from_static(FILE_CACHE));
@@ -209,6 +228,33 @@ async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)
         out.insert(header::CONTENT_RANGE, v);
     }
     Ok((StatusCode::PARTIAL_CONTENT, out, stored).into_response())
+}
+
+async fn small_file(s: &AppState, name: &str, id: i64, file: &FileRow, side: u32) -> Result<Response, ApiError> {
+    let whose = Whose::About { row: file.row, file: id };
+    let (bytes, late) = match stored_thumb(s, whose, side).await {
+        Some(small) => (Bytes::from(small), false),
+        None => {
+            let whole = match s3::get(&s.s3, &about_key(file.row, id, ext_of(&file.mime))).await {
+                Ok(Some(whole)) => Bytes::from(whole),
+                Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file")),
+                Err(e) => {
+                    log::error!("s3 about {name}: {e}");
+                    return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the file"));
+                }
+            };
+            match new_thumb(s, whose, &whole, side).await {
+                Small::Drawn(small) => (small, false),
+                Small::Never => (whole, false),
+                Small::Late => (whole, true),
+            }
+        }
+    };
+    let mut out = HeaderMap::new();
+    out.insert(header::CONTENT_TYPE, HeaderValue::from_static(crate::pictures::mime_of(&bytes)));
+    out.insert(header::CACHE_CONTROL, HeaderValue::from_static(if late { crate::media::ANON_EDGE_CACHE } else { FILE_CACHE }));
+    out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    Ok((StatusCode::OK, out, bytes).into_response())
 }
 
 pub(crate) async fn stored_image(body: Bytes) -> Result<Bytes, ApiError> {

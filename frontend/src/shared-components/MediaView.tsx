@@ -13,6 +13,7 @@ import { type StripSpot, stripSpot } from '@/infra/media-strip';
 import { downloadMedia } from '@/infra/media-save';
 import { thumbSrc } from '@/infra/thumb';
 import { wasLoaded } from '@/infra/media-cache';
+import { loadedCopy } from '@/infra/small-copy';
 import { clock } from '@/shared-components/ChatLine';
 import { MediaSlide, type Status } from '@/shared-components/MediaSlide';
 import { MediaStrip, STRIP_ROOM, type TileSrc } from '@/shared-components/MediaStrip';
@@ -134,7 +135,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
     const src = stillUrl(i);
     if (!src || isBlobUrl(src)) return src;
     if (thumbs && !noThumb.has(shownKey(i))) return settled ? thumbSrc(i.kind === 'picture' ? pictureSrc(i.id) : posterSrc(i.video.poster), 160) : 'soon';
-    return loaded.has(src) || wasLoaded(src) ? src : null;
+    return loaded.has(src) ? src : loadedCopy(src);
   };
 
   const step = (by: number) => {
@@ -274,6 +275,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
         {slides.map(({ place, slide }) => {
           const k = mediaKey(slide);
           const src = stillUrl(slide);
+          const held = slide.kind === 'picture' && src && !wasLoaded(src) ? loadedCopy(src) : null;
           const small = thumbs && settled && slide.kind === 'picture' && !isBlobUrl(pictureSrc(slide.id)) && !noThumb.has(slide.id);
           return (
             <MediaSlide
@@ -290,7 +292,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
               touch={touch && many}
               src={place === spot.place || settled ? src : null}
               left={place === spot.place ? left : undefined}
-              thumb={small ? thumbSrc(pictureSrc(slide.id), 160) : null}
+              thumb={held ?? (small ? thumbSrc(pictureSrc(slide.id), 160) : null)}
               onLoad={(from) => {
                 load(from);
                 if (slide.kind === 'video') mark(k, 'ok');

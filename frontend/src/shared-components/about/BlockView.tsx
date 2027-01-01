@@ -24,6 +24,7 @@ import {
 } from '@/infra/about-blocks';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { onFontArrives } from '@/infra/font-arrivals';
+import { useBackdrop } from '@/infra/small-copy';
 import { hostOf } from '@/infra/socials';
 import { store } from '@/infra/store';
 import type { Full } from '@/infra/title-edit';
@@ -63,6 +64,10 @@ export interface Inline {
 }
 
 const LONG_TITLE = 28;
+
+function layers(shade: string, src: string | null): string {
+  return src ? `${shade}, url("${src}")` : shade;
+}
 
 const NEUTRAL = 'linear-gradient(90deg, #0d1530, #1b2a55 55%, #2d2140)';
 
@@ -215,16 +220,19 @@ function Shell({
 }) {
   const paint = look(b, b.fill !== 'none', b.fill === 'card');
   const room = sideRoom(b.fill === 'none' ? 4 : PAD_DEFAULT);
+  const own = useRef<HTMLDivElement>(null);
+  const ground = frame ?? own;
+  const backdrop = useBackdrop(b.fill === 'image' ? fileSrc(name, b.bg) : null, ground);
   const back: CSSProperties =
     b.fill === 'accent'
       ? { backgroundImage: blendBg(b) }
       : b.fill === 'image'
-        ? { backgroundImage: `linear-gradient(rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.55)), url("${fileSrc(name, b.bg)}")` }
+        ? { backgroundImage: layers('linear-gradient(rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.55))', backdrop) }
         : {};
   const style = { ...room, ...back };
   return (
     <div
-      ref={frame}
+      ref={ground}
       style={{ ...style, ...fit?.style, ...paint.style }}
       className={cn(
         'relative flex h-full min-w-0 flex-col gap-2',
@@ -390,6 +398,7 @@ function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: 
     <PlainPicture
       src={fileSrc(name, b.file)}
       keepsShape
+      box="own"
       alt={b.title}
       loading={still ? 'lazy' : undefined}
       draggable={false}
@@ -606,10 +615,13 @@ function LinkOut({ b }: { b: AboutBlock }) {
 
 function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const header = b.fill === 'accent' || b.fill === 'image' || b.file > 0;
+  const top = useRef<HTMLDivElement>(null);
+  const picture = b.file > 0 ? b.file : b.fill === 'image' ? b.bg : 0;
+  const backdrop = useBackdrop(picture > 0 ? fileSrc(name, picture) : null, top);
   const headStyle: CSSProperties =
     b.file > 0
-      ? { backgroundImage: `linear-gradient(transparent 40%, rgb(0 0 0 / 0.6)), url("${fileSrc(name, b.file)}")` }
-      : { backgroundImage: b.fill === 'image' ? `url("${fileSrc(name, b.bg)}")` : blendBg(b) };
+      ? { backgroundImage: layers('linear-gradient(transparent 40%, rgb(0 0 0 / 0.6))', backdrop) }
+      : { backgroundImage: b.fill !== 'image' ? blendBg(b) : backdrop ? `url("${backdrop}")` : undefined };
   const paint = look(b, b.fill !== 'none', b.fill !== 'none');
   const label = b.label ?? '';
   const html = htmlOf(b);
@@ -630,7 +642,7 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
       )}
     >
       {header ? (
-        <div style={headStyle} className={cn(HEADER, b.file > 0 && 'min-h-28')}>
+        <div ref={top} style={headStyle} className={cn(HEADER, b.file > 0 && 'min-h-28')}>
           <h3 ref={head} className={cn('mt-auto w-full shrink-0 text-lg font-extrabold uppercase leading-tight tracking-wide text-white', BREAKS, ALIGN[b.align])}>{signPieces(b.title)}</h3>
         </div>
       ) : (
@@ -684,6 +696,20 @@ function InnerRing() {
   );
 }
 
+function Tile({ src, shade, children }: { src: string | null; shade: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const backdrop = useBackdrop(src, ref);
+  return (
+    <div
+      ref={ref}
+      style={{ backgroundImage: layers(shade, backdrop) }}
+      className="flex h-[84px] items-end overflow-hidden rounded-card bg-cover bg-center px-[min(0.5rem,50%)] py-1.5"
+    >
+      {children}
+    </div>
+  );
+}
+
 function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const items = b.items ?? [];
   if (items.length === 0) return null;
@@ -692,17 +718,12 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
       <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2 p-0">
         {items.map((item, i) => {
           const tile = (
-            <div
-              style={{
-                backgroundImage:
-                  item.file > 0
-                    ? `linear-gradient(transparent 50%, rgb(0 0 0 / 0.65)), url("${fileSrc(name, item.file)}")`
-                    : accentBg(ACCENTS[(i % (ACCENTS.length - 1)) + 1] ?? '')
-              }}
-              className="flex h-[84px] items-end overflow-hidden rounded-card bg-cover bg-center px-[min(0.5rem,50%)] py-1.5"
+            <Tile
+              src={item.file > 0 ? fileSrc(name, item.file) : null}
+              shade={item.file > 0 ? 'linear-gradient(transparent 50%, rgb(0 0 0 / 0.65))' : accentBg(ACCENTS[(i % (ACCENTS.length - 1)) + 1] ?? '')}
             >
               {item.label && <span className="truncate text-xs font-semibold text-white">{signPieces(item.label)}</span>}
-            </div>
+            </Tile>
           );
           return (
             <li key={`${item.file}-${i}`} className="min-w-0">

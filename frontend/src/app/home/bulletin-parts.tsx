@@ -1,5 +1,5 @@
 import { RiChat3Line, RiEyeLine } from '@remixicon/react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 
 import { greenLine } from '@/app/board/catalog'
 import type { Signs } from '@/shared-components/about/sign-font'
@@ -63,8 +63,8 @@ export function Head({ item }: { item: PostHead }) {
   )
 }
 
-export function PictureFrame({ children }: { children: ReactNode }) {
-  return <span className="relative block h-full w-full overflow-hidden rounded-card border border-primaryStroke">{children}</span>
+export function PictureFrame({ ref, children }: { ref?: Ref<HTMLSpanElement>; children: ReactNode }) {
+  return <span ref={ref} className="relative block h-full w-full overflow-hidden rounded-card border border-primaryStroke">{children}</span>
 }
 
 export function PictureRow({ count, className, children }: { count: number; className?: string; children: ReactNode }) {

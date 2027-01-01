@@ -222,7 +222,40 @@ pub(crate) fn encode_upright(img: &DynamicImage, sent: &[u8], quality: f32) -> R
     })
 }
 
-fn with_profile(webp: &[u8], profile: &[u8], w: u32, h: u32) -> Vec<u8> {
+fn profile_of(bytes: &[u8], format: Format) -> Option<Vec<u8>> {
+    let mut decoder = ImageReader::with_format(Cursor::new(bytes), image_format(format)).into_decoder().ok()?;
+    decoder.icc_profile().ok().flatten().filter(|profile| profile.get(16..20) == Some(b"RGB "))
+}
+
+pub(crate) fn in_colours_of(webp: Vec<u8>, sent: &[u8], format: Format, w: u32, h: u32) -> Vec<u8> {
+    match profile_of(sent, format) {
+        Some(profile) => with_profile(&webp, &profile, w, h),
+        None => webp,
+    }
+}
+
+pub(crate) fn shrunk(img: DynamicImage, w: u32, h: u32) -> DynamicImage {
+    if !img.color().has_alpha() {
+        return img.resize_exact(w, h, FilterType::CatmullRom);
+    }
+    let mut whole = img.into_rgba8();
+    for p in whole.pixels_mut() {
+        let seen = u32::from(p.0[3]);
+        for c in &mut p.0[..3] {
+            *c = ((u32::from(*c) * seen + 127) / 255) as u8;
+        }
+    }
+    let mut small = DynamicImage::ImageRgba8(whole).resize_exact(w, h, FilterType::CatmullRom).into_rgba8();
+    for p in small.pixels_mut() {
+        let seen = u32::from(p.0[3]);
+        for c in &mut p.0[..3] {
+            *c = if seen == 0 { 0 } else { ((u32::from(*c) * 255 + seen / 2) / seen).min(255) as u8 };
+        }
+    }
+    DynamicImage::ImageRgba8(small)
+}
+
+pub(crate) fn with_profile(webp: &[u8], profile: &[u8], w: u32, h: u32) -> Vec<u8> {
     let mut head = [0u8; 10];
     head[4..7].copy_from_slice(&(w - 1).to_le_bytes()[..3]);
     head[7..].copy_from_slice(&(h - 1).to_le_bytes()[..3]);
