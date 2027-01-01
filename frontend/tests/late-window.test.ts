@@ -11766,6 +11766,32 @@ test('settings: the last role taken off while a name is saved stays in the open 
   await asksNext()
 })
 
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['in turn', 'at once'] as const)
+    for (const [ends, answer, why] of [['is refused', () => says(403, { error: 'not allowed' }), 'not allowed'], ['gets no answer', noLink, 'could not reach the server']] as const)
+      test(`settings: a role taken back while one from before cancel may still arrive is told when the take-back ${ends}, ${at}, saved by ${by}`, async () => {
+        withThree({ roles: ['blue'] })
+        await openOne()
+        await press('channel-role-green')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-red')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-role-red')
+        assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, false])
+        slow = /^PUT /
+        parts.length = 0
+        if (at === 'at once') await press('channel-cooldown-15')
+        await (by === 'the keys' ? saveKey() : submit('channel-name'))
+        if (at === 'at once') breaksOnce()
+        lost = [ROLES_PUT, answer]
+        await answeredInOrder()
+        await pass(1500)
+        lost = null
+        assert.deepEqual([has('channel-name'), inWindow()], [true, `channel visibility not saved: ${why}`])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
