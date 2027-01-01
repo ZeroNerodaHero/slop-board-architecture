@@ -9249,7 +9249,7 @@ test('settings: the old name saved behind a cooldown is sent with the next save 
 })
 
 for (const when of ['before', 'after'] as const)
-  test(`settings: another owner's rename heard ${when} her own older one went out moves the box over the old name she saved, both saves are left and told, and a name typed then is sent over it`, async () => {
+  test(`settings: another owner's rename heard ${when} her own older one went out leaves the old name she saved in the box until that save is refused, she is told, and a name typed then is sent over it`, async () => {
     room = counted()
     await openOne()
     slow = /^PUT /
@@ -9270,8 +9270,9 @@ for (const when of ['before', 'after'] as const)
     room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'garden', save_seq: 9 } : one)) } as typeof room
     heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 9 })
     await settle()
-    assert.equal(propsAt('channel-name').value, 'garden')
+    assert.equal(propsAt('channel-name').value, 'one')
     if (when === 'before') await cooldownStored()
+    assert.equal(propsAt('channel-name').value, 'one')
     lost = [/^PUT .*\/channels\/\w+$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
     const seen = wholePuts.splice(0).map(({ body }) => [body.name, (body as { turn: { seen: number } }).turn.seen])
     await answeredInOrder()

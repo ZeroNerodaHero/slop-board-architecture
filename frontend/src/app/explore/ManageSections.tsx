@@ -78,7 +78,7 @@ import { inTurn, pressedNow, pressedOn, type Turn } from '@/infra/in-turn';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
-import { forgetDoubt, isOwnWord, mayStillCome, mayStillLand, ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
+import { forgetDoubt, isOwnWord, mayStillCome, mayStillLand, ownPress, stillWaits, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
 import { type OpenForm } from '@/infra/refusal-told';
@@ -2258,10 +2258,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (isSecond && (!isMore || (!isOther && alikeChannel(before, open)))) return;
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
     const isPick = (open.picked?.seers === 'shown' || isResting(open)) && !isAside && seersOwed(open, room, draftItem) === 'send';
-    const keepsSaved = open.nameTouched === 'at rest' && nameOwed(open, room, draftItem);
-    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(keepsSaved && { nameTouched: 'over a save' as const }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const isBeside = (!isVoice(draftItem) && cooldownOwed(open, draftItem)) || seersOwed(open, room, draftItem) !== null;
+    const savesName = open.nameTouched !== undefined && nameOwed(open, room, draftItem) && (!isBeside || stillWaits(nameAt(room, open), 'name', cleanName(open.name)));
+    const shown: ChannelDraft = { ...open, ...UNTAPPED, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
-    if (isPick || isGone || open.tapped || open.tappedWait || keepsSaved) setDraft(isGone ? { ...shown, rests: undefined } : shown);
+    if (isPick || isGone || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
       ? { ...shown, aside: true, picked: { ...open.picked, seers: undefined } }
       : isAnswer(shown)

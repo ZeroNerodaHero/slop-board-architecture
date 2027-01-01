@@ -19,7 +19,6 @@ interface Out {
 interface Saves {
   stored: number;
   words?: string;
-  landed?: string;
   out: Set<Out>;
   last: Map<number, Out>;
   mayLand: Map<number, Out>;
@@ -107,21 +106,21 @@ export function mayStillLand(at: string[], field: string, over: string, before =
   return [...(saves.get(keysOf(at)(field))?.mayLand.values() ?? [])].some(({ n, value }) => n < before && value !== over);
 }
 
-export function mayStillCome(at: string[], field: string, over: string): boolean {
-  return mayStillLand(at, field, over) || [...(saves.get(keysOf(at)(field))?.out ?? [])].some(({ queued, value }) => queued && value !== over);
+export function stillWaits(at: string[], field: string, over: string): boolean {
+  return [...(saves.get(keysOf(at)(field))?.out ?? [])].some(({ queued, value }) => queued && value !== over);
 }
+
+export const mayStillCome = (at: string[], field: string, over: string): boolean => mayStillLand(at, field, over) || stillWaits(at, field, over);
 
 export function isOwnWord(at: string[], field: string, shown: string): boolean {
   const of = saves.get(keysOf(at)(field));
-  return of !== undefined && ([of.words, of.landed].includes(shown) || [...of.out, ...of.mayLand.values()].some(({ value }) => value === shown));
+  return of !== undefined && (of.words === shown || [...of.out, ...of.mayLand.values()].some(({ value }) => value === shown));
 }
 
 export function shownAsStored(): void {
-  for (const of of saves.values()) {
-    const { mayLand, words } = of;
+  for (const { mayLand, words } of saves.values()) {
     const newer = [...mayLand.values()].filter(({ value, isShown }) => value !== words && isShown?.());
     const first = Math.min(...[...mayLand.values()].filter(({ value }) => newer.some((one) => one.value === value)).map(({ n }) => n));
-    of.landed = [...mayLand.values()].findLast(isLanded)?.value ?? of.landed;
     for (const [n, one] of mayLand) if (isLanded(one) || (newer.length > 0 && n < first)) mayLand.delete(n);
   }
 }
