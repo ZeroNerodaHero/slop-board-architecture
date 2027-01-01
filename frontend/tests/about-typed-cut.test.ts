@@ -4,7 +4,7 @@ import { afterEach, test } from 'node:test';
 import { box, drawn, html, open } from './fake-editor.ts';
 
 const { placesIn, squeezed } = await import('../src/shared-components/about/tail-room.ts');
-const { cutRules } = await import('../src/shared-components/about/typed-cut-words.ts');
+const { cutRules, linesChanged } = await import('../src/shared-components/about/typed-cut-words.ts');
 
 type Known = Parameters<typeof cutRules>[1];
 
@@ -115,4 +115,26 @@ test('letters are never pushed over each other', () => {
   assert.equal(squeezed('W elm', 32, 14), '');
   assert.equal(squeezed('elm', 2.4, 14), '');
   assert.equal(squeezed('elm', 1.2, 14), 'letter-spacing:-0.4px');
+});
+
+test('a size or a gap written onto a line, its words or its quote asks for that line again, and the same value does not', () => {
+  const line = (style: string | null, inside: object[] = []) => {
+    const el = { getAttribute: () => style, closest: () => null as object | null, querySelectorAll: () => inside };
+    return el;
+  };
+  const write = (target: object, oldValue: string | null, attributeName = 'style') => ({ type: 'attributes', target, oldValue, attributeName }) as unknown as MutationRecord;
+  const changed = (...records: MutationRecord[]) => [...linesChanged(records, edge as unknown as Element)] as unknown[];
+  const edge = { contains: () => true };
+  const heading = line('font-size: 20px');
+  heading.closest = () => heading;
+  const words = line('font-size: 20px');
+  words.closest = () => heading;
+  const quote = line('--gap: 4px', [heading]);
+  assert.deepEqual(changed(write(heading, null)), [heading]);
+  assert.deepEqual(changed(write(words, 'font-size: 28px')), [heading]);
+  assert.deepEqual(changed(write(quote, '--gap: 8px')), [edge, heading]);
+  assert.deepEqual(changed(write(words, 'font-size: 20px')), []);
+  assert.deepEqual(changed(write(words, 'font-size: 20px'), write(words, '')), []);
+  assert.deepEqual(changed(write(line(''), null)), []);
+  assert.deepEqual(changed(write(edge, 'width: 20px')), []);
 });

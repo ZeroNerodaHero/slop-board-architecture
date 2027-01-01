@@ -163,20 +163,21 @@ const asWideAsThePage = (size) => async (at) => {
 const trueLines = (tab, where) =>
   tab.locator(where).first().evaluate((cell) => {
     const box = cell.matches('.about-md') ? cell : cell.querySelector('.about-md');
-    const room = parseFloat(getComputedStyle(box).width);
     const range = document.createRange();
-    const lines = [...box.querySelectorAll('p')].flatMap((row) => {
+    const lines = [...box.querySelectorAll('p, li')].flatMap((line) => {
       const found = [];
-      const { firstChild } = row;
+      const room = parseFloat(getComputedStyle(line).width);
+      const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+      const row = text.parentElement;
       let top = null;
-      for (let i = 0; i < firstChild.length; i += 1) {
-        range.setStart(firstChild, i);
-        range.setEnd(firstChild, i + 1);
+      for (let i = 0; i < text.length; i += 1) {
+        range.setStart(text, i);
+        range.setEnd(text, i + 1);
         const r = [...range.getClientRects()].findLast(({ width }) => width > 0);
         if (!r) continue;
-        if (top === null || Math.abs(r.top - top) > r.height / 2) found.push({ row, words: '' });
+        if (top === null || Math.abs(r.top - top) > r.height / 2) found.push({ row, room, words: '' });
         top = r.top;
-        found.at(-1).words += firstChild.data[i];
+        found.at(-1).words += text.data[i];
       }
       return found;
     });
@@ -192,7 +193,7 @@ const trueLines = (tab, where) =>
       return span;
     });
     document.body.append(probe);
-    const over = spans.map((span) => span.getBoundingClientRect().width - room);
+    const over = spans.map((span, i) => span.getBoundingClientRect().width - lines[i].room);
     probe.remove();
     return lines.map(({ words }, i) => ({ words: words.trim(), over: over[i] }));
   });
@@ -243,6 +244,35 @@ const CASES = {
       judge(`box ${i + 1} wide`, await trueLines(tab, BOX));
       same(/style=/.test(await html(tab)), false, 'a mark of the measuring in the box');
       await closeBox(at);
+    }
+    same(wrong, [], 'lines over the edge');
+  },
+  'computer only: a letter size written after the letters arrive keeps the word behind a broken word inside the edge': async (at) => {
+    const { tab } = at;
+    place(at, [{ md: '- {2xl|mosswcliff of i}', w: 1, font: 'geist' }]);
+    at.api.live.cols = at.api.draft.cols = 32;
+    let arrive;
+    let gate = null;
+    await tab.context().route(/\.woff2/, async (route) => {
+      await gate;
+      await route.continue().catch(() => undefined);
+    });
+    await sized(at, 100);
+    const wrong = [];
+    const size = () => tab.locator('[data-block="cut0"] .about-md [data-size]').evaluate((el) => getComputedStyle(el).fontSize);
+    for (const width of [780, 1020, 1180]) {
+      await tab.setViewportSize({ width, height: 900 });
+      gate = new Promise((done) => (arrive = done));
+      await tab.reload({ waitUntil: 'domcontentloaded' });
+      await at.edit();
+      await tab.locator('[data-block="cut0"] .about-md').waitFor();
+      await wait(500);
+      const before = await size();
+      arrive();
+      gate = null;
+      await until(async () => (await size()) !== before, `the letters change their size at ${width}`);
+      await wait(500);
+      wrong.push(...(await trueLines(tab, '[data-block="cut0"]')).filter(({ over }) => over > 1).map(({ words, over }) => `at ${width}: ${words} is ${over.toFixed(2)} px over`));
     }
     same(wrong, [], 'lines over the edge');
   },

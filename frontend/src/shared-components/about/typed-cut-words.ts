@@ -8,7 +8,7 @@ import { NARROWS_AFTER_CUT, placesIn, squeezesFor } from './tail-room.ts';
 export type Known = Map<Element, { words: string; around: (Element | null)[]; cut: Element[]; squeeze: string }>;
 
 const LINES = 'p,li,h2,h3';
-const CHANGES = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-size', 'data-flush'] };
+const CHANGES = { childList: true, subtree: true, characterData: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-size', 'data-flush', 'style'] };
 
 function textsFrom(first: Text): Text[] {
   const texts = [first];
@@ -37,6 +37,25 @@ function linesOf(box: HTMLElement): Map<Element, Text[]> {
     const texts = lines.get(line);
     if (texts) texts.push(node);
     else lines.set(line, [node]);
+  }
+  return lines;
+}
+
+export function linesChanged(records: readonly MutationRecord[], box: Element): Set<Element> {
+  const lines = new Set<Element>();
+  const seen = new Map<Node, Set<string>>();
+  for (const { type, target, attributeName, oldValue } of records) {
+    if (type !== 'attributes' || target === box) continue;
+    const names = seen.get(target) ?? new Set();
+    seen.set(target, names);
+    if (names.has(attributeName!)) continue;
+    names.add(attributeName!);
+    const el = target as Element;
+    const now = el.getAttribute(attributeName!);
+    if (now === oldValue || (attributeName === 'style' && !now && !oldValue)) continue;
+    const near = el.closest(LINES);
+    lines.add(near && box.contains(near) ? near : box);
+    for (const line of el.querySelectorAll(LINES)) lines.add(line);
   }
   return lines;
 }
@@ -138,8 +157,11 @@ export function useTypedCutWords(root: RefObject<HTMLElement | null>) {
       const { width, fontFamily, fontSize } = getComputedStyle(el);
       return `${width} ${fontSize} ${fontFamily}`;
     };
-    const look = () => {
+    const changed = new MutationObserver((records) => look(records));
+    const look = (records: readonly MutationRecord[] = []) => {
+      for (const line of linesChanged([...records, ...changed.takeRecords()], el)) known.delete(line);
       const now = cutRules(el, known);
+      changed.takeRecords();
       if (rules.textContent === now) return;
       rules.textContent = now;
       refit();
@@ -153,7 +175,6 @@ export function useTypedCutWords(root: RefObject<HTMLElement | null>) {
       if (shape !== shapeOf()) lookAll();
     };
     lookAll();
-    const changed = new MutationObserver((changes) => (changes.some(({ type }) => type === 'attributes') ? lookAll() : look()));
     changed.observe(el, CHANGES);
     const sized = new ResizeObserver(again.current);
     sized.observe(el);
