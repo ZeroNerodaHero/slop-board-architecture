@@ -21647,6 +21647,72 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
       })
 }
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+  const redLandedAndOff = async (closed: boolean, meanwhile?: () => Promise<void>) => {
+    withGreen()
+    await openOne()
+    await picksRole()
+    slow = /^PUT /
+    await save()
+    const opensAgain = async () => {
+      if (closed) {
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-channels')
+      }
+      await press('channel-open-one')
+    }
+    if (closed) await shut()
+    else {
+      if (has('channel-cancel')) await press('channel-cancel')
+      await opensAgain()
+      assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, false, false])
+    }
+    await elsewhere({ roles: ['red'] })
+    await meanwhile?.()
+    await elsewhere({ roles: ['green'] })
+    if (closed) await opensAgain()
+  }
+  for (const closed of [false, true]) {
+    const where = closed ? 'after settings were closed' : 'with settings open'
+    for (const how of ['in turn', 'at once'])
+      test(`settings: a form opened again shows a role of hers dark once the page had it and another owner took it off, and her next save does not send it, ${where}, sent ${how}, saved by ${by}`, async () => {
+        await redLandedAndOff(closed)
+        assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[false, false, true], false])
+        const older = async () => {
+          await letsGo(BREAKS)
+          await letsGo(BREAKS)
+        }
+        if (how === 'in turn') await older()
+        await press('channel-role-blue')
+        await save()
+        if (how === 'at once') await letsGo(BREAKS)
+        parts.length = 0
+        await letsGo(null)
+        await answerAll()
+        assert.deepEqual([puts.at(-1), parts.at(-1)], ['one/roles ["green","blue"]', { add: ['blue'], remove: [] }])
+        if (has('channel-name')) assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
+      })
+
+    test(`settings: a role that is dark again because another owner took it off still tells that her save of it got no answer, ${where}, saved by ${by}`, async () => {
+      await redLandedAndOff(closed)
+      await letsGo(BREAKS)
+      await letsGo(BREAKS)
+      assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[false, false, true], false])
+      assert.deepEqual([inWindow(), stage.shown], closed ? ['', ['group-action-error: not saved: could not reach the server']] : ['channel visibility not saved: could not reach the server', []])
+    })
+  }
+
+  test(`settings: a role another owner took off after the page had it is not sent by the save of a role picked beside it before that, saved by ${by}`, async () => {
+    await redLandedAndOff(false, () => press('channel-role-blue'))
+    await save()
+    parts.length = 0
+    await letsGo(null)
+    await answerAll()
+    assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+  })
+}
+
 test('settings: a role saved by the form before cancel goes out when the form opened again took it off and that list is refused', async () => {
   await openOne()
   await picksRole()
