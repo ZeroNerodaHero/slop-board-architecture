@@ -2261,7 +2261,7 @@ function withHeardAdds(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
 
 function besideTheirs(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { roles, was, beside = [] } = draft;
-  const isBefore = draft.isSent || draft.cleared || draft.saved || draft.onItsWay || draft.instead || draft.lent || draft.touched || draft.stillAdds?.length || draft.tried.seers.length > 0;
+  const isBefore = draft.isSent || draft.cleared || draft.onItsWay || draft.instead || draft.lent || draft.touched || draft.stillAdds?.length || draft.tried.seers.length > 0;
   const isShut = draft.emptied || draft.forAll || was.hidden || item.hidden;
   const wasOpen = draft.beside !== undefined || was.roles.length === 0;
   if (draft.picked?.seers !== true || isBefore || isShut || isResting(draft) || !wasOpen || roles.length === 0) return draft;
@@ -2870,7 +2870,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const stood = settledOf(draft);
     const isOut = saving?.draft.opening === draft.opening;
     const next = isOut ? hiddenSince(stood, room, draftItem) : followed(besideTheirs(withPickOverAll(stood, room), room, draftItem), room);
-    const isSent = next.picked?.seers !== undefined && (isOut || next.isSent === true);
+    const isSent = next.picked?.seers !== undefined && ((isOut && saving.draft.picked?.seers !== undefined) || next.isSent === true);
     const isOver = next.cleared !== undefined && !next.picked?.seers && keptIds(room, draftItem).length > 0;
     if (next !== draft || isOver || isSent !== (draft.isSent === true)) setDraft({ ...next, isSent, ...(isOver && { cleared: undefined }) });
   }
@@ -4368,11 +4368,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                           const isOutOther = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'everyone';
                           const isShown = isOpenToAll(room, item) && !open.staysOn && open.was.roles.length === 0 && open.tried.seers.length === 0 && !open.lent && !open.forAll && !mayStillAdd(still, room);
                           const isOut = saving?.draft.opening === open.opening;
-                          const isSure = isShown && !open.closed && !open.hid && !open.hidSince && !isOut;
-                          if (isShown && !open.picked?.seers && everyone && !(isOut && saving.draft.picked?.seers)) return setDraft({ ...open, cleared: (open.cleared ?? 0) + 1 });
+                          if (isShown && everyone && (!open.picked?.seers || (isPutBack(open, item) && !aListLands(open, false))) && !(isOut && saving.draft.picked?.seers)) return;
                           const isNewer = open.was.roles.length === 0 && (open.heardAll || open.tried.seers.length > 0 || saving?.draft.opening === open.opening) && kept;
-                          const pressed = pickedAfter({ ...still, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(still, room) || isNewer || (isSure && open.roles.length > 0) || (open.forAll && everyone), unhides: item.hidden || (open.was.hidden && kept) });
-                          setDraft(open.heardAll && !isOutOther && isOpenToAll(room, item) && open.tried.seers.length === 0 ? withEveryone(pressed) : pressed);
+                          const pressed = pickedAfter({ ...still, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(still, room) || isNewer || (isOpenToAll(room, item) && open.roles.length > 0 && open.tried.seers.length === 0) || (open.forAll && everyone), unhides: item.hidden || (open.was.hidden && kept) });
+                          setDraft(open.heardAll && open.roles.length === 0 && !isOutOther && isOpenToAll(room, item) && open.tried.seers.length === 0 ? withEveryone(pressed) : pressed);
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />
