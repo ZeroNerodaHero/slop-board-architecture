@@ -6228,6 +6228,52 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
     })
 
+  for (const [form, starts, shown, sends] of [
+    ['the same form', async () => undefined, only('blue'), ['one/roles ["blue"]']],
+    ['the same form where she took it back, which keeps her everyone to be saved', () => press('channel-role-blue'), only('everyone'), ['one/roles []']],
+    ['the form opened again', async () => {
+      await press('channel-cancel')
+      await press('channel-open-one')
+    }, only('blue'), []]
+  ] as [string, () => Promise<void>, boolean[], string[]][])
+    test(`the line of a lost list of roles picked after everyone goes as soon as the page reads that list, in ${form}, saved by ${by}`, async () => {
+      await wholeListLost()
+      await starts()
+      const ids = ['seers-everyone', 'role-blue', 'role-green']
+      const word = () => [shown[0], ...shown.slice(2)]
+      await redDeleted()
+      assert.equal(inWindow(), lostBefore)
+      numbered(9)
+      await elsewhere({ roles: ['blue'] })
+      assert.deepEqual([lit(...ids), inWindow(), keys.save!.dirty], [word(), '', sends.length > 0])
+      puts.length = 0
+      storing = true
+      await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), rolesKept(), inWindow()], [sends, shown[0] ? [] : ['blue'], ''])
+      assert.deepEqual(await closesTold(), [[], []])
+    })
+
+  test(`the line of a lost list of roles picked after everyone stays over a read of the same roles the channel was kept to before, saved by ${by}`, async () => {
+    withThree({ roles: ['blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await save()
+    await press('channel-role-blue')
+    await save()
+    globalThis.dispatchEvent(new Event('pagehide'))
+    await pass(300)
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    slow = null
+    await pass(1000)
+    assert.deepEqual([rolePuts().at(-1), inWindow()], ['one/roles ["blue"]', lostBefore])
+    await elsewhere({ roles: ['blue'], cooldown: 30 })
+    assert.equal(inWindow(), lostBefore)
+  })
+
   for (const how of ['alone', 'in turn', 'at once'])
     test(`the line of a lost list of roles picked after everyone stays in a channel open to everyone, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, and is told when settings are closed, saved by ${by}`, async () => {
       await pickedAfterEveryone()

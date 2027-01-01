@@ -3071,7 +3071,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       else leftAsks.current.delete(key);
       const doubt = next?.whats.includes(SEERS_PART) ? doubtOf(held) : undefined;
       if (doubt !== undefined && next?.whys.includes(messageOf(doubt))) leftDoubts.current.set(key, { isOut: () => isOlderOut(wantedOf.current.get(held.opening) ?? held), why: messageOf(doubt), of, closes: stay ? null : () => closeUnlessNews(held) });
-      else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(unanswered.current.get(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held), why: messageOf(unanswered.current.get(key)), of, closes: null });
+      else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(unanswered.current.get(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held) && !hasWholeLanded(held), why: messageOf(unanswered.current.get(key)), of, closes: null });
       else leftDoubts.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
@@ -3128,6 +3128,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (leftUnwritten(err)) return endLost(lineOf(press), n);
     if (refusedForSure(err)) return;
     for (const opening of new Set([press.opening, ...openings])) lostLists.current.set(opening, [...(lostLists.current.get(opening) ?? []), { n, line: lineOf(press), late, list, sight: press.sight }]);
+  }
+
+  function hasWholeLanded(press: ChannelDraft): boolean {
+    const live = roomNow(room);
+    const now = channelOf(live.channels, press);
+    const lists = [...lostLists.current.values()].flat().filter((one) => one.line === lineOf(press));
+    return now !== undefined && lists.some(({ list, sight }) => !list.change && list.roles.length > 0 && isShownBy(list, live, now) && seersWord(sight?.kept ?? []) !== seersWord(list.roles)) && !lists.some((one) => one.list.roles.length > 0 && mayLand(one, live, now));
   }
 
   function isRefusedWhole(press: ChannelDraft): boolean {
