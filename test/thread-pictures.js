@@ -753,7 +753,7 @@ const TESTS = {
         },
         'another page': async (page) => {
           await page.evaluate(() => {
-            history.pushState({}, '', '/news');
+            history.pushState({}, '', '/people');
             dispatchEvent(new PopStateEvent('popstate'));
           });
           await page.locator(BUTTON).waitFor({ state: 'detached' });

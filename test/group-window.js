@@ -101,6 +101,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
     if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
     if (path === '/api/oauth/providers') return { providers: [] };
     if (path === '/api/news') return { posts: [] };
+    if (path === '/api/people') return [];
     return undefined;
   };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
@@ -183,7 +184,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
       document.dispatchEvent(new Event('visibilitychange'));
     }, state);
   at.reload = async () => {
-    await page.goto(`${BASE}/news`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${BASE}/people`, { waitUntil: 'domcontentloaded' });
     await wait(500);
     await page.goto(`${BASE}/groups/${NAME}`, { waitUntil: 'commit' });
   };
@@ -197,7 +198,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
     }, [LIST, idOf(count)], { polling: 'raf' });
   };
   at.leave = async () => {
-    await at.go('/news');
+    await at.go('/people');
     await page.waitForFunction(() => !document.querySelector('#chat-lines'));
     await wait(300);
   };
@@ -218,7 +219,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
       return (await at.look()).gap <= 1;
     }, 'the end is reached');
   at.press = () => page.evaluate(() => document.querySelector('#chat-latest').click());
-  await page.goto(`${BASE}/news`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/people`, { waitUntil: 'domcontentloaded' });
   await until(() => net.sockets.length > 0, 'the live link opens', 60000);
   return at;
 }

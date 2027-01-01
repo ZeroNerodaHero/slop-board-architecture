@@ -59,6 +59,7 @@ function answer(p) {
   if (p === '/api/notifications') return { settings: {}, items: NEWS };
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
   if (p === '/api/news') return { posts: [] };
+  if (p === '/api/people') return [];
   if (p === '/api/dms') return [];
   const dm = p.match(/^\/api\/dm\/(\w+)$/);
   if (dm) return { name: dm[1], friends: true, lines: [] };
@@ -222,7 +223,7 @@ const lostUnder = (page) =>
     .then((lost) => lost.jsonValue())
     .catch((e) => (e.name === 'TimeoutError' ? 'the step back of the account sheet' : Promise.reject(e)));
 const BUTTONS = ['drawer-notifications', 'notifications-new'];
-const leaves = async (page, path = '/news') => {
+const leaves = async (page, path = '/people') => {
   const now = await page.evaluate(() => ({ path: location.pathname, held: !!history.state?.mobileSheet }));
   same(now, { path, held: false }, 'the page after the last sheet');
   await back(page);
@@ -230,7 +231,7 @@ const leaves = async (page, path = '/news') => {
 };
 const SHEET_OF = { 'drawer-notifications': 'news', 'notifications-new': 'news', settings: 'settings', 'dms-open': 'chat', 'friends-manage': 'chat', 'friend-pal1': 'chat' };
 async function slowly(start, presses, order, turn) {
-  const { page, files } = await start('/news', [], undefined, true);
+  const { page, files } = await start('/people', [], undefined, true);
   await account(page);
   const steps = await page.evaluate(() => history.length);
   for (const id of presses) {
@@ -260,7 +261,7 @@ async function slowly(start, presses, order, turn) {
   await leaves(page);
 }
 async function offline(start, presses) {
-  const got = await start('/news', [], undefined, true);
+  const got = await start('/people', [], undefined, true);
   await account(got.page);
   await got.page.evaluate(() => (window.samePage = true));
   got.net.off = true;
@@ -293,7 +294,7 @@ async function withUnread(start, box = { read: 1, puts: 0, lines }) {
       return { name: 'pal1', friends: true, lines: box.lines };
     }
   };
-  const got = await start('/news', [], undefined, true, own);
+  const got = await start('/people', [], undefined, true, own);
   got.page.on('request', (request) => {
     if (request.method() !== 'PUT' || !request.url().endsWith('/api/dm/pal1/read')) return;
     box.puts += 1;
@@ -363,7 +364,7 @@ async function setUpToChatPrivately(page) {
   await wait(500);
 }
 async function besideList(start, wide, box, how = {}) {
-  const got = await start('/news', [], undefined, false, {
+  const got = await start('/people', [], undefined, false, {
     get '/api/dms'() {
       return [{ id: 'pal1', ...person('pal1'), last: box.lines.at(-1), unread: box.lines.filter((l) => l.from === 'pal1' && l.id > box.read).length }, ...(box.others ?? [])];
     },
@@ -617,7 +618,7 @@ const RETURNS = {
     come: (page) => page.goBack()
   },
   'with the forward button': {
-    from: '/news',
+    from: '/people',
     leave: async (page) => {
       await page.locator('#sidebar-group-club').click();
       await longChatShows(page);
@@ -628,7 +629,7 @@ const RETURNS = {
     },
     come: (page) => page.goForward()
   },
-  'by its address inside the page': { from: '/news', leave: () => undefined, come: (page) => toAddress(page, '/groups/club') },
+  'by its address inside the page': { from: '/people', leave: () => undefined, come: (page) => toAddress(page, '/groups/club') },
   'from an empty channel of it': {
     from: '/groups/club/memes',
     leave: async (page) => {
@@ -692,7 +693,7 @@ const CASES = {
       `a group line that shows when you come to the group ${way} is read`,
       async (start) => {
         const own = longGroups();
-        const { page, net } = await start('/news', [], undefined, false, own, { wide: true });
+        const { page, net } = await start('/people', [], undefined, false, own, { wide: true });
         await page.locator('#sidebar-group-club').click();
         await longChatShows(page);
         await wait(1000);
@@ -708,7 +709,7 @@ const CASES = {
     ])
   ),
   'notifications open over the account sheet, and closing them shows it as it was': async (start, engine) => {
-    const { page } = await start('/news');
+    const { page } = await start('/people');
     const was = await scrolledAndFolded(page);
     await shot(page, `${engine}-account`);
     for (const [way, close] of Object.entries(WAYS)) {
@@ -737,7 +738,7 @@ const CASES = {
     await leaves(page);
   },
   'the count opens them too, and shows the new number after': async (start) => {
-    const { page } = await start('/news');
+    const { page } = await start('/people');
     await account(page);
     const count = () => page.locator('#notifications-new span').first().textContent();
     same(await count(), '6', 'the count before');
@@ -752,7 +753,7 @@ const CASES = {
     Object.entries(WAYS).filter(([way]) => way !== 'escape' && way !== 'a tap on the strip').map(([way, close]) => [
       `both opened and closed ${TIMES} times by ${way}, no step is left`,
       async (start, engine) => {
-        const { page } = await start('/news');
+        const { page } = await start('/people');
         const steps = await page.evaluate(() => history.length);
         for (let i = 0; i < TIMES; i += 1) {
           await account(page);
@@ -774,7 +775,7 @@ const CASES = {
   ),
   'back closes the top sheet first, turned or not': async (start) => {
     for (const turns of [0, 1, 2]) {
-      const { page } = await start('/news');
+      const { page } = await start('/people');
       await account(page);
       await page.locator('#drawer-notifications').tap();
       await shows(page, 'news account', 'both open');
@@ -796,12 +797,12 @@ const CASES = {
   },
   'every notification takes the person where it leads': async (start) => {
     for (const [from, id, path, after] of [
-      ['/news', 16, '/profile/pal2', ''],
-      ['/news', 14, '/groups/club', ''],
-      ['/news', 13, '/groups/club', ''],
+      ['/people', 16, '/profile/pal2', ''],
+      ['/people', 14, '/groups/club', ''],
+      ['/people', 13, '/groups/club', ''],
       ['/groups/club', 13, '/groups/club', ''],
-      ['/news', 12, '/profile/fo3', ''],
-      ['/news', 15, '/news', 'chat account']
+      ['/people', 12, '/profile/fo3', ''],
+      ['/people', 15, '/people', 'chat account']
     ]) {
       const { page } = await start(from);
       await account(page);
@@ -812,7 +813,7 @@ const CASES = {
       same(await page.evaluate(() => document.querySelector('#page').inert), after !== '', `the page out of reach after notification ${id}`);
     }
     for (const what of ['words', 'accept', 'name']) {
-      const { page } = await start('/news');
+      const { page } = await start('/people');
       await account(page);
       await page.locator('#drawer-notifications').tap();
       const row = page.locator('#notification-11');
@@ -822,7 +823,7 @@ const CASES = {
     }
   },
   'news that comes and lists that reload leave both sheets still': async (start) => {
-    const { page, net } = await start('/news');
+    const { page, net } = await start('/people');
     const listed = page.waitForResponse('**/api/following');
     await account(page);
     await listed;
@@ -855,7 +856,7 @@ const CASES = {
     same(await look(page), was, 'closed after a reload');
   },
   'both fit at every width': async (start, engine) => {
-    const { page } = await start('/news');
+    const { page } = await start('/people');
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
       await account(page);
@@ -875,7 +876,7 @@ const CASES = {
     }
   },
   'settings open over the account sheet': async (start, engine) => {
-    const { page } = await start('/news');
+    const { page } = await start('/people');
     const was = await scrolledAndFolded(page);
     for (const close of [back, (p) => p.locator('#user-modal-close').tap()]) {
       await page.locator('#settings').tap();
@@ -929,7 +930,7 @@ const CASES = {
       `a slow first load, ${id}, then the account sheet is closed: nothing opens later`,
       async (start) => {
         for (const close of [back, (page) => page.touchscreen.tap(8, 400), (page) => page.locator('#user-drawer-back').tap()]) {
-          const { page, files } = await start('/news', [], undefined, true);
+          const { page, files } = await start('/people', [], undefined, true);
           await account(page);
           await page.locator(`#${id}`).tap();
           await wait(100);
@@ -951,7 +952,7 @@ const CASES = {
     ])
   ),
   'a slow first load, notifications then pick a name: settings open alone': async (start) => {
-    const { page, files } = await start('/news', [], undefined, true, { '/api/me': { ...answer('/api/me'), name: 'Bad Name!' } });
+    const { page, files } = await start('/people', [], undefined, true, { '/api/me': { ...answer('/api/me'), name: 'Bad Name!' } });
     await account(page);
     await page.locator('#drawer-notifications').tap();
     await wait(100);
@@ -1153,7 +1154,7 @@ const CASES = {
     const items = own['/api/notifications'].items.filter((item) => item.channel === 'club/memes');
     own['/api/notifications'].items = items;
     own['/api/groups/club/messages'].memes = [];
-    const { page, context } = await start('/news', [], undefined, false, own, { wide: true });
+    const { page, context } = await start('/people', [], undefined, false, own, { wide: true });
     let come;
     const held = new Promise((done) => (come = done));
     await context.route('**/api/groups/club/messages*', async (route) => {
@@ -1175,7 +1176,7 @@ const CASES = {
     same(reads, ['club/memes'], 'the channels marked read');
   },
   'a group left before its lines came stays unread': async (start) => {
-    const { page, context } = await start('/news', [], undefined, false, withGroups());
+    const { page, context } = await start('/people', [], undefined, false, withGroups());
     let come;
     const held = new Promise((done) => (come = done));
     await context.route('**/api/groups/club/messages*', async (route) => {
@@ -1189,7 +1190,7 @@ const CASES = {
     await wait(800);
     same(await page.getByText('words in club').count(), 0, 'the lines shown');
     await back(page);
-    await page.waitForURL('**/news');
+    await page.waitForURL('**/people');
     await wait(500);
     come();
     same(reads, [], 'the channels marked read');
@@ -1919,7 +1920,7 @@ const CASES = {
   },
   'a friend card leaves the row and its button free when a chat picked by its tab does not load': async (start) => {
     const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
-    const { page, net } = await start('/news', [], undefined, false, {
+    const { page, net } = await start('/people', [], undefined, false, {
       '/api/dms': ['pal2', 'pal1', 'fo3'].map((name, i) => ({ id: name, ...person(name), last: { ...lines[0], from: name, at: NOW - i * 60000 }, unread: 0 })),
       '/api/dm/pal1': { name: 'pal1', friends: true, lines: [...lines, live] }
     }, { wide: true });
@@ -1959,7 +1960,7 @@ const CASES = {
   },
   'escape on a tab closes the chats at once while a chat that did not load leaves out its friend card': async (start) => {
     const live = { id: 4, from: 'pal1', to: 'ann', text: 'line 4', at: NOW };
-    const { page, net } = await start('/news', [], undefined, false, {
+    const { page, net } = await start('/people', [], undefined, false, {
       '/api/dms': ['pal2', 'pal1', 'fo3'].map((name, i) => ({ id: name, ...person(name), last: { ...lines[0], from: name, at: NOW - i * 60000 }, unread: 0 })),
       '/api/dm/pal1': { name: 'pal1', friends: true, lines: [...lines, live] }
     }, { wide: true });
@@ -2034,7 +2035,7 @@ const CASES = {
     }
   },
   [`notifications and settings by turns ${TIMES} times, no step is left`]: async (start) => {
-    const { page } = await start('/news');
+    const { page } = await start('/people');
     const steps = await page.evaluate(() => history.length);
     await account(page);
     for (let i = 0; i < TIMES; i += 1) {
@@ -2057,7 +2058,7 @@ const CASES = {
     [['drawer-notifications', 'news'], ['settings', 'settings']].map(([id, name]) => [
       `back in the moment ${name} is drawn closes it, not the account sheet`,
       async (start) => {
-        const { page } = await start('/news');
+        const { page } = await start('/people');
         const steps = await page.evaluate(() => history.length);
         await account(page);
         await page.evaluate((sel) => {

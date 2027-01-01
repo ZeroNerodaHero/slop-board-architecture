@@ -380,9 +380,9 @@ async function pictures(browser, engine, width, height) {
   check(`${at}: only the video has a play mark`, Object.entries(seen).every(([id, { play }]) => play === (id === '22')));
   check(`${at}: the number, the board and the counts`, seen[27].head === '0x0000001b/random/141.2k', seen[27].head);
   const asked = page.asked.slice(before).filter((p) => p.startsWith('/api/chat-images/'));
-  const sharp = asked.filter((p) => p.endsWith('?thumb=320'));
-  const most = 7 + (seen[22] ? 1 : 0) + (seen[21] ? 1 : 0);
-  check(`${at}: one sharper picture each, never the original`, new Set(sharp).size === sharp.length && sharp.length === most && asked.every((p) => p.includes('?thumb=320') || p.includes('held')), asked.join());
+  const sharp = page.asked.filter((p) => p.endsWith('?thumb=320'));
+  const wanted = ['land-one', 'tall-one', 'land-a', 'tall-b', 'land-c', 'land-e', 'held-a', ...(seen[22] ? ['land-g'] : []), ...(seen[21] ? ['land-h'] : [])].map((id) => `/api/chat-images/${id}?thumb=320`);
+  check(`${at}: one sharper picture each, never the original`, new Set(sharp).size === sharp.length && wanted.every((p) => sharp.includes(p)) && asked.every((p) => wanted.includes(p) || p.includes('held')), page.asked.join());
   await context.close();
 }
 const NEWS = [

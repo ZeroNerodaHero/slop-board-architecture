@@ -81,6 +81,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
     if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
     if (path === '/api/oauth/providers') return { providers: [] };
     if (path === '/api/news') return { posts: [] };
+    if (path === '/api/people') return [];
     return undefined;
   };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
@@ -156,7 +157,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
       })
     );
   at.press = () => page.evaluate(() => document.querySelector('#friend-chat-latest').click());
-  await page.goto(`${BASE}/news`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/people`, { waitUntil: 'domcontentloaded' });
   await until(() => net.sockets.length > 0, 'the live link opens', 60000);
   await until(async () => (await at.store()).unread !== undefined, 'the list of chats is in', 60000);
   return at;

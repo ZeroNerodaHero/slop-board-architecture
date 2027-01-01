@@ -353,8 +353,8 @@
       "how": [
         "Each of its 8 rows has the title, first words and age of a post.",
         "Rest the mouse on a row to see a preview on the left.",
-        "Press a row to open all news at that post.",
-        "Press the \"site news\" heading to see all news."
+        "Press a row to open the news window at that post.",
+        "Press the \"site news\" heading to open it at the newest."
       ],
       "also": [
         "announcements",
@@ -367,17 +367,17 @@
     {
       "id": "news-page",
       "group": "home",
-      "name": "news page",
-      "what": "Shows every news post in full, newest first.",
-      "where": "the \"site news\" heading on home",
+      "name": "news window",
+      "what": "Shows every news post in full, newest first, in a window over home.",
+      "where": "a news row or the \"site news\" heading on home",
       "link": "https://nodentity.xyz/news",
       "date": "2026-12-24",
       "pr": 1812,
       "how": [
         "Dates and \"ago\" times run down the left side.",
-        "On a computer a \"latest\" list on the right marks the post you are reading. Press a title in it to jump there.",
-        "Each post has a link you can share. It opens this page at that post, and older links still work.",
-        "It shows up to the 200 newest posts."
+        "On a computer a \"latest\" list on the left marks the post you are reading. Press a title in it to jump there.",
+        "Each post has a link you can share. It opens the window at that post, and older links still work.",
+        "The first 8 posts load at once, and older ones come as you scroll."
       ],
       "also": [
         "changelog",
@@ -386,6 +386,7 @@
         "patch notes",
         "whats new",
         "updates page",
+        "news page",
         "news link",
         "read news"
       ]
@@ -395,12 +396,12 @@
       "group": "home",
       "name": "news formatting",
       "what": "News posts can have headings, lists, links and other formatting.",
-      "where": "the news page",
+      "where": "the site news window",
       "link": "https://nodentity.xyz/news",
       "date": "2026-12-24",
       "pr": 1803,
       "how": [
-        "News is written in markdown and shown the same way on the news page and in the admin preview.",
+        "News is written in markdown and shown the same way in the news window and in the admin preview.",
         "The post itself holds any links, so there is no separate link button.",
         "A numbered list starts at the number that was typed, also after an empty line."
       ],
@@ -415,7 +416,7 @@
       "group": "home",
       "name": "pictures in news",
       "what": "A news post can have up to 10 pictures under its text.",
-      "where": "the news page",
+      "where": "the site news window",
       "link": "https://nodentity.xyz/news",
       "date": "2026-12-31",
       "pr": 2998,
@@ -4419,7 +4420,7 @@
       "group": "phone",
       "name": "phone back arrow",
       "what": "Takes you back to the page you came from, like a board, a thread or the groups tab.",
-      "where": "the arrow at the top of a group, groups, news, people and other pages on a phone",
+      "where": "the arrow at the top of a group, groups, people and other pages on a phone",
       "date": "2026-12-26",
       "pr": 2165,
       "how": [

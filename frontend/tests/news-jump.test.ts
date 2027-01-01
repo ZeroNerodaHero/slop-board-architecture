@@ -8,7 +8,7 @@ await setStage(
   '/news'
 )
 
-const { createElement, useEffect } = await import('react')
+const { createElement, useEffect, useLayoutEffect } = await import('react')
 const { useLocation, useNavigationType } = await import('react-router-dom')
 const { startEvents } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
@@ -74,9 +74,14 @@ const Window = () => {
   const { stay, sought } = useNewsAddress()
   const news = useNewsPages(sought)
   const shown = !news.loading && !(news.seeking && !news.missed)
-  if (shown) drawn = news.posts as typeof posts
-  current = useNewsJump(pane, news.posts, shown, news.seeking)
-  Object.assign(stage, { click: stay })
+  useLayoutEffect(() => {
+    if (shown) drawn = news.posts as typeof posts
+  }, [shown, news.posts])
+  const marked = useNewsJump(pane, news.posts, shown, news.seeking)
+  useEffect(() => {
+    current = marked
+    Object.assign(stage, { click: stay })
+  }, [marked, stay])
   useEffect(() => () => {
     drawn = []
     box.scrollTop = 0
@@ -124,7 +129,7 @@ startEvents()
 link(true)
 stage.answer = (_, search) => {
   searches.push(String(search))
-  if (search.has('titles')) return says(200, { titles: listed.map(({ body, ...title }) => title) })
+  if (search.has('titles')) return says(200, { titles: listed.map(({ id, slug, title, publishedAt }) => ({ id, slug, title, publishedAt })) })
   const from = Number(search.get('before') ?? 0)
   const name = search.get('at')
   const found = name ? listed.findIndex(({ id, slug }) => id === name || slug === name) : -1

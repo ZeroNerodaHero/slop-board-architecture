@@ -9,9 +9,7 @@ const OTHER = '/board/random/two';
 const NEWS = '/news';
 const NOTE = '/news#note';
 const BOARDS = '/board';
-const BACK = '#home';
 const CODE = /\/(stage|index-page)[-.][^/]*(js|tsx)$/;
-const HOME_CODE = /\/HomePage[-.][^/]*(js|tsx)$/;
 const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 2, posts: 4, images: 0, archived: 0, postMax: 2000, category: 'talk' };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (now, want, what) => {
@@ -37,20 +35,21 @@ function answer(path, from) {
   return null;
 }
 
-async function open(browser, engine, wide, from, direct) {
+async function open(browser, engine, wide, from) {
+  const root = from === '/' ? '#page' : '#news-window';
   const { defaultBrowserType, ...phone } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...(wide ? { viewport: { width: 1280, height: 800 } } : { ...phone, viewport: { width: 390, height: 844 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
   });
   await context.routeWebSocket(/.*/, () => {});
-  const net = { waiting: from === '/' || direct ? [] : null, cut: false };
+  const net = { waiting: from === '/' ? [] : null, cut: false };
   await context.route((url) => url.host !== new URL(BASE).host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, (route) => {
     const body = answer(new URL(route.request().url()).pathname, from);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
-  await context.route((url) => CODE.test(url.pathname) || (direct && HOME_CODE.test(url.pathname)), async (route) => {
+  await context.route((url) => CODE.test(url.pathname), async (route) => {
     if (net.cut) return route.abort('internetdisconnected').catch(() => undefined);
     if (net.waiting) await new Promise((go) => net.waiting.push(go));
     return route.continue().catch(() => undefined);
@@ -62,22 +61,20 @@ async function open(browser, engine, wide, from, direct) {
   };
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  if (!direct) {
-    await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await page.locator(`#page a[href="${THREAD}"]`).first().waitFor();
-  }
+  await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.locator(`#page a[href="${THREAD}"]`).first().waitFor();
   if (from !== '/') {
     net.waiting = [];
     await page.goto(`${BASE}${from}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
   }
-  const first = `#page a[href="${from === '/' ? THREAD : BOARDS}"]:not(${BACK})`;
+  const first = `${root} a[href="${from === '/' ? THREAD : BOARDS}"]`;
   await page.locator(first).first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await wait(500);
   const start = await page.evaluate(() => history.length);
   const at = { context, page, net };
   at.press = async (href, how = {}) => {
-    const link = page.locator(href === BACK ? BACK : `#page a[href="${href}"]:not(${BACK}):visible`).first();
+    const link = page.locator(`${root} a[href="${href}"]:visible`).first();
     if (how.key) await link.press(how.key);
     else if (wide) await link.click(how);
     else {
@@ -109,7 +106,7 @@ const twice = (how) => async (at) => {
   await at.page.locator(`#page a[href="${THREAD}"]`).first().waitFor();
 };
 
-const spot = (at) => at.page.evaluate(() => [location.pathname + location.hash, history.state.key, history.state.idx, Boolean(history.state.mobileSheet), Math.round(scrollY)]);
+const spot = (at) => at.page.evaluate(() => [location.pathname + location.hash, history.state.key, history.state.idx, Boolean(history.state.mobileSheet), Math.round(document.querySelector('#news-pane')?.scrollTop ?? scrollY)]);
 const shownAgain = (how, shownPage = NOTE) => async (at) => {
   const start = await spot(at);
   await at.press(BOARDS);
@@ -143,7 +140,7 @@ const closing = (gap) => async (at) => {
     async ([href, ms]) => {
       document.querySelector('#leave-site-stay').click();
       if (ms !== null) await new Promise((done) => setTimeout(done, ms));
-      document.querySelector(`#page a[href="${href}"]`).click();
+      document.querySelector(`#news-window a[href="${href}"]`).click();
     },
     [NOTE, gap]
   );
@@ -175,7 +172,7 @@ const CASES = {
       const start = await spot(at);
       await at.press(BOARDS);
       await at.page.evaluate((href) => {
-        const link = document.querySelector(`#page a[href="${href}"]`);
+        const link = document.querySelector(`#news-window a[href="${href}"]`);
         link.click();
         link.click();
       }, NOTE);
@@ -183,33 +180,15 @@ const CASES = {
       same(await spot(at), start, 'back on the shown page');
     }
   },
-  'the back arrow and the shown page tapped while the page behind loads': {
-    from: NOTE,
-    direct: true,
-    run: async (at) => {
-      for (const round of [1, 2]) {
-        await at.press(BACK);
-        same([await at.now(), await at.kept()], [['/', 0], true], `back ${round}, on its way`);
-        await at.press(NOTE);
-        same([await at.now(), await at.kept()], [[NOTE, 0], true], `back ${round}, the shown page again`);
-      }
-      at.net.arrive();
-      await wait(500);
-      same([await at.now(), await at.kept()], [[NOTE, 0], true], 'after the page behind arrived');
-      await at.press(BACK);
-      await at.page.locator('#news-list').waitFor({ state: 'detached' });
-      same(await at.now(), ['/', 0], 'the back arrow pressed again');
-    }
-  },
   'the shown page keeps its scroll place': {
     from: NOTE,
     run: async (at) => {
       await at.press(BOARDS);
-      await at.page.evaluate(() => scrollTo({ top: 400, behavior: 'instant' }));
+      await at.page.evaluate(() => document.querySelector('#news-pane').scrollTo({ top: 400, behavior: 'instant' }));
       await wait(200);
       const [, , , , top] = await spot(at);
       if (top < 300) throw new Error(`the page did not scroll: ${top}`);
-      await at.page.evaluate((href) => document.querySelector(`#page a[href="${href}"]`).click(), NOTE);
+      await at.page.evaluate((href) => document.querySelector(`#news-window a[href="${href}"]`).click(), NOTE);
       await wait(800);
       same([(await spot(at))[0], (await spot(at))[4]], [NOTE, top], 'the scroll place');
     }
@@ -345,10 +324,10 @@ const CASES = {
     await Promise.all(
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
-          const [name, { wide = false, from = '/', direct = false, run }] = job;
+          const [name, { wide = false, from = '/', run }] = job;
           let at;
           try {
-            at = await open(browser, engine, wide, from, direct);
+            at = await open(browser, engine, wide, from);
             await run(at);
             console.log(`PASS  ${engine}: ${name}`);
           } catch (e) {

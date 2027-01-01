@@ -54,6 +54,7 @@ async function open(browser, engine, { counts = 0, key = null, config = CONFIG, 
     if (p === '/api/oauth/identities') return { has_password: true, oauth_verified: true, identities: [] };
     if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
     if (p === '/api/news') return { posts: [] };
+    if (p === '/api/people') return [];
     if (p === '/api/groups') return [];
     if (p === '/api/explore') return { yours: [], discover: [] };
     return null;
@@ -73,7 +74,7 @@ async function open(browser, engine, { counts = 0, key = null, config = CONFIG, 
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto(`${BASE}${BEFORE}`);
-  await page.goto(`${BASE}/news`);
+  await page.goto(`${BASE}/people`);
   await show(page);
   return { context, page, net };
 }

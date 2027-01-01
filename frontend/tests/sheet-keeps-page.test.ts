@@ -7,7 +7,7 @@ import { pass, says, setStage, stage } from './fake-page.ts';
 const LINKS = [
   { id: 'home', to: '/' },
   { id: 'thread', to: '/board/pol/t1' },
-  { id: 'news', to: '/news' },
+  { id: 'boards', to: '/board' },
   { id: 'people', to: '/people' },
   { id: 'about me', to: '/about-me/ann' }
 ];
@@ -30,7 +30,7 @@ await setStage(
     [/\/about-me\/AboutMePage\.tsx$/, page('AboutMePage', '')],
     ...[
       ['board/stage', 'BoardStage'],
-      ['home/NewsPage', 'NewsPage']
+      ['board/index-page', 'BoardIndex']
     ].map(([file, name]): [RegExp, string] => [new RegExp(`/${file}\\.tsx$`), page(name!, `use(globalThis.waitFor('${name}'));`)])
   ],
   '/',
@@ -63,7 +63,7 @@ const { RouterProvider } = await import('react-router-dom');
 const { pageShown, pageWaits } = await import('../src/infra/lazy-load.ts');
 const { holdBack } = await import('../src/infra/sheet-back.ts');
 const { router } = await import('../src/router.tsx');
-await Promise.all([import('../src/app/home/HomePage.tsx'), import('../src/app/board/stage.tsx'), import('../src/app/home/NewsPage.tsx'), import('../src/app/about-me/AboutMePage.tsx')]);
+await Promise.all([import('../src/app/home/HomePage.tsx'), import('../src/app/board/stage.tsx'), import('../src/app/board/index-page.tsx'), import('../src/app/about-me/AboutMePage.tsx')]);
 
 const root = createRoot(document.createElement('div'));
 root.render(createElement(RouterProvider, { router }));
@@ -169,10 +169,10 @@ test('the shown page still answers after the sheet closed', async () => {
   await press('thread');
   sheet().close();
   await rest();
-  await press('news');
-  assert.deepEqual(now(), ['/news', 2, true, ['HomePage']]);
-  await arrive('NewsPage');
-  assert.deepEqual(now(), ['/news', 2, true, ['NewsPage']]);
+  await press('boards');
+  assert.deepEqual(now(), ['/board', 2, true, ['HomePage']]);
+  await arrive('BoardIndex');
+  assert.deepEqual(now(), ['/board', 2, true, ['BoardIndex']]);
 });
 
 test('a sheet closed while a page waits offline keeps the shown page and the wait', async () => {
@@ -188,9 +188,9 @@ test('a sheet closed while a page waits offline keeps the shown page and the wai
 
 test('a real step back to a page still on its way leaves the shown page, also after a sheet there', async () => {
   await press('thread');
-  await press('news');
-  await arrive('NewsPage');
-  assert.deepEqual(now(), ['/news', 2, true, ['NewsPage']]);
+  await press('boards');
+  await arrive('BoardIndex');
+  assert.deepEqual(now(), ['/board', 2, true, ['BoardIndex']]);
   await back();
   assert.deepEqual(now().slice(0, 3), ['/board/pol/t1', 1, false]);
   sheet().close();

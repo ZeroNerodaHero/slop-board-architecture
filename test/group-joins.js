@@ -41,7 +41,7 @@ const PLACES = {
   'an invite link': { path: '/join/abc', kind: 'private', go: (it) => it.press('#join-go'), in: '#group-members', asked: '#join-sent', busy: '#join-go:disabled', free: '#join-go:enabled', to: '/groups/garden' },
   'the groups tab': {
     only: 'computer',
-    path: '/news',
+    path: '/people',
     leaves: true,
     opens: inSettings,
     go: async (it) => {
@@ -75,6 +75,7 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
     '/api/notifications': () => ({ settings: {}, items: [] }),
     '/api/anon-requests': () => ({ requests: [] }),
     '/api/news': () => ({ posts: [] }),
+    '/api/people': () => [],
     '/api/feed': () => ({ posts: [] }),
     '/api/boards': () => ({ boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: 1 }),
     '/api/board-threads': () => ({ boards: [] }),
@@ -173,7 +174,7 @@ const closesIt = async (it) => {
 };
 const goesAway = async (it, place) => {
   if (place.leaves) await it.press('#user-modal-close');
-  await it.goes(it.path() === '/news' ? '/groups' : '/news');
+  await it.goes(it.path() === '/people' ? '/groups' : '/people');
 };
 const isIn = (it, place) => it.page.locator(place.in).first().waitFor({ state: 'attached', timeout: PATIENT_MS });
 const PRESSED = Object.keys(PLACES).filter((name) => name !== 'an invite link');
@@ -247,7 +248,7 @@ for (const name of PRESSED) {
 }
 row('the featured group', 'pressed again after the page was left and opened, no answer and not done: sent once, told once', { waits: 9000 }, async (it) => {
   await PLACES['the featured group'].go(it);
-  await it.goes('/news');
+  await it.goes('/people');
   await it.page.locator('#featured-join').waitFor({ state: 'detached' });
   await it.goes('/groups');
   await PLACES['the featured group'].go(it);
@@ -333,11 +334,11 @@ for (const [loses, words] of [['request', says(INVITE)], ['answer', '']])
     await it.told(words);
     if (words) await closesIt(it);
     await wait(800);
-    same([it.at.asked.length, it.at.reads, await it.tells(), it.path()], [1, 1, '', '/news'], 'sent, looked up, told and where at the end');
+    same([it.at.asked.length, it.at.reads, await it.tells(), it.path()], [1, 1, '', '/people'], 'sent, looked up, told and where at the end');
   });
 row(INVITE, 'pressed again after the page was left and opened, no answer and not done: sent once, told once', { waits: 9000 }, async (it) => {
   await LINK.go(it);
-  await it.goes('/news');
+  await it.goes('/people');
   await it.page.locator('#join-go').waitFor({ state: 'detached' });
   await it.goes('/join/abc');
   await LINK.go(it);
@@ -349,7 +350,7 @@ row(INVITE, 'pressed again after the page was left and opened, no answer and not
 row(INVITE, 'the page was left and opened, no answer and the group cannot be read: told without a verdict on the page you came back to', { loses: 'answer', waits: 5000 }, async (it) => {
   it.at.readsFail = true;
   await LINK.go(it);
-  await it.goes('/news');
+  await it.goes('/people');
   await it.page.locator('#join-go').waitFor({ state: 'detached' });
   await it.goes('/join/abc');
   await it.page.locator('#join-go').waitFor();
@@ -416,13 +417,13 @@ for (const [what, end, why] of [
 CASES.push(['a leave on the page of the group, no answer and the group cannot be read: told without a verdict on the page you are on', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 5000 }, async (it, phone) => {
   await leavesPage(it, phone);
   it.at.readsFail = true;
-  await it.goes('/news');
+  await it.goes('/people');
   await it.told('garden · leave no answer');
   same([await it.notices(), it.at.asked], [1, ['garden/leave']], 'how many notices and what was sent');
 }]);
 CASES.push(['a leave on the page of the group, left and opened again, no answer and the group cannot be read: told without a verdict on that page', { path: '/groups/garden' }, { mine: true, waits: 7000 }, async (it, phone) => {
   await leavesPage(it, phone);
-  await it.goes('/news');
+  await it.goes('/people');
   await it.page.locator('#group-room').waitFor({ state: 'detached' });
   await it.goes('/groups/garden');
   await it.page.locator('#group-room').waitFor();
@@ -433,7 +434,7 @@ CASES.push(['a leave on the page of the group, left and opened again, no answer 
 
 const mixedEnds = async (it, phone, also) => {
   await leavesPage(it, phone);
-  await it.goes('/news');
+  await it.goes('/people');
   await it.page.locator('#group-room').waitFor({ state: 'detached' });
   await it.goes('/groups/garden');
   await it.page.locator('#group-room').waitFor();
@@ -445,7 +446,7 @@ const mixedEnds = async (it, phone, also) => {
 };
 const FOLLOWS = [
   ['on the page of the group', '', ['leave group', 'not muted'], ''],
-  ['on another page', '/news', ['garden · leave', 'garden · #general not muted'], ''],
+  ['on another page', '/people', ['garden · leave', 'garden · #general not muted'], ''],
   ['three of them', '', ['leave group', 'not muted and not favorited'], 'star']
 ];
 for (const [where, to, [first, second], also] of FOLLOWS)
@@ -466,7 +467,7 @@ for (const [where, to, [first, second], also] of FOLLOWS)
   }]);
 for (const [where, to, first, second] of [
   ['on the page of the group', '', 'not muted', 'not favorited'],
-  ['on another page', '/news', 'garden · #general not muted', 'garden · not favorited']
+  ['on another page', '/people', 'garden · #general not muted', 'garden · not favorited']
 ])
   CASES.push([`a mute and a star that were not done, the star ends while the notice of the mute is up, ${where}: the open notice keeps its words, the star is told after it`, { path: '/groups/garden' }, { mine: true, waits: 6000 }, async (it, phone) => {
     if (phone) await it.press('#group-drawer-open');
@@ -524,7 +525,7 @@ const breaks = async (it, name) => {
 };
 for (const [where, to, both] of [
   ['on the page of the group', '', 'not muted and not favorited'],
-  ['on another page', '/news', 'garden · #general not muted and not favorited']
+  ['on another page', '/people', 'garden · #general not muted and not favorited']
 ])
   CASES.push([`a mute and a star that end less than 300 ms apart, ${where}: one notice for both, not before the 300 ms are over, and it keeps its words`, { path: '/groups/garden' }, { mine: true, waits: 20000 }, async (it, phone) => {
     if (phone) await it.press('#group-drawer-open');
@@ -556,7 +557,7 @@ CASES.push(['a leave without an answer and a mute that was not done, less than 3
   await it.press('#room-leave');
   await it.press('#room-leave-confirm-yes');
   await until(() => it.at.asked.length, 'the leave');
-  await it.goes('/news');
+  await it.goes('/people');
   await stretches(it);
   const { reads } = it.at;
   await until(() => it.at.reads > reads, 'the look after the leave');
@@ -617,7 +618,7 @@ CASES.push(['three presses whose errors come one after the other once all are pr
 CASES.push(['a mute that was not done and another account within 300 ms: nothing is told, not even for a moment', { path: '/groups/garden' }, { mine: true, waits: 20000 }, async (it, phone) => {
   if (phone) await it.press('#group-drawer-open');
   await mutes(it, 'general');
-  await it.goes('/news');
+  await it.goes('/people');
   await wait(500);
   await watches(it);
   await stretches(it);

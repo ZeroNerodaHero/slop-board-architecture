@@ -164,7 +164,7 @@ test('feed and news', async () => {
 
   serve({ posts: [{ id: 'n1', slug: 'boards-open', title: 'boards are open', body: 'b', href: null, publishedAt: 5 }] })
   assert.equal((await getSiteNews()).posts[0]!.publishedAt, 5)
-  assert.equal(only().url, '/api/news')
+  assert.equal(only().url, '/api/news?limit=8')
 })
 
 test('account filters use the api shape', async () => {

@@ -694,11 +694,12 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
 
 ## `frontend/src/app/home/NewsLog.tsx`
 
-The parts of `/news`: a 7.5rem date gutter with a thin line and square nodes, blue on the
-newest post and red when the news did not load, the words beside it, and the `latest` rail. From 768 px up the
-gutter and the rail show; under it the gutter folds into a date line above the title and the rail is hidden.
-Loading, empty and failed are rows of the same gutter, so they sit where the list lands. A row is never lower
-than the title and three lines (two on a phone), the height of a loading row.
+The parts of the news window: a 6.5rem date gutter with a thin line and square nodes, blue on the
+newest post and red when the news did not load, the words beside it, and the `latest` list. From 768 px up the
+gutter and the list show; under it the gutter folds into a date line above the title and the list is left out.
+Loading, empty and failed are rows of the same gutter, so they sit where the news land. A row is never lower
+than the title and three lines (two on a phone), the height of a loading row. `NewsMissed` is the row at the end while older
+news are out: bones, or `try again` in the same height when the ask failed, so nothing moves.
 
 Every body is drawn by `NewsBody` (`news-text.tsx`, copied to the admin preview, see `admin.md`), one part for
 each stretch between blank lines (`newsParts`), so only a blank line makes a gap. The parser gives `#` and `##` the same tag, so `newsParts`
@@ -709,27 +710,43 @@ The pictures of a news stand under its words in rows of two, an odd last one alo
 equally high. A row stops at `--gallery-tall` (40rem, 30rem on a phone, 13rem in the home preview) and then stays at the left.
 A box has the shape of its picture, except for extremes: beside another from 0.4 to 3 and never under a sixth of the row, alone
 from 0.15 to 8. Such a picture is shown whole in its box. The boxes come from the stored width and height, so nothing moves when the
-pictures load and a jump lands right. `news-pictures.tsx` adds the press that opens `MediaView`; the page
+pictures load and a jump lands right. `news-pictures.tsx` adds the press that opens `MediaView`; the window
 loads the 816 copies, the home preview the 320 ones. The kept copy of the news (`last-news.ts`) holds fewer pictures when they do
 not fit.
 
+## `frontend/src/app/home/NewsWindow.tsx`
+
+Site news is a window over home, not a page. `/` and `/news/:slug?` are children of one route that draws `HomePage`, so home stays
+mounted behind it and keeps its scroll place (`pageOf` in `scroll-memory.ts` counts `/news` as home). `NewsWhenOpen`
+(`news-open.tsx`) shows the window while the address is a news address and loads its file on the first press in the site news box.
+
+- The address is the window: its history entry is the step that closes it. The close button, Escape and a click outside go back to
+  home when home is the page it was opened from (`stepsToHome` in `back-trail.ts`), and otherwise give the entry to `/`.
+- It is half the browser window wide and at least 45rem, up to the edges less 1.5rem. Its height depends on the browser window
+  alone, so loading and scrolling never change it. The `latest` list and the news scroll each on their own. A phone gets a full
+  screen sheet without the list.
+- The focus goes back to the row that opened it, or to the heading. The ring and the hover card of the row come back only
+  when the window was opened from the keyboard.
+
+`news-pages.ts` holds what is loaded. The first 8 news are the ones home has (`['site-news']`). Older ones come 8 at a time when
+the end is within one screen of the view, and in one step down to a news that a link or the list asks for (`at`). The list shows
+the titles of all news, which are asked for only when there is a second page: up to 8 news are one request. A failed ask waits for
+`try again`.
+
 ## `frontend/src/app/home/news-jump.ts`
 
-One news has no page of its own. Its link is `/news#<slug>` (`newsPath`): all news, scrolled to that one. An older
-`/news/<slug>`, also by id or with the slug spelled loosely (`findNews`), is the same page and gives its history entry to
+One news has no page of its own. Its link is `/news#<slug>` (`newsPath`): the window, scrolled to that one. An older
+`/news/<slug>`, also by id or with the slug spelled loosely (`findNews`), is the same and gives its history entry to
 `/news#<slug>`.
 
-- `useNewsAddress` keeps the page at the top while the list is not there, sends an old address on, and takes every press on
-  a link to a news inside the page (a title, a line of the rail, a link in a text). Such a press replaces the history
-  entry, so back always leaves the news.
-- `useNewsJump` does the scrolling and says which line of the rail is marked. The first jump of a visit is there before the
-  page is painted; a later one glides, or not with reduced motion. The news is then held in place while the list or the
-  title row changes size, until the page is scrolled by hand. A slug that is not in the list opens the top.
-- An entry that was left before (back, or a reload) gets its place from `keptTop` in `scroll-memory.ts` instead of a jump.
-  A page still waiting for its list writes no place (`keepsNoTop`), so a reload during a slow read jumps after all. An
-  entry without a key of its own (a pasted link) gets one with the first jump, since every such entry is named `default`.
-- `pageTo` in `keyboard.ts` scrolls a page that is pinned under the phone keyboard or a sheet too: it is there once the pin
-  goes.
+- `useNewsAddress` sends an old address on and takes every press on a link to a news inside the window (a title, a line of
+  the list, a link in a text). Such a press replaces the history entry, so one back always closes the window.
+- `useNewsJump` scrolls the news and says which line of the list is marked. The first jump of a visit is there before the
+  window is painted; a later one glides, or not with reduced motion. The news is then held in place while the news above it
+  or the window change size, until it is scrolled by hand. A slug that no news has opens the newest.
+- An entry that was left before (back, or a reload) comes back at the news and the offset it was left at
+  (`keptPlaces('news-spots')`), also when that news has to be loaded first. An entry without a key of its own (a pasted link)
+  gets one with the first jump, since every such entry is named `default`.
 
 ## `frontend/src/app/board/thread-gallery.tsx`
 
@@ -796,11 +813,8 @@ board's name are one link, with a rule in the board's colour under the row.
   back is plain history: it goes to where the thread was opened from, before and after the control is used. A thread
   opened from another keeps that one's way out and counts the steps back to it, two when it was opened from a sheet:
   the sheet's own history entry stays below the new page (`openedOnSheet` in `infra/sheet-back.ts`).
-- Every other phone page with an arrow uses `usePhoneBack` too (`pageTrailFor`): a group, `/groups`, `/news`, a news
-  post, `/people`, `/board` and the rest. It is a real step back, also after a reload. Channels and groups opened from a
-  group count their steps, so the arrow leads to the page before the first group. A news post does the same with the
-  posts beside it and leads to `/news`. With no kept page a group gives its place to `/?view=groups`, a news post to
-  `/news`, a profile and the rest go to `/`. Signing out marks every trail as left (`leaveTrails`), and the arrow
+- Every other phone page with an arrow uses `usePhoneBack` too (`pageTrailFor`): a group, `/groups`, `/people`, `/board` and the rest. It is a real step back, also after a reload. Channels and groups opened from a
+  group count their steps, so the arrow leads to the page before the first group. With no kept page a group gives its place to `/?view=groups`, a profile and the rest go to `/`. Signing out marks every trail as left (`leaveTrails`), and the arrow
   then uses those same places. The group search of `/groups` stays for a step back
   (`infra/kept-words.ts`). On a computer only threads use the trails (`useBackTarget`).
 - `PhoneBoard` draws the threads in one of three displays: `rows` (the start), `cards` (one column, the picture as wide as the

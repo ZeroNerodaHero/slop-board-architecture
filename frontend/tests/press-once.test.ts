@@ -17,10 +17,10 @@ const LINKS: Link[] = [
   { id: 'home with a search', to: '/?view=boards' },
   { id: 'home with a hash', to: '/#news' },
   { id: 'home with a note', to: '/', state: { make: true }, 'data-brings': 'make' },
-  { id: 'news', to: '/news' },
-  { id: 'news in this place', to: '/news', replace: true },
-  { id: 'news in a new tab', to: '/news', target: '_blank' },
-  { id: 'news in a popup', to: '/news', 'data-prefetch': 'off' },
+  { id: 'boards', to: '/board' },
+  { id: 'boards in this place', to: '/board', replace: true },
+  { id: 'boards in a new tab', to: '/board', target: '_blank' },
+  { id: 'boards in a popup', to: '/board', 'data-prefetch': 'off' },
   { id: 'people', to: '/people' },
   { id: 'groups', to: '/groups' },
   { id: 'create group', to: '/groups', state: { make: true }, 'data-brings': 'make' }
@@ -43,7 +43,7 @@ await setStage(
     [/\/home\/HomePage\.tsx$/, page('HomePage', '')],
     ...[
       ['board/stage', 'BoardStage'],
-      ['home/NewsPage', 'NewsPage'],
+      ['board/index-page', 'BoardIndex'],
       ['explore/ExplorePage', 'ExplorePage']
     ].map(([file, name]): [RegExp, string] => [new RegExp(`/${file}\\.tsx$`), page(name!, `use(globalThis.waitFor('${name}'));`)])
   ],
@@ -74,7 +74,7 @@ const { RouterProvider } = await import('react-router-dom');
 const { pageWaits } = await import('../src/infra/lazy-load.ts');
 const { holdBack } = await import('../src/infra/sheet-back.ts');
 const { router } = await import('../src/router.tsx');
-await Promise.all([import('../src/app/home/HomePage.tsx'), import('../src/app/board/stage.tsx'), import('../src/app/home/NewsPage.tsx'), import('../src/app/explore/ExplorePage.tsx')]);
+await Promise.all([import('../src/app/home/HomePage.tsx'), import('../src/app/board/stage.tsx'), import('../src/app/board/index-page.tsx'), import('../src/app/explore/ExplorePage.tsx')]);
 
 const root = createRoot(document.createElement('div'));
 root.render(createElement(RouterProvider, { router }));
@@ -151,21 +151,21 @@ for (const [name, held] of HELD)
   });
 
 test('a link that opens a new tab is left to the browser', async () => {
-  await press('news');
-  assert.equal(await press('news in a new tab'), false);
+  await press('boards');
+  assert.equal(await press('boards in a new tab'), false);
   assert.equal(steps(), 1);
 });
 
 test('a link whose press does something of its own keeps it', async () => {
-  await press('news');
-  await press('news in a popup');
+  await press('boards');
+  await press('boards in a popup');
   assert.equal(steps(), 2);
 });
 
 test('a link elsewhere still goes there, and back to the first one too', async () => {
   await press('thread');
-  await press('news');
-  assert.deepEqual([steps(), address()], [2, '/news']);
+  await press('boards');
+  assert.deepEqual([steps(), address()], [2, '/board']);
   await press('thread');
   assert.deepEqual([steps(), address()], [3, '/board/pol/t1']);
   await arrive('BoardStage');
@@ -219,7 +219,7 @@ test('a link to the shown page gives up the page on its way', async () => {
 test('a link to the shown page gives up every page on its way', async () => {
   const home = place();
   await press('thread');
-  await press('news');
+  await press('boards');
   assert.equal(steps(), 2);
   await press('home');
   assert.deepEqual(place(), home);
@@ -229,7 +229,7 @@ test('a double press on the shown page steps back once', async () => {
   await press('thread');
   await arrive('BoardStage');
   const thread = place();
-  await press('news');
+  await press('boards');
   click('thread');
   click('thread');
   await rest();
@@ -278,7 +278,7 @@ for (const id of ['home with a search', 'home with a hash'])
 test('a shown page whose place was taken is never confused with the page that took it', async () => {
   await press('thread');
   await arrive('BoardStage');
-  await press('news in this place');
+  await press('boards in this place');
   await press('groups');
   assert.deepEqual([steps(), stage.shown], [2, ['BoardStage']]);
   await press('thread');
@@ -312,7 +312,7 @@ async function onGroups(run: (groups: unknown[]) => Promise<void>) {
 
 test('a sheet opened over the page on its way stays open on the shown page', () =>
   onGroups(async (groups) => {
-    await press('news');
+    await press('boards');
     const open = sheet();
     await press('groups');
     assert.deepEqual([open.shut, onSheet(), place()], [0, true, [3, ...groups.slice(1)]]);
@@ -323,7 +323,7 @@ test('a sheet opened over the page on its way stays open on the shown page', () 
 
 test('a sheet that closes with the press steps back once', () =>
   onGroups(async (groups) => {
-    await press('news');
+    await press('boards');
     const open = sheet();
     click('groups');
     open.close();
@@ -333,7 +333,7 @@ test('a sheet that closes with the press steps back once', () =>
 
 test('a sheet that is closing when the press comes steps back once', () =>
   onGroups(async (groups) => {
-    await press('news');
+    await press('boards');
     const open = sheet();
     open.close();
     await pass(0);
@@ -345,7 +345,7 @@ test('a sheet that is closing when the press comes steps back once', () =>
 
 test('a sheet just closed steps back once', () =>
   onGroups(async (groups) => {
-    await press('news');
+    await press('boards');
     const open = sheet();
     open.close();
     click('groups');
@@ -356,14 +356,14 @@ test('a sheet just closed steps back once', () =>
 test('a sheet open on the shown page before the press is still open, and one that closed leaves no entry', () =>
   onGroups(async (groups) => {
     const open = sheet();
-    await press('news');
+    await press('boards');
     await press('groups');
     assert.deepEqual([open.shut, onSheet(), router.state.location.key], [0, true, groups[2]]);
     open.close();
     await rest();
     assert.deepEqual([onSheet(), place()], [false, groups]);
     const other = sheet();
-    await press('news');
+    await press('boards');
     other.close();
     await press('groups');
     assert.deepEqual([onSheet(), place()], [false, groups]);
