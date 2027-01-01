@@ -27,6 +27,16 @@ change the layout. there the bar takes only the room left over at the widths whe
 a new fixed part needs nothing as long as it has the class `fixed`. one that is centred uses `left-1/2`.
 `test/windows-keep-page.js` measures all of it.
 
+## the scroll bar of a tab in group settings
+
+on a computer the bar of the open tab stands in the tab's own right padding, so nothing moves sideways when it comes or
+goes. Safari keeps no room for a bar that is not there, so the track is always there: 6px of bar and 26px of padding,
+32px together. the track is see-through and no bar is drawn while everything fits. some browsers, like Chromium in the
+tests, also keep 6px beside the padding. the empty `data-kept-bar` cell is as wide as what the browser keeps, so the
+rows stay as wide as before there. it is a real element because a `::before` does not get the page's own bar. a subgrid
+was tried and gives wrong widths in WebKit once the bar comes. phones hide their bars and do not use the rule.
+`test/manage-bar.js` measures it.
+
 ## `frontend/src/shared-components/AuthDialog.tsx`
 
 `export function AuthDialog`: Log in or sign up over the page you are on, instead of a page of its own: the sidebar's two
