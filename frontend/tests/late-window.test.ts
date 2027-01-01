@@ -720,7 +720,16 @@ const fails = async () => {
   await land()
   refused = null
 }
-const inManage = () => propsAt('group-manage-error').children
+type Span = { key: string; props: { children: unknown } }
+const wordsIn = (drawn: unknown): string =>
+  Array.isArray(drawn) ? drawn.map(wordsIn).join('') : drawn && typeof drawn === 'object' ? wordsIn((drawn as Span).props.children) : String(drawn ?? '')
+const inManage = () => wordsIn(propsAt('group-manage-error').children)
+const spansAt = (id: string) => (propsAt(id).children as unknown as Span[]).map(({ key, props }) => `${key}|${wordsIn(props.children)}`)
+const newAt = (id: string, before: string[]) => {
+  const now = spansAt(id)
+  assert.deepEqual(now.filter((one) => before.includes(one)), before)
+  return now.filter((one) => !before.includes(one)).map((one) => one.slice(one.indexOf('|') + 1))
+}
 
 const addLate = async () => {
   await arrive('/groups/slop')
@@ -18204,7 +18213,7 @@ for (const [what, open, id, path, , [first]] of PRESSED)
     assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, what === 'channel' ? 'channel name not saved: not allowed' : 'not allowed'])
   })
 
-const inOpenForm = () => (has('group-manage-form-error') ? String(propsAt('group-manage-form-error').children) : '')
+const inOpenForm = () => (has('group-manage-form-error') ? wordsIn(propsAt('group-manage-form-error').children) : '')
 const TWO_REFUSED: [RegExp, () => Response] = [/^PUT .*two/, () => says(409, { error: 'name taken' })]
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
   for (const first of ['the open channel', 'the other channel'])
@@ -19252,7 +19261,7 @@ test('settings: everyone of the form before cancel is not sent when a later list
 const inFormLine = () =>
   ['group-manage-form-error', 'group-manage-error']
     .filter((id) => has(id) && propsAt(id)['data-room'] !== undefined)
-    .map((id) => [propsAt(id).children].flat().join(''))
+    .map((id) => wordsIn(propsAt(id).children))
     .join('')
 for (const [what, answer, says7] of [
   ['gets no answer', () => says(502, { error: 'no answer here' }), 'delete #one: no answer here'],
@@ -19310,8 +19319,10 @@ for (const [what, answer, says7] of [
       await pass(500)
       lost = null
       waits.push(...waiting)
+      const before = spansAt('group-manage-error')
       await answers()
       assert.equal(inFormLine(), `${says7}, channel cooldown not saved: not allowed`)
+      assert.deepEqual(newAt('group-manage-error', before), [says7, ', '])
     })
 
   for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
@@ -19329,10 +19340,130 @@ for (const [what, answer, says7] of [
         await press('channel-cancel')
         if (next !== 'no form') await press('channel-open-two')
         waits.push(...waiting)
+        const before = spansAt('group-manage-error')
         await answers()
         assert.ok(inWindow().startsWith(`${says7}, `), inWindow())
+        assert.deepEqual(newAt('group-manage-error', before), [says7, ', '])
         assert.deepEqual([propsAt('group-manage-error')['aria-live'], stage.shown], ['polite', []])
       })
+
+  const mayLand = what === 'gets no answer'
+  for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+    for (const [press2, work] of [
+      ['with nothing to send', async () => undefined],
+      ['of a cooldown', picksCooldown(30)]
+    ] as [string, () => Promise<void>][])
+      test(`settings: the line of a delete that ${what} ${mayLand ? 'stays at' : 'goes with'} a save of the same form ${press2}, saved by ${by}`, async () => {
+        await openOne()
+        await deletesIt()
+        await answers()
+        await work()
+        await save()
+        await pass(500)
+        assert.equal(inWindow() || inFormLine(), mayLand ? says7 : '')
+      })
+
+    test(`settings: the line of a delete that ${what} stays at a save of another channel, saved by ${by}`, async () => {
+      await openOne()
+      await deletesIt()
+      await answers()
+      await press('channel-cancel')
+      await press('channel-open-two')
+      await press('channel-cooldown-30')
+      assert.equal(inWindow(), says7)
+      await save()
+      await pass(500)
+      assert.deepEqual([inWindow(), inFormLine(), propsAt('group-manage-error')['aria-live']], [says7, '', 'off'])
+    })
+  }
+
+  test(`settings: the line of a delete that ${what} ${mayLand ? 'stays at' : 'goes with'} a channel added after it`, async () => {
+    await openOne()
+    await deletesIt()
+    await answers()
+    await press('channel-cancel')
+    await press('manage-channel-add')
+    await pass(500)
+    assert.equal(inWindow(), mayLand ? says7 : '')
+  })
+
+  const refusesTwo = async (save: () => Promise<void>) => {
+    await press('channel-open-two')
+    await press('channel-cooldown-30')
+    lost = COOLDOWN_REFUSED
+    await save()
+    await pass(500)
+    lost = null
+  }
+  const TWO_REFUSED = '#two cooldown not saved: not allowed'
+  for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    if (mayLand) {
+      for (const open of [false, true])
+        test(`settings: a delete that ${what} stands behind the refusal of another channel, which is at the top first${open ? ', the deleted channel open again and then closed' : ''}, saved by ${by}`, async () => {
+          await openOne()
+          await deletesIt(false)
+          const waiting = waits.splice(0)
+          slow = null
+          await refusesTwo(save)
+          await press('channel-cancel')
+          if (open) await press('channel-open-one')
+          waits.push(...waiting)
+          const before = open ? [] : spansAt('group-manage-error')
+          await answers()
+          if (!open) assert.deepEqual(newAt('group-manage-error', before), ['; ', says7])
+          if (open) {
+            assert.deepEqual([inWindow(), inFormLine()], [TWO_REFUSED, says7])
+            await press('channel-cancel')
+          }
+          assert.deepEqual([inManage(), propsAt('group-manage-error')['aria-live'], stage.shown], [`${TWO_REFUSED}; ${says7}`, open ? 'off' : 'polite', []])
+        })
+
+      test(`settings: the refusal of another channel stands behind a delete that ${what} and is at the top first, saved by ${by}`, async () => {
+        await openOne()
+        await deletesIt(false)
+        await answers()
+        await refusesTwo(save)
+        assert.deepEqual([inWindow(), inFormLine()], [says7, 'channel cooldown not saved: not allowed'])
+        await press('channel-cancel')
+        assert.deepEqual([inManage(), propsAt('group-manage-error')['aria-live'], stage.shown], [`${says7}; ${TWO_REFUSED}`, 'off', []])
+        room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+        heard({ what: 'seers' })
+        await pass(500)
+        assert.deepEqual([has('channel-open-one'), inWindow(), propsAt('group-manage-error')['aria-live']], [false, TWO_REFUSED, 'off'])
+      })
+    }
+
+  if (mayLand)
+    test(`settings: two deletes that get no answer stand one behind the other, and each goes with its channel`, async () => {
+      await openOne()
+      await deletesIt(false)
+      await answers()
+      await press('channel-open-two')
+      await press('channel-delete')
+      lost = [new RegExp(`^DELETE |${GROUP_READ.source}`), answer]
+      say('manage-channel-delete-two')
+      await pass(12_000)
+      lost = null
+      assert.deepEqual([inManage(), propsAt('group-manage-error')['aria-live']], [`${says7}; delete #two: no answer here`, 'polite'])
+      room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+      heard({ what: 'seers' })
+      await pass(500)
+      assert.equal(inWindow(), 'delete #two: no answer here')
+    })
+
+  for (const open of ['its form open', 'no form open', 'the form of another channel open'])
+    test(`settings: the line of a delete that ${what} ends when the channel goes, ${open}`, async () => {
+      await openOne()
+      await deletesIt()
+      await answers()
+      if (open !== 'its form open') await press('channel-cancel')
+      if (open === 'the form of another channel open') await press('channel-open-two')
+      assert.equal(inWindow(), says7)
+      room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+      heard({ what: 'seers' })
+      await pass(500)
+      assert.deepEqual([has('channel-open-one'), has('group-manage'), inWindow(), inFormLine()], [false, true, '', ''])
+    })
 }
 
 test('settings: a list of the form opened again goes out as that form shows it when everyone of the form before cancel breaks', async () => {
