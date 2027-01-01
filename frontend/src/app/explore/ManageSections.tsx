@@ -1989,7 +1989,9 @@ function withArrived(draft: ChannelDraft, item: Channel, roles: string[]): Chann
   const { was, tried, picked, cooldown } = draft;
   const arrived = <T,>(all: T[], shown: T, stored: T) => all.length > 0 && shown === stored && all.every((one) => one === stored);
   const waits = arrived(tried.cooldown, cooldown, item.cooldown ?? 0);
-  const seers = seersPicked(draft) !== 'hidden' && arrived(tried.seers, seersPicked(draft), seersWord(roles, item.hidden));
+  const stored = seersWord(roles, item.hidden);
+  const isOverAll = draft.savedAll !== undefined && roles.length > 0 && tried.seers.at(-1) === stored && tried.seers.slice(0, -1).every((word) => word === 'everyone') && seersWord(was.roles, was.hidden) !== stored;
+  const seers = seersPicked(draft) !== 'hidden' && (arrived(tried.seers, seersPicked(draft), stored) || (isOverAll && seersPicked(draft) === stored));
   if (!waits && !seers) return draft;
   return {
     ...draft,

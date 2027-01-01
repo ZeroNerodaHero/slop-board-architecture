@@ -6229,7 +6229,7 @@ for (const by of ['the keys', 'the button']) {
     })
 
   for (const [form, starts, shown, sends] of [
-    ['the same form', async () => undefined, only('blue'), ['one/roles ["blue"]']],
+    ['the same form', async () => undefined, only('blue'), []],
     ['the same form where she took it back, which keeps her everyone to be saved', () => press('channel-role-blue'), only('everyone'), ['one/roles []']],
     ['the form opened again', async () => {
       await press('channel-cancel')
@@ -6250,7 +6250,7 @@ for (const by of ['the keys', 'the button']) {
       storing = true
       await save()
       await pass(1000)
-      assert.deepEqual([rolePuts(), rolesKept(), inWindow()], [sends, shown[0] ? [] : ['blue'], ''])
+      assert.deepEqual([rolePuts(), rolesKept(), inWindow(), has('channel-name')], [sends, shown[0] ? [] : ['blue'], '', by === 'the keys'])
       assert.deepEqual(await closesTold(), [[], []])
     })
 
