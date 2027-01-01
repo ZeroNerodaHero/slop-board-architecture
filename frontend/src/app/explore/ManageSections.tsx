@@ -1671,6 +1671,14 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   };
 }
 
+const pickedLater = (now: ChannelDraft, press: ChannelDraft): boolean => now.picked?.seers === true && !press.picked?.seers;
+
+function keepingPick(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const item = channelOf(room.channels, now);
+  if (!item || !pickedLater(now, press) || now.roles.length === 0 || seersChanged(now) || seersWord(keptIds(room, item), item.hidden) !== 'everyone') return now;
+  return { ...now, was: { ...now.was, roles: [], hidden: false } };
+}
+
 function hiddenSince(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   if (item.hidden) return draft.picked?.seers && !draft.opened && !draft.closed ? { ...draft, closed: true, hidSince: true } : draft;
   return draft.hidSince && draft.tried.seers.length === 0 && keptIds(room, item).length === 0 ? { ...draft, closed: false, hidSince: false, hid: true } : draft;
@@ -1687,6 +1695,7 @@ function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles
   if (back.length > 0) return { roles: kept.filter((id) => !back.includes(id)), change: { add: [], remove: back } };
   const roles = seersSent(open, room, item);
   const change = seersPart(open);
+  if (change && open.roles.length > 0 && change.add.length === 0 && kept.every((id) => change.remove.includes(id))) return { roles, change: { ...change, add: roles } };
   const mayBeOpen = seersPicked(open) === 'hidden' && open.tried.seers.includes('everyone') && roles.length === kept.length;
   return { roles, change: change && mayBeOpen ? { ...change, add: roles } : change };
 }
@@ -2069,6 +2078,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       return { ...next, picked: { ...next.picked, seers: true }, tried: { ...next.tried, seers: [...new Set([...tried, ...doubts, ...earlier])] } };
     };
     const [, seersEnd, cooldownEnd] = ends;
+    const isLater = (now: ChannelDraft) => pickedLater(now, open) && !(now.opened && now.roles.length === 0);
+    const withLater = (now: ChannelDraft) => renewed(keepingPick({ ...now, saved: true }, open, roomNow(room)), roomNow(room));
     if (ends.some((end) => end.status === 'rejected')) {
       const isStored = (field: ChannelField) => isSent(field) && (field === 'seers' ? seersEnd : cooldownEnd).status === 'fulfilled' && !left.includes(field);
       inOpen((draft) => {
@@ -2085,6 +2096,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
               };
         if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
         if (!seers) return isLanded('seers') ? withSeers(next, open.roles, open.roles) : notSent(next);
+        if (seersEnd.status === 'fulfilled' && isLater(next)) return withLater(next);
         if (seersEnd.status === 'fulfilled') return withSeers(next, formRoles(seers.roles), open.roles, unlit);
         if (unlit && !carried('seers')) return next;
         return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
@@ -2098,6 +2110,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const next = { ...now, was: { ...now.was, cooldown: cooldown ?? (isLanded('cooldown') ? open.cooldown : now.was.cooldown) }, tried: { seers: keptBack.includes('seers') ? now.tried.seers : [], cooldown: keptBack.includes('cooldown') ? now.tried.cooldown : [] } };
       if (unsure) return inDoubt(next, now.tried.seers, seersEnd);
       if (isLanded('seers')) return withSeers(next, open.roles, open.roles);
+      if (seers && isLater(next)) return withLater(next);
       return seers ? withSeers(next, formRoles(seers.roles), open.roles, unlit) : notSent(next);
     };
     inOpen(asStored);
@@ -2224,7 +2237,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (left.includes('name')) return;
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         const after = roomNow(room);
-        inOpen((now) => renewed({ ...now, from: clean, saved: true, ...(now.name === open.name && { name: clean, typed: false }) }, after));
+        inOpen((now) => renewed(keepingPick({ ...now, from: clean, saved: true, ...(now.name === open.name && { name: clean, typed: false }) }, open, after), after));
     } catch (err) {
       if (!cut.aborted) failed(err);
     } finally {
