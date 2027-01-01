@@ -1,4 +1,4 @@
-import { LEFT_WORDS, messageOf, refusedForSure } from '@/infra/api';
+import { LEFT_WORDS, leftUnwritten, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft, onLeaving, sameAccount } from '@/infra/atoms/auth-atoms';
 import { inTurn, leaveLines, linesEnded, type Pressed, type Seen, type Turn } from '@/infra/in-turn';
 import { Unknown } from '@/infra/press';
@@ -153,7 +153,7 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
     failed: (err, only) => {
       for (const { field, value } of sending) {
         if (only !== undefined && field !== only) continue;
-        if (refusedForSure(err) && ![...book.refused.values()].some((one) => one.err === err)) book.refused.set(field, { value, err });
+        if (refusedForSure(err) && !leftUnwritten(err) && ![...book.refused.values()].some((one) => one.err === err)) book.refused.set(field, { value, err });
         if (!refusedForSure(err)) book.known.delete(field);
         const one = book.owed.get(field);
         if (one && one.whyOf !== n) letGo(one);
