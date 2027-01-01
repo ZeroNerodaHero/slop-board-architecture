@@ -50,6 +50,7 @@ import {
   type GroupRoom,
   type Page,
   type PageAsk,
+  isOutOfRange,
   refusedForSure,
   roleGone,
   type RolePart,
@@ -2784,7 +2785,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const key = lineOf(made);
     const presses = allHeld<ChannelDraft>(key);
     const stored = storedParts.current.get(key);
-    const held = presses.map(({ held: one, n }) => ({ ...withAnswered(withGiven(withStood(afterStored(one, n, stored?.seers)), room, item), n, item), refused: [...refusedOf(one).keys()] }));
+    const held = presses.map(({ held: one, n }) => ({ ...withAnswered(withGiven(withStood(afterStored(one, n, stored?.seers)), room, item), n, item), refused: [...refusedOf(one)].flatMap(([field, err]) => (field === 'cooldown' && isOutOfRange(err) ? [] : field)) }));
     const numbers = presses.map(({ n }) => n);
     const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), numbers, room, item, stored));
     const { owed: shown = {}, at: { seers: from } = {} } = so.at(-1) ?? {};

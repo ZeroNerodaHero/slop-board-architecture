@@ -1335,6 +1335,8 @@ export function statusOf(err: unknown): number | undefined {
   return err instanceof ApiError ? err.status : undefined;
 }
 
+export const isOutOfRange = (err: unknown): boolean => statusOf(err) === 400;
+
 export function refusedForSure(err: unknown): boolean {
   const status = statusOf(err) ?? 0;
   return status >= 400 && status < 500;
