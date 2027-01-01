@@ -2002,11 +2002,21 @@ function withRoleAfterAll(draft: ChannelDraft, room: GroupRoom, item: Channel): 
   return { ...draft, was: { ...was, roles: kept, hidden: item.hidden }, touched: roles };
 }
 
+function withOpenAgain(now: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const item = channelOf(room.channels, now);
+  const { was } = now;
+  const isRest = now.closed === true && now.roles.length === 0 && !now.opened && !was.hidden && !was.theirs && was.roles.length === 0;
+  const inDoubt = now.tried.seers.length > 0 || (now.stillAdds?.length ?? 0) > 0 || now.onItsWay?.seers !== undefined;
+  return item && isRest && !inDoubt && isOpenToAll(room, item) ? settledOn({ ...now, opened: true, unhides: false, forAll: false }, item) : now;
+}
+
 function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { was, tried } = draft;
   if (draft.picked?.seers !== true || (draft.onItsWay?.isPast && draft.roles.length === 0) || !isOpenToAll(room, item) || !tried.seers.includes('everyone') || (was.roles.length === 0 && !was.hidden && !draft.forAll)) return draft;
   const now = withEveryone(draft);
-  return seersPicked(draft) === 'hidden' ? { ...now, hidSince: false, landed: true } : now;
+  if (seersPicked(draft) !== 'hidden') return now;
+  const again = withOpenAgain(now, room);
+  return again === now ? { ...now, hidSince: false, landed: true } : { ...again, hidSince: false };
 }
 
 function withAnswerHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft | null {
@@ -3753,7 +3763,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                             aria-describedby={why === null ? undefined : `channel-role-${role.id}-why`}
                             className={cn('gap-1.5 font-semibold', !on && 'text-textTertiary', why !== null && 'cursor-not-allowed opacity-50')}
                             style={on ? { color: roleInk(role.color), borderColor: role.color } : undefined}
-                            onClick={() => why === null && setDraft((savedOver(open) ? pickedAfter : asShown)({ ...withTouched(withNoneStored(open, room), role.id), tapped: open.picked?.seers ? open.tapped : true, picked: { ...open.picked, seers: true }, opened: false, forAll: false, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] }))}
+                            onClick={() => why === null && setDraft(withOpenAgain((savedOver(open) ? pickedAfter : asShown)({ ...withTouched(withNoneStored(open, room), role.id), tapped: open.picked?.seers ? open.tapped : true, picked: { ...open.picked, seers: true }, opened: false, forAll: false, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] }), room))}
                           >
                             <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
                             {role.name}
