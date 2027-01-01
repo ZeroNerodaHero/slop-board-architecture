@@ -12739,6 +12739,36 @@ for (const by of ['the keys', 'the button'] as const)
           if (!named) assert.deepEqual([keptNow(), isHiddenNow()], [[answer], false])
         })
 
+const AFTER_ONE_SAVE: [string, string[], string[], string[][], string[]][] = [
+  ['a role of the save before is taken off and the one picked here stays', [], ['role-red'], [['role-green'], ['role-red']], ['green']],
+  ['both roles are taken off', [], ['role-red'], [['role-green'], ['role-red', 'role-green']], []],
+  ['a role put back stays when another one is pressed twice', ['red'], ['role-red'], [['role-red'], ['role-blue', 'role-blue']], ['red']],
+  ['a role put back stays when it is pressed twice more', ['red'], ['role-red'], [['role-red'], ['role-red', 'role-red']], ['red']]
+]
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['in turn', 'at once'] as const)
+    for (const [what, starts, first, then, ends] of AFTER_ONE_SAVE)
+      test(`settings: the second save of the form opened again, the one from before cancel still out: ${what}, ${at}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        storing = true
+        withThree({ roles: starts })
+        await openOne()
+        slow = /^PUT /
+        for (const id of first) await press(`channel-${id}`)
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        for (const ids of then) {
+          for (const id of ids) await press(`channel-${id}`)
+          await save()
+        }
+        assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), [ends.length === 0, ends.includes('red'), false, ends.includes('green')])
+        if (at === 'at once') breaksOnce()
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([keptNow(), isHiddenNow(), inWindow(), stage.shown], [ends, false, '', []])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
