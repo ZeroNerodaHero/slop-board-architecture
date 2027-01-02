@@ -594,7 +594,7 @@ async function phone(browser, engine) {
   const { context, page } = await open(browser, { ...PHONE, path: '/' });
   const seen = await page.evaluate(() => document.querySelector('#home-pages').scrollLeft);
   await page.locator('#home-tab-1').click();
-  await page.waitForFunction(() => document.querySelector('#home-pages').scrollLeft === innerWidth);
+  await page.waitForFunction((pages) => pages.scrollLeft === pages.clientWidth, await page.$('#home-pages'));
   await page.locator(TAB).tap();
   await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
   const can = await page.evaluate(() => {

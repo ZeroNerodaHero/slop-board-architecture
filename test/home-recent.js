@@ -510,7 +510,7 @@ const TESTS = {
       const { tiles } = await until(page, ({ tiles }) => tiles.length === 10 && tiles[6].sensitive && [0, 1, 2, 3, 4, 8].every((i) => tiles[i].drawn), `${at}: tiles`);
       const tabs = await page.evaluate(() => ['recent', 'favorites'].map((tab) => document.querySelector(`#home-${tab}-title`).getBoundingClientRect().toJSON()));
       await park(page);
-      const sharp = () => page.asked.filter((p) => p.endsWith('?thumb=320'));
+      const sharp = () => page.asked.filter((p) => /\/pic\d\w*\?thumb=320$/.test(p));
       const over = (i) => page.mouse.move((tiles[i].box.left + tiles[i].box.right) / 2, tiles[i].box.top + tiles[i].box.height * 0.6);
       const sweep = (from, to) =>
         page.evaluate(
