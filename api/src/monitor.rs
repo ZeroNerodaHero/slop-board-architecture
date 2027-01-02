@@ -3234,9 +3234,9 @@ async fn train_check(app: &App, watch: &crate::live_follow::Watch, step: &crate:
             t.moved(&state.kind, from, &state.from, "", now);
         }
     });
-    let (merged, released) = {
+    let (merged, released, read) = {
         let c = app.versions.lock().await;
-        (c.merged.1.clone(), newest_version(&c.list).map(str::to_owned))
+        (c.merged.1.clone(), newest_version(&c.list).map(str::to_owned), c.at.is_some() || app.cfg.versions_from.is_none())
     };
     let after = after_live(&merged, from);
     let labelled = hotfixes(app, &after, now).await;
@@ -3285,12 +3285,13 @@ async fn train_check(app: &App, watch: &crate::live_follow::Watch, step: &crate:
     };
     let board = Board { changes: changes(&prs, &board.next_version), prs, ..board };
     let (waiting, next_version) = (board.waiting.clone(), board.next_version.clone());
-    if matches!(decided, Next::Nothing) && !train.due.is_empty() {
+    let no_train = read && matches!(decided, Next::Nothing);
+    if no_train && !train.due.is_empty() {
         log::info!("live train: nothing newer than {from}, no train");
     }
     app.slots.change_train(|t| {
         t.board = board;
-        if matches!(decided, Next::Nothing) {
+        if no_train {
             t.due.clear();
         }
     });
@@ -6814,6 +6815,7 @@ mod tests {
             Arc::get_mut(&mut app.cfg).unwrap().live.trains = trains;
             app.slots.set_trains(trains);
             let now = "2027-01-01T18:30:00Z".parse().unwrap();
+            app.versions.lock().await.at = Some(now);
             let mut rail = Rail { fake, app, dir, watch: Default::default(), now };
             assert_eq!(rail.tick(0).await, "current v901, nothing new");
             rail
@@ -6867,6 +6869,10 @@ mod tests {
 
         fn board(&self) -> Value {
             self.app.slots.train_status(true)
+        }
+
+        fn late_since(&self) -> String {
+            self.app.slots.train().view(self.app.cfg.live.trains, self.now, false)["late_since"].as_str().unwrap().to_owned()
         }
 
         fn last(&self) -> (String, String, String) {
@@ -7163,22 +7169,90 @@ mod tests {
     #[tokio::test]
     async fn health_says_since_when_a_train_is_late() {
         let mut r = Rail::new("rail-since").await;
-        let since = |r: &Rail| r.app.slots.train_status(false)["late_since"].as_str().map(str::to_owned);
         r.run(80).await;
         r.merge("v902", 12).await;
         r.run(9).await;
-        assert_eq!(since(&r).as_deref(), Some(""));
+        assert_eq!(r.late_since().as_str(), "");
         r.fake.lock().unwrap().beta_down = true;
         assert_eq!(r.run(5).await, "waits for a healthy beta");
-        assert_eq!(since(&r).as_deref(), Some("2027-01-01T20:00:00Z"));
+        assert_eq!(r.late_since().as_str(), "2027-01-01T20:00:00Z");
         r.run(130).await;
-        assert_eq!(since(&r).as_deref(), Some("2027-01-01T20:00:00Z"), "the first hour that was missed");
+        assert_eq!(r.late_since().as_str(), "2027-01-01T20:00:00Z", "the first hour that was missed");
         r.restart();
         r.fake.lock().unwrap().beta_down = false;
         assert_eq!(r.run(10).await, "late, v902 needs 12m more on beta");
-        assert_eq!(since(&r).as_deref(), Some("2027-01-01T20:00:00Z"));
+        assert_eq!(r.late_since().as_str(), "2027-01-01T20:00:00Z");
         r.run(12).await;
-        assert_eq!((r.runs(), since(&r).as_deref()), (1, Some("")));
+        assert_eq!((r.runs(), r.late_since().as_str()), (1, ""));
+    }
+
+    #[tokio::test]
+    async fn a_late_train_is_still_late_when_stats_is_replaced_while_beta_is_unhealthy() {
+        for read_at_once in [true, false] {
+            let mut r = Rail::new(&format!("rail-late-swap-{read_at_once}")).await;
+            r.merge("v902", 12).await;
+            r.run(85).await;
+            r.fake.lock().unwrap().beta_down = true;
+            r.run(10).await;
+            assert_eq!((r.now.format("%H:%M:%S").to_string().as_str(), r.late_since().as_str()), ("20:05:00", "2027-01-01T20:00:00Z"));
+            r.restart();
+            let kept = if read_at_once { None } else { Some(std::mem::take(&mut *r.app.versions.lock().await)) };
+            r.tick(10).await;
+            assert_eq!(r.late_since(), "2027-01-01T20:00:00Z", "first look, list read: {read_at_once}");
+            if let Some(kept) = kept {
+                *r.app.versions.lock().await = kept;
+            }
+            assert_eq!(r.tick(10).await, "waits for a healthy beta");
+            r.fake.lock().unwrap().beta_down = false;
+            while r.runs() == 0 && r.now < "2027-01-01T22:30:00Z".parse::<DateTime<Utc>>().unwrap() {
+                r.tick(10).await;
+            }
+            assert_eq!((r.now.format("%H:%M:%S").to_string().as_str(), r.late_since().as_str()), ("20:25:30", ""), "list read: {read_at_once}");
+            assert_eq!(r.last(), left("train", "v902", "v901"));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_hour_with_nothing_new_is_over_once_the_version_list_is_read() {
+        let mut r = Rail::new("rail-list-later").await;
+        r.run(89).await;
+        r.restart();
+        let kept = std::mem::take(&mut *r.app.versions.lock().await);
+        r.run(3).await;
+        assert_eq!(r.late_since(), "2027-01-01T20:00:00Z", "not known yet whether there was anything to take");
+        *r.app.versions.lock().await = kept;
+        assert_eq!(r.tick(10).await, "current v901, nothing new");
+        assert_eq!(r.late_since(), "");
+        r.merge("v902", 12).await;
+        assert_eq!(r.run(30).await, "leaves at 4:00 pm with v902");
+        assert_eq!(r.runs(), 0);
+    }
+
+    #[tokio::test]
+    async fn without_a_version_list_an_hour_with_nothing_new_is_over_at_once() {
+        let mut r = Rail::new("rail-no-list").await;
+        Arc::get_mut(&mut r.app.cfg).unwrap().versions_from = None;
+        r.app.versions.lock().await.at = None;
+        assert_eq!(r.run(100).await, "current v901, nothing new");
+        assert_eq!(r.late_since(), "");
+    }
+
+    #[tokio::test]
+    async fn an_hour_is_late_while_the_version_on_live_is_unknown() {
+        let mut r = Rail::new("rail-live-unknown").await;
+        r.merge("v902", 12).await;
+        r.run(85).await;
+        let live = std::mem::replace(&mut Arc::get_mut(&mut r.app.cfg).unwrap().live.live_url, format!("http://{}", closed_door()));
+        r.run(9).await;
+        assert_eq!((r.now.format("%H:%M:%S").to_string().as_str(), r.late_since().as_str()), ("20:04:00", ""));
+        for _ in 0..360 {
+            assert_eq!(r.tick(60).await, "live version unknown, nothing promoted");
+            assert_eq!(r.late_since(), "2027-01-01T20:00:00Z", "{}", r.now);
+        }
+        assert_eq!(r.runs(), 0);
+        Arc::get_mut(&mut r.app.cfg).unwrap().live.live_url = live;
+        assert_eq!(r.tick(10).await, "promoted v902 from v901");
+        assert_eq!((r.runs(), r.late_since().as_str()), (1, ""));
     }
 
     #[tokio::test]

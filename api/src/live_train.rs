@@ -14,6 +14,7 @@ pub(crate) const LABEL: &str = "hotfix";
 const EVERY_HOURS: u32 = 2;
 const MIN_BETA_MINUTES: u32 = 20;
 const SOON: TimeDelta = TimeDelta::minutes(10);
+const UNSEEN: TimeDelta = TimeDelta::minutes(5);
 const LABELS_FRESH: TimeDelta = TimeDelta::minutes(5);
 const LABELS_AGAIN: TimeDelta = TimeDelta::minutes(1);
 
@@ -131,6 +132,11 @@ impl State {
         time(&self.board.leaves).is_some_and(|t| (t - now).abs() <= SOON)
     }
 
+    fn late_since(&self, now: DateTime<Utc>) -> &str {
+        let unseen = time(&self.next).is_some_and(|t| now - t >= UNSEEN);
+        if self.due.is_empty() && unseen { &self.next } else { &self.due }
+    }
+
     pub(crate) fn view(&self, cfg: Option<Cfg>, now: DateTime<Utc>, full: bool) -> Value {
         let set = cfg.unwrap_or_default();
         let board = if cfg.is_some() { self.board.clone() } else { Board { waiting: "trains are off".into(), ..Board::default() } };
@@ -142,7 +148,7 @@ impl State {
             "next_version": board.next_version,
             "changes": board.changes,
             "waiting": board.waiting,
-            "late_since": if cfg.is_some() { self.due.as_str() } else { "" },
+            "late_since": if cfg.is_some() { self.late_since(now) } else { "" },
             "last": { "at": self.last.at, "version": self.last.version, "kind": self.last.kind, "from": self.last.from },
         });
         if full {
@@ -316,6 +322,21 @@ mod tests {
         assert_eq!((s.next.as_str(), s.due.as_str()), ("2027-01-01T18:00:00Z", "2027-01-01T10:00:00Z"), "late since the first hour it missed");
         let cfg = Some(Cfg::default());
         assert_eq!((s.view(cfg, at("2027-01-01T16:00:05Z"), false)["late_since"].as_str(), s.view(None, at("2027-01-01T16:00:05Z"), false)["late_since"].as_str()), (Some("2027-01-01T10:00:00Z"), Some("")));
+    }
+
+    #[test]
+    fn an_hour_nobody_looked_at_is_late_after_five_minutes() {
+        let mut s = State::default();
+        let since = |s: &State, now: &str| s.view(Some(Cfg::default()), at(now), false)["late_since"].as_str().unwrap().to_owned();
+        assert_eq!(since(&s, "2027-01-01T20:30:00Z"), "", "no hour was noted yet");
+        s.tick(at("2027-01-01T19:59:50Z"), 2);
+        assert_eq!(since(&s, "2027-01-01T20:04:59Z"), "");
+        for now in ["2027-01-01T20:05:00Z", "2027-01-01T22:10:00Z", "2027-01-02T03:00:00Z"] {
+            assert_eq!(since(&s, now), "2027-01-01T20:00:00Z", "{now}");
+        }
+        assert_eq!(s.view(None, at("2027-01-01T22:10:00Z"), false)["late_since"], "", "trains are off");
+        s.due = "2027-01-01T18:00:00Z".into();
+        assert_eq!(since(&s, "2027-01-01T22:10:00Z"), "2027-01-01T18:00:00Z", "the first hour that was missed");
     }
 
     fn look(floor: &str) -> Look<'_> {
