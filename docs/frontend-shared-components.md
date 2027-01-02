@@ -982,7 +982,8 @@ way (the browser's own: their page in a tab of its own).
 way. A click on a member of a group's roster, or on a name in a chat, opens it while this
 browser's setting says so (settings.profilePopup, the chat tab's `people` cards: on unless
 turned off, and then the click does what it did before). Mounted by the Shell; it renders
-nothing until `openProfilePopup`.
+nothing until `openProfilePopup`. The name and the picture in its head both lead to the
+person's page; only the name is a tab stop.
 
 ## `frontend/src/shared-components/Reactions.tsx`
 

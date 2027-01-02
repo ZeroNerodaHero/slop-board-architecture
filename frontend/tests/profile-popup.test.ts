@@ -67,17 +67,28 @@ test('no follower count, tabs, joined date, status line or links row', () => {
   assert.doesNotMatch(html, />go to their page</)
 })
 
-test('the name is the one link to their page, and says so', () => {
-  const html = popup()
-  const links = [...html.matchAll(/<a [^>]*href="\/profile\/fred"[^>]*>/g)].map((m) => m[0])
-  assert.equal(links.length, 1)
-  assert.match(links[0], /aria-label="fred, go to their page"/)
+const linksOf = (html: string) => [...html.matchAll(/<a [^>]*href="\/profile\/fred"[^>]*>/g)].map((m) => m[0])
+
+test('the name and the picture lead to their page, and only the name is met by the keyboard and a screen reader', () => {
+  const links = linksOf(popup())
+  assert.equal(links.length, 2)
+  const [face, name] = links
+  assert.match(face, /id="profile-popup-face"/)
+  assert.match(face, /tabindex="-1"/i)
+  assert.match(face, /aria-hidden="true"/)
+  assert.match(name, /aria-label="fred, go to their page"/)
+  assert.doesNotMatch(name, /tabindex|aria-hidden/i)
   assert.match(popup({ me: 'fred' }), /aria-label="fred, go to your page"/)
 })
 
-test('on their own page the name is plain text', () => {
+test('no arrow is drawn beside the name', () => {
+  const html = popup()
+  assert.doesNotMatch(html.slice(html.indexOf('id="profile-popup-page"'), html.indexOf('id="profile-popup-meta"')), /<svg/)
+})
+
+test('on their own page the name is plain text and the picture no link', () => {
   const html = popup({ at: '/profile/fred' })
-  assert.doesNotMatch(html, /href="\/profile\/fred"/)
+  assert.equal(linksOf(html).length, 0)
   assert.match(html, /<span id="profile-popup-title"[^>]*>fred<\/span>/)
 })
 

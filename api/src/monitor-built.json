@@ -3820,7 +3820,7 @@
       "pr": 1643,
       "how": [
         "It shows the pfp, name, online status, group badge and their about page.",
-        "The name is the link to their full page.",
+        "Pressing the name or the pfp opens their full page.",
         "You can send a friend request there, and friends get a \"message\" button."
       ],
       "also": [

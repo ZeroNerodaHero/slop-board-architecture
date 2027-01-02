@@ -301,6 +301,109 @@ add('your profile while you edit it, 962 wide', { edit: true, width: 962, once: 
 for (const [name, width] of [['a thread', 1202], ['your profile', 962], ['home', 1024], ['home', 1280]]) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: [SETTINGS] });
 for (const width of [390, 700]) for (const name of ['a long board', 'a profile']) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: name === 'a profile' ? [['a chat', '#profile-message', '#friend-chat']] : [ACCOUNT, THREAD] });
 
+const POPUP = '#profile-popup';
+const WAYS = { picture: '#profile-popup-face', name: '#profile-popup-page' };
+const showBob = async (page) => {
+  await page.locator('#chat-lines [data-from="bob"][role=button]').last().click();
+  await page.locator(`${POPUP}[open] #profile-popup-about`).waitFor();
+};
+const profileLinks = (page) =>
+  page.evaluate((box) => [...document.querySelectorAll(`${box} a[href^="/profile/"]`)].map((el) => ({ id: el.id, to: el.getAttribute('href'), met: el.tabIndex >= 0 && !el.closest('[aria-hidden]') })), POPUP);
+const walk = async (page) => {
+  const key = page.context().browser().browserType().name() === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+  const met = [];
+  for (let i = 0; i < 8; i += 1) {
+    await page.keyboard.press(key);
+    met.push(await page.evaluate(() => document.activeElement?.id));
+  }
+  return [...new Set(met)];
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+for (const width of [1280, 390]) {
+  for (const [way, spot] of Object.entries(WAYS)) {
+    CASES[`a person, the ${way} opens the page, ${width} wide`] = async (browser) => {
+      const page = await open(browser, { path: '/groups/club', width, height: width < 768 ? 844 : 800 });
+      try {
+        await showBob(page);
+        const links = await profileLinks(page);
+        expect(same(links.map((one) => one.to), ['/profile/bob', '/profile/bob']), `the links are ${JSON.stringify(links)}`);
+        expect(same(links.filter((one) => one.met).map((one) => one.id), ['profile-popup-page']), `the links a screen reader meets are ${JSON.stringify(links)}`);
+        expect((await page.locator(`${WAYS.name} svg`).count()) === 0, 'an arrow is drawn beside the name');
+        const look = await page.locator(`${WAYS.picture} > *`).evaluate((el) => getComputedStyle(el).cursor);
+        expect(look === 'pointer', `the pointer over the picture is ${look}`);
+        const stops = await walk(page);
+        expect(stops.includes('profile-popup-page') && !stops.includes('profile-popup-face'), `the tab key meets ${stops}`);
+        await page.locator(spot).click();
+        await page.waitForURL((url) => url.pathname === '/profile/bob');
+        await page.locator(POPUP).waitFor({ state: 'detached' });
+        await page.locator('main [data-kind]').first().waitFor();
+        await page.goBack();
+        await page.waitForURL((url) => url.pathname === '/groups/club');
+        await page.locator('#chat-lines [data-from="bob"][role=button]').last().waitFor();
+        expect((await page.locator(POPUP).count()) === 0, 'back opened the popup again');
+        return stops.join(' ');
+      } finally {
+        await page.context().close();
+      }
+    };
+  }
+}
+CASES['a person, a key held opens the page in a new tab'] = async (browser) => {
+  const page = await open(browser, { path: '/groups/club' });
+  const tabs = browser.browserType().name() === 'chromium';
+  try {
+    await page.evaluate(() => {
+      for (const kind of ['click', 'auxclick']) window.addEventListener(kind, (e) => (window.left = { kind, own: e.defaultPrevented }));
+    });
+    for (const spot of Object.values(WAYS)) {
+      for (const how of [{ modifiers: ['ControlOrMeta'] }, ...(tabs ? [{ button: 'middle' }] : [])]) {
+        if (!(await page.locator(POPUP).count())) await showBob(page);
+        await page.evaluate(() => (window.left = null));
+        const [tab] = await Promise.all([tabs ? page.context().waitForEvent('page') : null, page.locator(spot).click(how)]);
+        await tab?.waitForURL((url) => url.pathname === '/profile/bob');
+        await tab?.close();
+        const left = await page.evaluate(() => window.left);
+        expect(left?.kind === (how.button ? 'auxclick' : 'click') && !left.own, `${spot} ${JSON.stringify(how)} was not left to the browser: ${JSON.stringify(left)}`);
+        expect(new URL(page.url()).pathname === '/groups/club', `${spot} ${JSON.stringify(how)} turned this tab`);
+      }
+    }
+    return 'picture and name';
+  } finally {
+    await page.context().close();
+  }
+};
+CASES['a person on their own page has no link'] = async (browser) => {
+  const page = await open(browser, { path: '/profile/bob' });
+  try {
+    await page.locator('#profile-picture').click();
+    await page.locator(`${POPUP}[open] #profile-popup-about`).waitFor();
+    const links = await profileLinks(page);
+    expect(links.length === 0, `the links are ${JSON.stringify(links)}`);
+    await page.locator(`${POPUP} header > :first-child`).click();
+    await wait(300);
+    expect((await page.locator(POPUP).count()) === 1, 'a press on the picture closed the popup');
+    return 'plain';
+  } finally {
+    await page.context().close();
+  }
+};
+CASES['the sample in the editor leads nowhere'] = async (browser) => {
+  const page = await open(browser, { path: '/profile/ann', edit: true });
+  try {
+    await page.locator('#about-preview').click();
+    await page.locator('#about-preview-profile').waitFor();
+    for (const spot of Object.values(WAYS)) {
+      await page.locator(`#about-preview-profile ${spot}`).click();
+      await wait(300);
+      expect(new URL(page.url()).pathname === '/profile/ann' && (await page.locator('#about-preview-profile').count()) === 1, `${spot} left the preview`);
+    }
+    return 'picture and name';
+  } finally {
+    await page.context().close();
+  }
+};
+
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
