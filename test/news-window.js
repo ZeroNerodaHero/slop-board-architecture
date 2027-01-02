@@ -296,6 +296,7 @@ async function steps(browser, at, look, phone) {
   const page = await open(browser, look, '/', { posts: make(60) });
   const press = (what) => (phone ? page.locator(what).first().tap() : page.locator(what).first().click());
   const idx = () => page.evaluate(() => history.state?.idx ?? 0);
+  const topNow = () => page.evaluate(() => Math.round(document.querySelector('#news-pane')?.scrollTop ?? -1));
   const begin = async () => {
     await page.waitForSelector('#page > *');
     if (phone) {
@@ -317,17 +318,16 @@ async function steps(browser, at, look, phone) {
   const ways = { back: () => page.goBack(), x: () => press('#chat-picture-close'), ...(phone ? {} : { Escape: () => page.keyboard.press('Escape') }) };
   for (const [way, close] of Object.entries(ways)) {
     await begin();
-    const top = (await state(page)).top;
     await press('[data-entry="id-2"] [data-news-pictures] button');
     await page.waitForSelector('#chat-picture-view[open]');
     await page.waitForTimeout(200);
-    const read = (await state(page)).top;
+    const read = await topNow();
     await close();
     await page.waitForSelector('#chat-picture-view', { state: 'detached' });
     await page.waitForTimeout(400);
-    const now = { open: await page.locator('#news-window[open]').count(), marked: await page.evaluate(() => Boolean(history.state?.mobileSheet)), top: (await state(page)).top, path: new URL(page.url()).pathname };
-    check(`${at}: ${way} closes only the big picture`, now.open === 1 && !now.marked && now.top === read && now.path === '/news', `${JSON.stringify(now)} wanted ${read} from ${top}`);
-    await page.goBack();
+    const now = { open: await page.locator('#news-window[open]').count(), marked: await page.evaluate(() => Boolean(history.state?.mobileSheet)), top: await topNow(), path: new URL(page.url()).pathname };
+    check(`${at}: ${way} closes only the big picture`, now.open === 1 && !now.marked && now.top === read && now.path === '/news', `${JSON.stringify(now)} wanted ${read}`);
+    if (now.open) await page.goBack();
     await ended(`one back closes the window after the picture went by ${way}`);
   }
   if (!phone) {
