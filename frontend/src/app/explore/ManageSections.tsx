@@ -2461,6 +2461,8 @@ function withOwnTakeOff(draft: ChannelDraft, id: string, room: GroupRoom, isOlde
   const own = ownStored.get(channelLine(room.name, draft));
   if (item && !item.hidden && draft.roles.length === 0 && draft.onItsWay?.seers && (draft.carriedIn?.length ?? 0) > 0 && !kept.every((one) => own?.has(one)) && kept.every((one) => was.roles.includes(one)))
     return { ...draft, asksWho: true, closed: true, opened: false, unhides: false, cleared: undefined };
+  if (item && !item.hidden && draft.roles.length === 0 && isOlderDue && kept.includes(id) && isTheirs(draft, room, id))
+    return { ...draft, asksWho: true, closed: true, opened: false, unhides: false, cleared: undefined, was: { ...was, roles: [...new Set([...was.roles, ...kept])], hidden: false, theirs: false } };
   if (!item || item.hidden || draft.roles.includes(id) || isOlderDue || draft.overOut || draft.onItsWay?.seers) return draft;
   if (draft.beside && draft.roles.length > 0 && kept.includes(id) && !was.roles.includes(id)) return { ...draft, was: { ...was, roles: [...was.roles, id] } };
   const isHeard = draft.closed === true && !draft.isSent && !was.roles.includes(id);
@@ -2478,6 +2480,10 @@ function withTheirTakeOff(draft: ChannelDraft, room: GroupRoom, item: Channel): 
   const { was } = draft;
   const kept = keptIds(room, item);
   const isOut = draft.isSent === true && draft.saved !== true;
+  const gone = draft.gift?.filter((id) => draft.roles.includes(id) && !kept.includes(id)) ?? [];
+  const stays = draft.roles.filter((id) => !gone.includes(id));
+  if (draft.picked?.seers === true && !draft.asksWho && !item.hidden && gone.length > 0 && stays.length > 0)
+    return { ...draft, roles: stays, gift: stays, was: { ...was, roles: was.roles.filter((id) => !gone.includes(id)) } };
   const isGift = draft.gift !== undefined && draft.roles.length > 0 && draft.roles.every((id) => draft.gift?.includes(id) && !kept.includes(id));
   if (draft.picked?.seers === true && !draft.asksWho && !item.hidden && isGift && kept.length > 0 && kept.every((id) => was.roles.includes(id)))
     return { ...draft, roles: [], gift: undefined, cleared: undefined, was: { ...was, roles: kept }, asksWho: true, closed: true, opened: false };
@@ -2808,7 +2814,7 @@ const lostSeers = new Map<string, number>();
 const ownStored = new Map<string, Set<string>>();
 
 const isOwnStored = (draft: ChannelDraft, room: GroupRoom, id: string): boolean => ownStored.get(channelLine(room.name, draft))?.has(id) === true;
-const watched = new Map<string, { kept: string[]; theirs: Set<string>; over: Set<string> }>();
+const watched = new Map<string, { kept: string[]; theirs: Set<string>; over: Set<string>; heard?: number }>();
 const lostCooldowns = new Map<string, number>();
 const rangeWhys = new Map<string, string>();
 const storedParts = new Map<string, StoredParts>();
@@ -2842,11 +2848,19 @@ function notesTheirs(line: string, now: string[]) {
   if (!seen) return;
   const own = ownStored.get(line);
   const out = allHeld<ChannelDraft>(line, true).flatMap(({ held }) => (held.picked?.seers ? held.roles.filter((id) => !held.was.roles.includes(id)) : []));
-  for (const id of seen.kept.filter((one) => !now.includes(one))) {
+  const added = now.filter((one) => !seen.kept.includes(one));
+  const removed = seen.kept.filter((one) => !now.includes(one));
+  const stored = storedParts.get(line)?.seers;
+  const leaves = (press: ChannelDraft) => press.picked?.seers !== undefined && added.every((id) => press.roles.includes(id)) && !removed.some((id) => press.roles.includes(id));
+  const isStored = stored !== undefined && stored.n !== seen.heard && leaves(stored.press);
+  const isHers = isStored || allHeld<ChannelDraft>(line, true).some(({ held }) => leaves(held));
+  if (isStored) seen.heard = stored.n;
+  for (const id of removed) {
     seen.theirs.delete(id);
     if (own?.has(id)) seen.over.add(id);
   }
-  for (const id of now.filter((one) => !seen.kept.includes(one))) if ((!own?.has(id) || seen.over.has(id)) && !out.includes(id)) seen.theirs.add(id);
+  for (const id of added) if ((!own?.has(id) || seen.over.has(id)) && !out.includes(id)) seen.theirs.add(id);
+  if (removed.length > 0 && !isHers) for (const id of now) seen.theirs.add(id);
   seen.kept = now;
 }
 
@@ -3498,6 +3512,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const key = lineOf(made);
     if (!watched.has(key)) watched.set(key, { kept: was.roles, theirs: new Set(), over: new Set() });
     made.byThem = was.roles.filter((id) => isTheirs(made, room, id));
+    const last = storedParts.get(key)?.seers;
+    if (last && seersWord(last.press.roles) === seersWord(was.roles)) made.heardOwn = last.n;
     const { shown, lists, tried, opened: everyone } = carriedFor(key, item, room);
     const ends = fieldsOut(key);
     const isBehindOwn = !made.closed && !!shown.seers?.change && shown.seers.roles.length > 0 && was.roles.some((id) => !lists.at(-1)?.includes(id));
