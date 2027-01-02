@@ -2,7 +2,7 @@ import { useAtom, useAtomValue } from 'jotai';
 import { type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
-import { type AboutDesk, type DeskHold, draftWaits, heldWaits, isUnsentOf, unsentAtom } from '@/infra/about-desk';
+import { type AboutDesk, type DeskHold, type DeskPress, draftWaits, heldWaits, isUnsentOf, unsentAtom } from '@/infra/about-desk';
 import { heldPage, holdLive, onLive, readPage } from '@/infra/about-held';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { idOfThisLogin, myIdAtom } from '@/infra/atoms/auth-atoms';
@@ -22,7 +22,7 @@ interface AboutProps {
   name: string;
   edit?: boolean;
   editing?: boolean;
-  onEditing?: (on: boolean) => void;
+  onDone?: (press: DeskPress) => void;
   onPending?: (on: boolean) => void;
   id?: string;
   start?: AboutPage;
@@ -76,7 +76,7 @@ function AboutDraft({ name, id, doc, empty }: { name: string; id?: string; doc: 
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id, start, onPage, hideSocials = false, held, stuck, loading = null, empty }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onDone, onPending, id, start, onPage, hideSocials = false, held, stuck, loading = null, empty }: AboutProps) {
   const box = id ?? `about-${name}`;
   const [read, setPage] = useState<AboutPage | null>(() => (start ? null : heldPage(name)));
   const loaded = start ?? read;
@@ -213,7 +213,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
             onClose={(live, left) => {
               held?.set(null);
               onPending?.(left);
-              onEditing?.(false);
+              onDone?.(draft.lastPress());
               if (live) {
                 const next = holdLive(name, live);
                 setPage(next);

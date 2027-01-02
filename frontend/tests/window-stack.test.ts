@@ -51,7 +51,7 @@ test('without a chat the window opened last lies over a drawer, and the group dr
 
 test('a drawer moves no other window until one that closes shares the screen with it', () => {
   assert.deepEqual((['ring', 'account'] as const).map((id) => zFor(['ring', 'account'], id)), [STACK_BASE, STACK_BASE]);
-  assert.deepEqual((['account', 'shield-toast'] as const).map((id) => zFor(['account', 'shield-toast'], id)), [STACK_BASE, STACK_BASE]);
+  assert.deepEqual((['account', 'toast'] as const).map((id) => zFor(['account', 'toast'], id)), [STACK_BASE, STACK_BASE]);
   assert.deepEqual((['account', 'notifications'] as const).map((id) => zFor(['account', 'notifications'], id)), [STACK_BASE, STACK_BASE + 1]);
   assert.deepEqual((['messages', 'timings', 'account'] as const).map((id) => zFor(['messages', 'timings', 'account'], id)), [STACK_BASE, STACK_BASE + 1, STACK_BASE + 2]);
 });

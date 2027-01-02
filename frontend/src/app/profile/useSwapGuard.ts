@@ -30,6 +30,11 @@ window.addEventListener(
 
 const focusedNow = () => (document.activeElement === document.body ? null : document.activeElement);
 
+export function guardLanding() {
+  guard.swap(performance.now());
+  requestAnimationFrame(() => guard.drawn(performance.now()));
+}
+
 export function useSwapGuard(editing: boolean) {
   const shown = useRef(false);
   const focused = focusedNow();

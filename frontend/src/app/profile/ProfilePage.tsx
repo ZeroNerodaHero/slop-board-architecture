@@ -6,9 +6,10 @@ import { KeepPlace } from '@/app/profile/KeepPlace';
 import { PhoneProfile, PhoneProfileLoading, ProfileEmpty } from '@/app/profile/PhoneProfile';
 import { PhoneProfileBar } from '@/app/profile/PhoneProfileBar';
 import { ProfileHeader } from '@/app/profile/ProfileHeader';
+import { useDoneLeaves } from '@/app/profile/useDoneLeaves';
 import { useSwapGuard } from '@/app/profile/useSwapGuard';
 import { type AboutPage, shownBlocks, withoutSocials } from '@/infra/about-blocks';
-import { deskHold, type DeskHold, heldDesk, heldWaits, openDesk } from '@/infra/about-desk';
+import { deskHold, type DeskHold, type DeskPress, heldDesk, heldWaits, openDesk } from '@/infra/about-desk';
 import { dropPage, heldPage, onLive, readPage } from '@/infra/about-held';
 import { isMissingPage, messageOf } from '@/infra/api';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
@@ -95,7 +96,7 @@ function Loaded({
   page,
   mine,
   editing,
-  setEditing,
+  onDone,
   setPending,
   onPage,
   held,
@@ -106,7 +107,7 @@ function Loaded({
   page: AboutPage;
   mine: boolean;
   editing: boolean;
-  setEditing: (on: boolean) => void;
+  onDone: (press: DeskPress) => void;
   setPending: (on: boolean) => void;
   onPage: (page: AboutPage) => void;
   held: DeskHold;
@@ -121,7 +122,7 @@ function Loaded({
       start={page}
       edit={mine}
       editing={editing}
-      onEditing={setEditing}
+      onDone={onDone}
       onPending={setPending}
       onPage={onPage}
       id={`profile-${name}`}
@@ -207,9 +208,7 @@ function Body({ name, tab = false, seen = true, onDraft }: { name: string; tab?:
   const { held, editing: ready, opening, stuck, edit, leave } = useEditor(name, mine, !tab && wantsEditor(asked));
   const editing = ready && load.kind === 'page';
   useSwapGuard(editing);
-  const setEditing = (on: boolean) => {
-    if (!on) leave();
-  };
+  const done = useDoneLeaves(back, editing && mobile, leave);
   const [pending, setPending] = useState(() => heldWaits(name) === true);
   useEditorAhead(mine && seen && load.kind === 'page');
   useEffect(() => {
@@ -290,7 +289,7 @@ function Body({ name, tab = false, seen = true, onDraft }: { name: string; tab?:
                   page={mine || !mobile ? load.page : withoutSocials(load.page)}
                   mine={mine}
                   editing={editing}
-                  setEditing={setEditing}
+                  onDone={done}
                   setPending={onDraft ?? setPending}
                   onPage={published}
                   held={held}

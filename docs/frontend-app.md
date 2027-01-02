@@ -826,6 +826,7 @@ board's name are one link, with a rule in the board's colour under the row.
   group count their steps, so the arrow leads to the page before the first group. With no kept page a group gives its place to `/?view=groups`, a profile and the rest go to `/`. Signing out marks every trail as left (`leaveTrails`), and the arrow
   then uses those same places. The group search of `/groups` stays for a step back
   (`infra/kept-words.ts`). On a computer only threads use the trails (`useBackTarget`).
+- `done` and `publish` in the about editor use the same target on a phone (`useDoneLeaves`, `about.md`). A profile opened again from itself keeps the page before it.
 - `PhoneBoard` draws the threads in one of three displays: `rows` (the start), `cards` (one column, the picture as wide as the
   card, then title, text and counts) and `columns` (two columns of the desktop's `CatalogTile`). A card without a picture is only
   text. The bones have the shape of the display. Pictures ask for the 160px size in rows and the 320px size in the other two.

@@ -27,7 +27,7 @@ test('the settings log out button stays focusable but inert while it works', () 
 });
 
 test('the passkey toast closes settings first so it shows on top', () => {
-  assert.match(src('user-modal/SecurityTab.tsx'), /if \(w === 'toast'\) \{\s*closeUserModal\(\);\s*store\.set\(logoutToastAtom/);
+  assert.match(src('user-modal/SecurityTab.tsx'), /if \(w === 'toast'\) \{\s*closeUserModal\(\);\s*store\.set\(toastAtom/);
 });
 
 test('the push to talk note is 8 words or fewer', () => {

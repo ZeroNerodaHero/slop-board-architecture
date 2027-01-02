@@ -10,6 +10,8 @@ let told = false;
 
 const isNarrow = () => window.matchMedia(MOBILE_QUERY).matches;
 
+export const onPhone = (): boolean => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && isNarrow();
+
 const turning = new Set<() => void>();
 
 function tellAll() {

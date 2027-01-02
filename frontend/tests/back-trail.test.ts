@@ -63,3 +63,9 @@ test('the words of the arrow say where it goes', () => {
   assert.equal(backWords(phoneBackLabel('/groups/slop/side')), 'back to group');
   assert.equal(backWords(phoneBackLabel('/link')), 'back to last page');
 });
+
+test('a profile opened again from itself keeps the page before it', () => {
+  const known = () => ({ origin: '/board/meta/hello', depth: 1 });
+  assert.deepEqual(trailFor(at('/profile/ann', 'b'), at('/profile/ann', 'c'), 'PUSH', known), { origin: '/board/meta/hello', depth: 2 });
+  assert.equal(trailFor(at('/profile/ann', 'b'), at('/profile/ann', 'c'), 'PUSH', () => undefined), null);
+});
