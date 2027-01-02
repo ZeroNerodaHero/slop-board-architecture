@@ -33985,19 +33985,23 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       assert.deepEqual([keptNow(), litNow()], [['red'], ['seers-everyone']])
     })
 
-  test(`settings: red pressed off after her page heard another owner hide the channel, while her red is still out, lights nobody and is not sent, saved by ${by}`, async () => {
+  test(`settings: her slow red goes dark when her page hears another owner hide the channel, and red taken off after it is stored lights nobody and is not sent, saved by ${by}`, async () => {
     await redStillOut()
     numberedAt(9)
     await HIS['hid the channel']!()
-    await press('channel-role-red')
     assert.deepEqual(litNow(), [])
-    await save()
     await answers(false)
-    puts.length = 0
     slow = null
     await answerAll()
     await pass(1000)
-    assert.deepEqual([puts, keptNow(), has('channel-name'), litNow(), inWindow()], [[], ['red'], true, ['role-red'], 'channel visibility not saved: pick everyone or a role'])
+    if (!has('channel-name')) await press('channel-open-one')
+    assert.deepEqual([keptNow(), litNow(), inWindow()], [['red'], ['role-red'], ''])
+    await press('channel-role-red')
+    assert.deepEqual(litNow(), [])
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, keptNow(), has('channel-name'), litNow(), inWindow()], [[], ['red'], true, [], 'channel visibility not saved: pick everyone or a role'])
   })
 
   for (const his of Object.keys(HIS)) {
