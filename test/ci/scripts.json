@@ -142,7 +142,7 @@
     { "script": "link-tiles", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "loading-shapes", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 30 } },
     { "script": "manage-bar", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 40 } },
-    { "script": "manage-focus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 50 } },
+    { "script": "manage-focus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 95, "webkit": 120 } },
     { "script": "manage-leave", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 520, "webkit": 905 }, "variant": "fields", "env": { "ONLY": "^(?!filter, |filter: |a new channel, |a late ban[:,] |channel window)" } },
     { "script": "manage-leave", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 45 }, "variant": "news", "env": { "ONLY": "^(a new channel, |a late ban[:,] )" } },
     { "script": "manage-leave", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 150, "webkit": 230 }, "variant": "filter", "env": { "ONLY": "^(filter, |filter: )" } },

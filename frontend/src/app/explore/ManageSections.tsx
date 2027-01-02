@@ -74,7 +74,7 @@ import { loadMoreMembers, editChannel, followChannelName, hearChannelName, misse
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
-import { rowPressedTwice } from '@/infra/double-press';
+import { rowPressedTwice, spendPress } from '@/infra/double-press';
 import type { GroupChange } from '@/infra/frames';
 import { cleanInk } from '@/infra/group-ink';
 import { allHeld, inTurn, pressedNow, pressedOn, type Turn } from '@/infra/in-turn';
@@ -5944,10 +5944,17 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
               )}
               {lineIn?.(longestLine(orders && !isHome, orders && !isVoice(item)))}
               <div className="flex items-center justify-end gap-1.5">
-                <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
+                <Button
+                  id="channel-cancel"
+                  size="sm"
+                  onClick={(e) => {
+                    spendPress(e.nativeEvent);
+                    setDraft(null);
+                  }}
+                >
                   cancel
                 </Button>
-                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || (saving !== null && !takenBack && sameOpening(saving.draft, open) && alikeChannel(saving.draft, open))}>
+                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" onClick={(e) => spendPress(e.nativeEvent)} disabled={!ok || (saving !== null && !takenBack && sameOpening(saving.draft, open) && alikeChannel(saving.draft, open))}>
                   save
                 </Button>
               </div>
@@ -6415,10 +6422,17 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   );
   const footer = (cancelId: string, saveId: string, canSave: boolean) => (
     <div className="flex items-center justify-end gap-1.5">
-      <Button id={cancelId} size="sm" onClick={back}>
+      <Button
+        id={cancelId}
+        size="sm"
+        onClick={(e) => {
+          spendPress(e.nativeEvent);
+          back();
+        }}
+      >
         cancel
       </Button>
-      <Button ref={saveRef} id={saveId} type="submit" size="sm" variant="primary" className="text-white" disabled={!canSave}>
+      <Button ref={saveRef} id={saveId} type="submit" size="sm" variant="primary" className="text-white" onClick={(e) => spendPress(e.nativeEvent)} disabled={!canSave}>
         save
       </Button>
     </div>

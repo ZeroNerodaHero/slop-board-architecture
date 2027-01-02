@@ -27,7 +27,7 @@ const { createElement, useState } = await import('react')
 const { NewThreadDialog, ReplyComposer } = await import('../src/app/board/compose.tsx')
 const { dropDraft, readDrafts } = await import('../src/app/board/drafts.ts')
 const { AttachPanel } = await import('../src/shared-components/AttachViews.tsx')
-const { rowPressedTwice, tilePressedTwice } = await import('../src/infra/double-press.ts')
+const { rowPressedTwice, spendPress, tilePressedTwice } = await import('../src/infra/double-press.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 
 type Props = Record<string, unknown> & { onClick?: (e: object) => void; onChange?: (e: object) => void }
@@ -226,4 +226,74 @@ test('rows declined one after the other in the same place, half a second apart, 
     assert.equal(takeRow({ isConnected: false }), false)
     at += 500
   }
+})
+
+const pressBy = (pointerType: string, count: number, spot: object = FIRST) =>
+  PRESS.filter((type) => type !== 'dblclick' || count === 2).map((type) => send(type, { ...spot, pointerType, pointerId: 1 }, type.startsWith('pointer') ? 0 : count).stopped)
+const clickHeard = (pointerType: string, count: number, spot?: object) => !pressBy(pointerType, count, spot)[4]
+const closes = (pointerType: string, count = 1) => {
+  assert.equal(clickHeard(pointerType, count), true)
+  spendPress({ detail: count } as MouseEvent)
+}
+
+test('a form closed by save or cancel: a mouse goes by the count of the browser, whatever the time and the place', () => {
+  for (const gap of [0, 40, 450, 900]) {
+    closes('mouse')
+    at += gap
+    assert.deepEqual(pressBy('mouse', 2), [false, false, true, true, true, true])
+    at += gap
+    assert.equal(clickHeard('mouse', 3, NEXT), false)
+    at += 10
+    assert.equal(clickHeard('mouse', 1), true)
+    assert.equal(clickHeard('mouse', 2), true)
+    at += 2_000
+  }
+})
+
+test('a form closed by save or cancel: a single click of a mouse right after it is heard', () => {
+  for (const spot of [FIRST, NEXT]) {
+    closes('mouse')
+    at += 20
+    assert.equal(clickHeard('mouse', 1, spot), true)
+    at += 2_000
+  }
+})
+
+test('a form closed by save or cancel: a tap in the same place within half a second reaches nothing, a later one or one elsewhere does', () => {
+  for (const gap of [40, 150, 300, 450]) {
+    closes('touch')
+    at += gap
+    assert.deepEqual(pressBy('touch', 1), [true, true, true, true, true])
+    at += gap
+    assert.equal(clickHeard('touch', 1), false)
+    at += 500
+    assert.equal(clickHeard('touch', 1), true)
+    at += 2_000
+  }
+  closes('touch')
+  at += 40
+  assert.equal(clickHeard('touch', 1, NEXT), true)
+})
+
+test('a form closed by save or cancel: a key is heard and ends the hold, and so do typed words', () => {
+  for (const type of ['keydown', 'input'])
+    for (const [pointer, count] of [['mouse', 2], ['touch', 1]] as const) {
+      closes(pointer)
+      at += 40
+      assert.equal(send('click', FIRST, 0).stopped, false)
+      assert.equal(send(type, {}, 0).stopped, false)
+      assert.equal(clickHeard(pointer, count), true)
+      at += 2_000
+    }
+})
+
+test('a form closed by a key holds nothing back, and a save that comes as the second click is heard', () => {
+  assert.equal(clickHeard('mouse', 1), true)
+  spendPress({ detail: 0 } as MouseEvent)
+  at += 100
+  closes('mouse', 2)
+  at += 100
+  assert.equal(clickHeard('mouse', 3), false)
+  at += 2_000
+  closes('touch', 2)
 })

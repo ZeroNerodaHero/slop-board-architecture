@@ -149,12 +149,15 @@ const rows = new RowPress();
 let held = false;
 let fingerAgain = false;
 let finger = -1;
+let byMouse = false;
+let spent = false;
+let counted = false;
 
 const holdBack = (e: Event) => {
   const pointer = e.type.startsWith('pointer');
   if (!pointer) held ||= fingerAgain && rows.sheetMoved;
   if (e.type === 'click') fingerAgain = false;
-  if (!held || (e.type === 'click' && (e as MouseEvent).detail === 0)) return;
+  if (!(held || (counted && !pointer)) || (e.type === 'click' && (e as MouseEvent).detail === 0)) return;
   e.stopPropagation();
   if (!pointer) e.preventDefault();
 };
@@ -166,8 +169,11 @@ if (typeof window !== 'undefined') {
       finger = e.pointerId;
       const again = rows.down(e.clientX, e.clientY, pressTime(e));
       const at = e.target instanceof Element ? e.target : null;
-      fingerAgain = again && e.pointerType !== 'mouse';
-      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(SHUTS) !== null) || (rows.personOpened && at.closest(PERSON) !== null)));
+      byMouse = e.pointerType === 'mouse';
+      counted = false;
+      fingerAgain = again && !byMouse;
+      if (!byMouse) spent &&= fingerAgain;
+      held = rows.crossGone || (fingerAgain && (rows.sheetMoved || spent)) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(SHUTS) !== null) || (rows.personOpened && at.closest(PERSON) !== null)));
       rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null, (at?.closest(SHUTS) ?? null) !== null);
     },
     { capture: true }
@@ -186,13 +192,34 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pointerup', (e) => e.pointerId === finger && rows.up(e.clientX, e.clientY), { capture: true });
   window.addEventListener('pointercancel', (e) => e.pointerId === finger && rows.cancel(), { capture: true });
   window.addEventListener('click', (e) => e.detail > 0 && rows.tapped(), { capture: true });
-  for (const type of ['keydown', 'input']) window.addEventListener(type, () => rows.breakOff(), { capture: true });
+  window.addEventListener(
+    'mousedown',
+    (e) => {
+      if (!byMouse) return;
+      spent &&= e.detail > 1;
+      counted = spent;
+    },
+    { capture: true }
+  );
+  for (const type of ['keydown', 'input'])
+    window.addEventListener(
+      type,
+      () => {
+        spent = false;
+        rows.breakOff();
+      },
+      { capture: true }
+    );
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick']) window.addEventListener(type, holdBack, { capture: true });
 }
 
 export const sheetMoved = () => rows.moveSheet();
 
 export const personOpened = () => rows.openPerson();
+
+export const spendPress = (e: MouseEvent) => {
+  if (e.detail > 0) spent = true;
+};
 
 export const actedBetween = () => rows.breakOff();
 

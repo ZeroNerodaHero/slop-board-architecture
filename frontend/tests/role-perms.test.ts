@@ -43,7 +43,7 @@ test('an open role or owner renders only its editor, never the list', () => {
 
 test('back, cancel, save and delete all return to the list and restore the scroll', () => {
   assert.match(roles, /<Tooltip content="back">[\s\S]*?aria-label="back" onClick=\{back\}[\s\S]*?<RiArrowLeftLine aria-hidden size=\{18\} \/>/);
-  assert.match(roles, /<Button id=\{cancelId\} size="sm" onClick=\{back\}>/);
+  assert.match(roles, /<Button\s+id=\{cancelId\}\s+size="sm"\s+onClick=\{\(e\) => \{\s+spendPress\(e\.nativeEvent\);\s+back\(\);\s+\}\}\s+>/);
   assert.match(roles, /const from = drillOut\(/);
   assert.match(roles, /drill\('role-row-owner'\)/);
   assert.match(roles, /drill\(`role-row-\$\{role\.id\}`\)/);

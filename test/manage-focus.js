@@ -36,7 +36,7 @@ function site(at) {
     if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
     if (p === '/api/groups') return [group];
     if (p === '/api/explore') return { yours: [group], discover: [] };
-    if (p === '/api/groups/garden') return { ...group, owner: at.owner, owner_role: 'owner', perms: at.perms, roles: at.roles, favorite: false, tab_title: null, pins: {}, voice: {}, roster: at.owner ? MEMBERS : [{ ...MEMBERS[0], owner: false }, { ...MEMBERS[0], name: 'pal1' }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+    if (p === '/api/groups/garden') return { ...group, owner: at.owner, owner_role: at.ownerRole, perms: at.perms, roles: at.roles, favorite: false, tab_title: null, pins: {}, voice: {}, roster: at.owner ? MEMBERS : [{ ...MEMBERS[0], owner: false }, { ...MEMBERS[0], name: 'pal1' }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
     if (p === '/api/groups/garden/messages') return { general: [] };
     if (/^\/api\/groups\/garden\/(join-requests)$/.test(p)) return [];
     if (p.endsWith('/pins')) return { pins: [] };
@@ -48,6 +48,29 @@ function site(at) {
     return null;
   };
   return async (method, p, sent) => {
+    if (method === 'POST' && p === '/api/groups/garden/channels') {
+      at.sent.push(`POST channels ${sent.kind ?? 'text'}`);
+      const made = channel(sent.name, `n${at.channels.length}`, { kind: sent.kind ?? 'text' });
+      at.channels = [...at.channels, made];
+      at.tell('channel', { channel: made });
+      return [201, made];
+    }
+    if (method === 'PUT' && p === '/api/groups/garden/owner-role') {
+      at.sent.push('PUT owner-role');
+      return [200, { name: (at.ownerRole = sent.name) }];
+    }
+    const [, saved, part] = p.match(/^\/api\/groups\/garden\/channels\/([\w-]+)\/(cooldown|roles)$/) ?? [];
+    if (part && method === 'PUT') {
+      at.sent.push(`PUT channels/${saved}/${part}`);
+      await wait(at.wait);
+      if (part === 'cooldown') {
+        at.channels = at.channels.map((one) => (one.name === saved ? { ...one, cooldown: sent.seconds } : one));
+        return [200, { cooldown: sent.seconds }];
+      }
+      const ids = sent.add ?? sent.roles;
+      at.roles = at.roles.map((one) => ({ ...one, channels: [...one.channels.filter((name) => name !== saved), ...(ids.includes(one.id) ? [saved] : [])] }));
+      return [200, { channel: saved, roles: ids, hidden: false }];
+    }
     const [, kind, key] = p.match(/^\/api\/groups\/garden\/(channels|roles)\/([\w-]+)$/) ?? [];
     if (kind && method !== 'GET') {
       at.sent.push(`${method} ${kind}/${key}`);
@@ -81,12 +104,14 @@ async function open(browser, phone, how) {
     roles: ROLES,
     me: 'ann',
     owner: true,
+    ownerRole: 'owner',
     perms: PERMS,
     sent: [],
     wait: 0,
     gap: 0,
     tells: true,
     writes: (name) => name,
+    tell,
     rename(from, name) {
       const { uid } = at.channels.find((one) => one.name === from);
       at.channels = at.channels.map((one) => (one.name === from ? { ...one, name } : one));
@@ -201,7 +226,133 @@ const renamed = async (it, name = 'music', words = '-two') => {
 };
 const neverNowhere = async (it) => same(await it.page.evaluate(() => window.nowhere), 0, 'times the focus was nowhere with the form closed');
 
+const texts = (many) => [CHANNELS[0], ...Array.from({ length: many - 1 }, (_, i) => channel(`extra-${i}`, `x${i}`)), channel('voice', 'v1', { kind: 'voice' })];
+const crew = (many) => Array.from({ length: many }, (_, i) => role(`r${i + 1}`, `crew-${i + 1}`, i + 1));
+const strong = (many, which) => crew(many).map((one, i) => (which.includes(i) ? { ...one, perms: { ...NO_PERMS, kick: true } } : one));
+const FULL = [CHANNELS[0], ...Array.from({ length: 19 }, (_, i) => channel(`extra-${i}`, `x${i}`)), channel('voice', 'v1', { kind: 'voice' })];
+const picksCooldown = async (it) => {
+  const on = await it.page.locator('#channel-form [aria-pressed=true][id^=channel-cooldown]').getAttribute('id');
+  await it.press(on === 'channel-cooldown-30' ? '#channel-cooldown-60' : '#channel-cooldown-30');
+};
+const picksRole = async (it) => {
+  const on = await it.page.locator('#channel-role-r1').getAttribute('aria-pressed');
+  await it.press(on === 'true' ? '#channel-seers-everyone' : '#channel-role-r1');
+};
+const types = (box) => async (it) => {
+  const now = await it.page.inputValue(box);
+  await it.page.locator(box).fill(now.endsWith('x') ? now.slice(0, -1) : `${now}x`);
+};
+const FORMS = {
+  channel: { tab: 'channels', form: '#channel-form', row: (name) => `channel-open-${name}`, button: 'channel' },
+  role: { tab: 'roles', form: '#role-form', row: (id) => `role-row-${id}`, button: 'role' },
+  'owner role': { tab: 'roles', form: '#owner-role-form', row: () => 'role-row-owner', button: 'owner-role', down: 0.8 }
+};
+const DOUBLES = [
+  ['7 text channels, the first one open, a cooldown picked', { channels: texts(7) }, 'channel', 'general', picksCooldown, 'save', 'PUT channels/general/cooldown', 'manage-channel-add', 'channel-open-extra-5'],
+  ['5 text channels, the third one open, a role picked', { channels: texts(5) }, 'channel', 'extra-1', picksRole, 'save', 'PUT channels/extra-1/roles', 'manage-voice-add', 'manage-voice-add'],
+  ['4 text channels, the first one open, a cooldown picked', { channels: texts(4) }, 'channel', 'general', picksCooldown, 'save', 'PUT channels/general/cooldown', 'channel-open-voice', 'channel-open-voice'],
+  ['20 text channels, the last one open, a cooldown picked', { channels: FULL }, 'channel', 'extra-18', picksCooldown, 'save', 'PUT channels/extra-18/cooldown', 'channel-open-extra-18', 'channel-open-extra-18'],
+  ['7 text channels, the first one open', { channels: texts(7) }, 'channel', 'general', null, 'cancel', null, 'manage-channel-add', 'channel-open-extra-5'],
+  ['5 text channels, the third one open', { channels: texts(5) }, 'channel', 'extra-1', null, 'cancel', null, 'manage-voice-add', 'manage-voice-add'],
+  ['a name typed', { roles: crew(12) }, 'role', 'r2', types('#role-name'), 'save', 'PATCH roles/r2', 'role-row-r7', 'role-row-r9'],
+  ['nothing changed', { roles: crew(12) }, 'role', 'r2', null, 'cancel', null, 'role-row-r7', 'role-row-r9'],
+  ['above a role she can not open', { ...HELPER, roles: strong(12, [5, 6, 7, 8, 9, 10, 11]) }, 'role', 'r2', null, 'cancel', null, 'role-row-r7', 'role-row-r9'],
+  ['a name typed', { roles: crew(12) }, 'owner role', 'owner', types('#owner-role-name'), 'save', 'PUT owner-role', 'role-row-r6', 'role-row-r7'],
+  ['nothing changed', { roles: crew(12) }, 'owner role', 'owner', null, 'cancel', null, 'role-row-r6', 'role-row-r7']
+];
+const ONE_TAP_MS = 480;
+const pressTwice = async (it, [, , kind, name, changes, which, , wide, narrow], gap, presses) => {
+  const { tab, form, row, button, down = 0.5 } = FORMS[kind];
+  const nextTap = () => it.phone && wait(NEXT_TAP_MS);
+  for (let tries = 1; ; tries += 1) {
+    await it.tab(tab);
+    await nextTap();
+    await it.press(`#${row(name)}`);
+    await it.page.locator(form).waitFor();
+    await nextTap();
+    await changes?.(it);
+    await nextTap();
+    await it.page.locator(`#${button}-${which}`).scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await it.page.locator(`#${button}-${which}`).boundingBox();
+    const spot = [x + width / 2, y + height * (it.phone ? 0.5 : down)];
+    const push = async (clickCount) => {
+      if (it.phone) return it.page.touchscreen.tap(...spot);
+      await it.page.mouse.move(...spot);
+      await it.page.mouse.down({ clickCount });
+      await it.page.mouse.up({ clickCount });
+    };
+    it.at.sent = [];
+    await push(1);
+    const first = Date.now();
+    await it.gone(form);
+    const hit = await it.page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.id, spot);
+    same(hit, it.phone ? narrow : wide, 'what lies under the second press');
+    await wait(Math.max(0, gap - (Date.now() - first)));
+    for (let n = 2; n <= presses; n += 1) await push(n);
+    if (!it.phone || Date.now() - first < ONE_TAP_MS) return;
+    if (tries === 6) throw new Error('the second tap came too late six times');
+    await wait(NEXT_TAP_MS);
+    if (await it.page.locator('#channel-cancel, #role-cancel, #owner-role-cancel').count()) await it.press('#channel-cancel, #role-cancel, #owner-role-cancel');
+  }
+};
+
 const CASES = {
+  ...Object.fromEntries(
+    DOUBLES.map((one) => {
+      const [what, how, kind, name, , which, sends] = one;
+      return [
+        `a double press on ${which} of the ${kind} form, ${what}: the second one does nothing and the focus stays on the row`,
+        [
+          how,
+          async (it) => {
+            for (const [gap, presses] of [[120, 2], [250, 2], [400, 2], [120, 3]]) {
+              await pressTwice(it, one, gap, presses);
+              await wait(500);
+              const left = await it.page.evaluate(() => [document.querySelectorAll('#channel-form, #role-form, #owner-role-form').length, [...document.querySelectorAll('[role=tooltip]')].filter((tip) => tip.checkVisibility()).map((tip) => tip.textContent)]);
+              if (!it.phone) left[1] = [];
+              same([it.at.sent, left, await it.focus()], [sends ? [sends] : [], [0, []], FORMS[kind].row(name)], `what was sent, forms and reasons open and the focus, ${gap} ms, ${presses} presses`);
+            }
+          }
+        ]
+      ];
+    })
+  ),
+  'a single press on an add button or a row right after a save counts': [
+    { channels: texts(5) },
+    async (it) => {
+      for (const [id, sent] of [['manage-channel-add', ['POST channels text']], ['manage-voice-add', ['POST channels voice']], ['channel-open-extra-3', []]]) {
+        await it.openChannel('general');
+        if (it.phone) await wait(NEXT_TAP_MS);
+        await it.press('#channel-save');
+        await it.gone('#channel-form');
+        it.at.sent = [];
+        if (it.phone) await wait(NEXT_TAP_MS);
+        await it.press(`#${id}`);
+        await it.seen('#channel-form');
+        same(it.at.sent, sent, `what was sent by ${id}`);
+        await it.press('#channel-cancel');
+        await it.gone('#channel-form');
+      }
+    }
+  ],
+  'a save pressed as the second click of a double click is sent once': [
+    { channels: texts(5) },
+    async (it) => {
+      await it.openChannel('general');
+      await it.press('#channel-cooldown-30');
+      if (it.phone) await wait(NEXT_TAP_MS);
+      it.at.sent = [];
+      if (it.phone) await it.press('#channel-save');
+      else {
+        const { x, y, width, height } = await it.page.locator('#channel-save').boundingBox();
+        await it.page.mouse.move(x + width / 2, y + height / 2);
+        await it.page.mouse.down({ clickCount: 2 });
+        await it.page.mouse.up({ clickCount: 2 });
+      }
+      await it.gone('#channel-form');
+      same(it.at.sent, ['PUT channels/general/cooldown'], 'what was sent');
+    }
+  ],
   'a saved rename: the focus is on the row, and tab goes on from there': [
     {},
     async (it, engine) => {
