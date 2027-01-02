@@ -1,6 +1,6 @@
 import { inTime, messageOf, refusedForSure, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
-import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
+import { meAtom, sameAccount, visitNow } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
 
 const LOOK_MS = 10_000;
@@ -73,7 +73,7 @@ function joined<T>(out: Out): Promise<T> {
 }
 
 export function press<T>(asked: Asked<T>): Promise<T> {
-  const key = JSON.stringify([store.get(meAtom), ...asked.at]);
+  const key = JSON.stringify([store.get(meAtom), visitNow(), ...asked.at]);
   const wants = JSON.stringify(asked.wants ?? null);
   const line = presses.get(key) ?? [];
   const now = line.at(-1);
