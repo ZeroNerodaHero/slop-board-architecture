@@ -9,7 +9,7 @@ await setStage(
     [/\/(PageFrame|EmptyBand|SwipeDrawer|SaveTip|TapReason|Tooltip|MediaGallery)\.tsx$/, `${['PageFrame', 'EmptyBand', 'SwipeDrawer', 'SaveTip', 'TapReason', 'Tooltip', 'MediaKeeper'].map((name) => `export const ${name} = ${KIDS}`).join(';')}; export const TIP_CARD = ''`],
     [/UploadProgress\.tsx$/, "export const SAID_MS = 3000; export const UploadProgress = ({ state, children }) => { shows(state?.phase === 'fail' ? state.error : null); return children }"],
     [/PicturePick\.tsx$/, 'export const PicturePick = ({ id, onPick }) => { globalThis.picks[id] = onPick; return null }'],
-    [/crop-atoms\.ts$/, "export const cropPicture = async (file) => file; export const cropNamedPicture = async (file, _, { save }) => (await save(file, 'wave'), true)"],
+    [/crop-atoms\.ts$/, "export const cropPicture = async (file) => file; export const cropNamedPicture = async (file, _, { save }) => (await save(file, globalThis.cropped.name), true)"],
     [/shield\/group-crypto\.ts$/, "export const load = async () => null; export const flip = async (group) => { const answer = await fetch(`/api/groups/${group}/shield`, { method: 'POST' }); return answer.ok ? null : (await answer.json()).error }"],
     [/user-modal\/parts\.tsx$/, `export const Section = ${KIDS}; export const SECTION_TITLE = ''`],
     [/lazy-part\.tsx$/, 'import { lazy } from "react"; export const lazyPart = lazy'],
@@ -26,7 +26,7 @@ await setStage(
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
-  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|RefusalNotice|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|InvitesSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
+  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|RefusalNotice|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|InvitesSection|JoinRequests|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
 )
 
 const { flushSync } = await import('react-dom')
@@ -71,6 +71,7 @@ const no: Record<string, () => void> = {}
 const menus: Record<string, { key: string; onPick: () => void }[]> = {}
 const picks: Record<string, (file: File) => void> = {}
 const moves: Record<string, (name: string, to: number) => void> = {}
+const cropped = { name: 'wave' }
 const keys: { save?: { dirty: boolean; save: () => Promise<unknown> } } = {}
 const uploads: Upload[] = []
 const whats: (string | undefined)[] = []
@@ -93,7 +94,7 @@ class Upload {
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 1 })
   }
 }
-Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, moves, menus, keys, whats, history: { state: null } })
+Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, moves, cropped, menus, keys, whats, history: { state: null } })
 const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
 const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
 const make = document.createElement.bind(document) as unknown as (name: string) => Node
@@ -290,6 +291,9 @@ let room = roomOf('slop')
 let myName = 'ann'
 let timed = ['bob']
 let invited: string[] = []
+let revoked: string[] = []
+let asking: string[] = []
+let invitedUntil = 0
 let timedUntil = 0
 let owned: ReturnType<typeof groupOf>[] = []
 let cap = 2
@@ -306,7 +310,8 @@ stage.answer = (path) => {
   if (/^\/api\/groups\/\w+\/emotes$/.test(path)) return says(200, { emotes: [{ id: 'e1', name: 'first', by: 'ann' }], max: 50, manage: true })
   if (path.endsWith('/timeouts')) return says(200, { items: timed.map((name) => ({ name, avatar: null, until: timedUntil, reason: '', by: 'ann', member: true, created_at: 1 })), next_cursor: null, total: timed.length })
   if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
-  if (path.endsWith('/invites')) return says(200, invited.map((code) => ({ code, url: `/join/${code}`, uses: 0, max_uses: null, expires_at: null, auto_approve: true, made_by: 'ann', created_at: 1 })))
+  if (path.endsWith('/join-requests')) return says(200, asking.map((name) => ({ name, avatar: null, requested_at: 1, invite: null, kid: null, note: '', ip_banned: false, possible_alt: false })))
+  if (path.endsWith('/invites')) return says(200, [...invited, ...revoked].map((code) => ({ code, url: `/join/${code}`, uses: 0, max_uses: null, expires_at: code === 'first' ? invitedUntil : null, revoked: revoked.includes(code), auto_approve: true, made_by: 'ann', created_at: 1 })))
   if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
   if (/\/members\/\w+$/.test(path)) return says(200, (room.roster as { name: string }[]).find((one) => path.endsWith(`/${one.name}`)) ?? {})
@@ -343,6 +348,10 @@ beforeEach(() => {
   myName = 'ann'
   timed = ['bob']
   invited = []
+  revoked = []
+  asking = []
+  invitedUntil = Date.now() + 600_000
+  cropped.name = 'wave'
   timedUntil = Math.floor(Date.now() / 1000) + 3600
   store.set(auth.meAtom, 'ann')
 })
@@ -996,8 +1005,8 @@ for (const [what, words, own, ask, work] of OWN) {
   })
 }
 
-const withMembers = async () => {
-  room = { ...room, roster: [['ann', true, []], ['bob', true, [role('red')]], ['cat', true, []]].map(([name, owner, roles]) => ({ name, owner, roles, avatar: null })) as never }
+const withMembers = async (catOwns = true) => {
+  room = { ...room, roster: [['ann', true, []], ['bob', true, [role('red')]], ['cat', catOwns, []]].map(([name, owner, roles]) => ({ name, owner, roles, avatar: null })) as never }
   await inTab('members')
 }
 const pickIn = async (label: string, key: string) => {
@@ -1024,16 +1033,16 @@ const deletesRole = async (id: string) => {
   await press('role-delete')
   await yesTo('role-delete-confirm')
 }
-const PAIRS: [string, string, () => Promise<unknown>, () => Promise<unknown>, () => Promise<unknown>][] = [
-  ['adding a text channel', 'adding a voice channel', inChannels, () => press('manage-channel-add'), () => press('manage-voice-add')],
-  ['moving a text channel', 'moving a voice channel', withVoice, () => moved('#one', 'one'), () => moved('voice channel talk', 'talk')],
-  ['taking a role off a member', 'giving the member a role', withMembers, () => pressWith('aria-label', 'take red from bob'), () => pickIn('give bob a role', 'blue')],
-  ['removing an owner', 'removing another owner', withMembers, () => pressWith('aria-label', 'remove bob as owner'), () => pressWith('aria-label', 'remove cat as owner')],
-  ['revoking an invite', 'revoking another invite', withInvites, () => press('invite-revoke-first'), () => press('invite-revoke-second')],
-  ['deleting a role', 'deleting another role', inRoles, () => deletesRole('red'), () => deletesRole('blue')]
+const PAIRS: [string, string, () => Promise<unknown>, () => Promise<unknown>, () => Promise<unknown>, string, string][] = [
+  ['adding a text channel', 'adding a voice channel', inChannels, () => press('manage-channel-add'), () => press('manage-voice-add'), 'text channel not added', 'voice channel not added'],
+  ['moving a text channel', 'moving a voice channel', withVoice, () => moved('#one', 'one'), () => moved('voice channel talk', 'talk'), 'text channel order not saved', 'voice channel order not saved'],
+  ['taking a role off a member', 'giving the member a role', withMembers, () => pressWith('aria-label', 'take red from bob'), () => pickIn('give bob a role', 'blue'), 'red not taken off bob', 'blue not given to bob'],
+  ['removing an owner', 'removing another owner', withMembers, () => pressWith('aria-label', 'remove bob as owner'), () => pressWith('aria-label', 'remove cat as owner'), 'bob not removed as owner', 'cat not removed as owner'],
+  ['revoking an invite', 'revoking another invite', withInvites, () => press('invite-revoke-first'), () => press('invite-revoke-second'), 'invite first not revoked', 'invite second not revoked'],
+  ['deleting a role', 'deleting another role', inRoles, () => deletesRole('red'), () => deletesRole('blue'), 'role red not deleted', 'role blue not deleted']
 ]
-for (const [first, second, opens, one, two] of PAIRS)
-  for (const [what, other, [a, b]] of [[first, second, [one, two]], [second, first, [two, one]]] as const)
+for (const [first, second, opens, one, two, ofOne, ofTwo] of PAIRS)
+  for (const [what, other, [a, b], [ofA, ofB]] of [[first, second, [one, two], [ofOne, ofTwo]], [second, first, [two, one], [ofTwo, ofOne]]] as const)
     test(`settings: the error of ${what} stays beside the one of ${other}, and each ends at its own press`, async () => {
       const fails = async (work: () => Promise<unknown>, error: string) => {
         lost = [/^(POST|PUT|PATCH|DELETE) /, () => says(403, { error })]
@@ -1045,9 +1054,9 @@ for (const [first, second, opens, one, two] of PAIRS)
       await fails(a, 'broke')
       assert.equal(inManage(), 'broke')
       await fails(b, 'not allowed')
-      assert.equal(inManage(), 'broke; not allowed')
+      assert.equal(inManage(), `${ofA}: broke; ${ofB}: not allowed`)
       await fails(a, 'server error')
-      assert.equal(inManage(), 'not allowed; server error')
+      assert.equal(inManage(), `${ofB}: not allowed; ${ofA}: server error`)
       slow = /^(POST|PUT|PATCH|DELETE) /
       await b()
       await settle()
@@ -1067,8 +1076,306 @@ for (const first of ['setting a timeout', 'lifting it'] as const)
       await pass(600)
       lost = null
     }
-    assert.equal(inManage(), 'broke; not allowed')
+    const [ofFirst, ofOther] = first === 'lifting it' ? ['lifted', 'set'] : ['set', 'lifted']
+    assert.equal(inManage(), `timeout of bob not ${ofFirst}: broke; timeout of bob not ${ofOther}: not allowed`)
   })
+
+const toTab = async (tab: string) => {
+  await press(`manage-tab-${tab}`)
+  await pass(300)
+}
+const addsWord = (word: string) => async () => {
+  await toTab('automod')
+  type('automod-word', word)
+  await submit('automod-word')
+}
+const removesWord = async () => {
+  await toTab('automod')
+  await press('automod-remove-bad')
+  await yesTo('automod-remove-confirm')
+}
+const turnsSwitch = (id: string) => async () => {
+  await toTab('automod')
+  await press(id)
+}
+const uploadsEmote = (name: string) => async () => {
+  await toTab('emotes')
+  cropped.name = name
+  flushSync(() => propsAt('emote-file').onChange!({ target: { files: [picture()], value: '' } }))
+  await settle()
+}
+const opensEmote = async () => {
+  await toTab('emotes')
+  await pressWith('data-emote-id', 'e1')
+}
+const renamesEmote = async () => {
+  await opensEmote()
+  await press('emote-view-rename')
+  type('emote-rename-e1', 'second')
+  await submit('emote-rename-e1')
+}
+const deletesEmote = async () => {
+  await opensEmote()
+  await press('emote-view-delete')
+  await yesTo('emote-delete-confirm')
+}
+const failsWith = async (error: string) => {
+  if (uploads.length > 0) {
+    Object.assign(uploads.shift()!, { status: 400, responseText: JSON.stringify({ error }) }).onload!()
+    return pass(500)
+  }
+  refused = /./
+  refusal = { error }
+  waits.shift()!.go()
+  await pass(500)
+  refused = null
+  refusal = { error: 'broke' }
+}
+const onPhoneNow = (phone: boolean) => {
+  stage.phone = phone
+  flushSync(() => globalThis.dispatchEvent(new Event('resize')))
+}
+const LATE_OWN: [string, () => Promise<void>, string, () => Promise<void>, string][] = [
+  ['the filter mode and a word', turnsSwitch('automod-mode-block'), 'filter mode not saved', addsWord('worse'), 'filter word worse not added'],
+  ['a word taken off and a switch', removesWord, 'filter word bad not removed', turnsSwitch('automod-enabled'), 'filter not saved'],
+  ['two words', addsWord('worse'), 'filter word worse not added', addsWord('worst'), 'filter word worst not added'],
+  ['an emote and a word', uploadsEmote('wave'), 'emote wave not added', addsWord('worse'), 'filter word worse not added'],
+  ['two emotes', uploadsEmote('wave'), 'emote wave not added', uploadsEmote('smile'), 'emote smile not added'],
+  ['a new emote and a name', uploadsEmote('wave'), 'emote wave not added', renamesEmote, 'emote first not renamed'],
+  ['a new emote and a deleted one', uploadsEmote('wave'), 'emote wave not added', deletesEmote, 'emote first not deleted']
+]
+for (const [what, one, first, two, second] of LATE_OWN)
+  test(`settings: late errors of ${what} stand side by side, each with its name`, async () => {
+    await inTab('automod')
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await one()
+    await two()
+    await toTab('members')
+    await failsWith('broke')
+    assert.equal(inManage(), 'broke')
+    await failsWith('not allowed')
+    assert.deepEqual([inManage(), stage.shown], [`${first}: broke; ${second}: not allowed`, []])
+    await toTab('roles')
+    assert.equal(inManage(), '')
+  })
+
+for (const phone of [false, true])
+  test(`settings${phone ? ' on a phone' : ''}: two switches of the filter that fail late in one save are two errors`, async () => {
+    try {
+      await inTab('automod')
+      slow = /^(POST|PUT|PATCH|DELETE) /
+      await press('automod-mode-block')
+      await press('automod-enabled')
+      await toTab('members')
+      if (phone) onPhoneNow(true)
+      while (waits.length > 0) await failsWith('broke')
+      const both = 'filter mode not saved: broke; filter not saved: broke'
+      assert.deepEqual([phone ? '' : inManage(), stage.shown], phone ? ['', [`group-manage-error: ${both}`]] : [both, []])
+    } finally {
+      onPhoneNow(false)
+    }
+  })
+
+test('settings: two switches of the filter that fail after settings closed are told once', async () => {
+  await inTab('automod')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await press('automod-mode-block')
+  await press('automod-enabled')
+  await shut()
+  while (waits.length > 0) await failsWith('broke')
+  assert.deepEqual(stage.shown, ['group-action-error: not saved: broke'])
+})
+
+for (const [what, work, name] of [
+  ['word', addsWord('worse'), 'filter word worse not added'],
+  ['emote', uploadsEmote('wave'), 'emote wave not added']
+] as const)
+  test(`settings: a new late error of the same ${what} takes the place of its own, and the other one stays`, async () => {
+    await inTab('automod')
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await work()
+    await removesWord()
+    await toTab('members')
+    await work()
+    await toTab('members')
+    const [other] = waits.splice(waits.findIndex(({ ask }) => ask.startsWith('DELETE ')), 1)
+    await failsWith('broke')
+    const own = waits.splice(0)
+    waits.push(other!)
+    const sent = uploads.splice(0)
+    await failsWith('not allowed')
+    assert.equal(inManage(), `${name}: broke; filter word bad not removed: not allowed`)
+    waits.push(...own)
+    uploads.push(...sent)
+    await failsWith('server error')
+    assert.equal(inManage(), `filter word bad not removed: not allowed; ${name}: server error`)
+  })
+
+const leaves = (who: string) => () => {
+  room = { ...room, roster: (room.roster as unknown as { name: string }[]).filter(({ name }) => name !== who) as never }
+  heard({ what: 'left', who, members: 2 })
+}
+const unroled = (id: string) => () => {
+  room = { ...room, roles: room.roles.filter((one) => one.id !== id) }
+  heard({ what: 'unrole', id })
+}
+const kicks = (name: string) => () => pressWith('aria-label', `kick ${name}`)
+const ABOUT_GONE: [string, () => Promise<unknown>, () => Promise<unknown>, string, () => unknown, (() => unknown) | null][] = [
+  ['a kick', withMembers, kicks('cat'), 'the member leaves', leaves('cat'), leaves('bob')],
+  ['a ban', withMembers, () => pressWith('aria-label', 'ban cat'), 'the member leaves', leaves('cat'), leaves('bob')],
+  ['a timeout', withMembers, () => pickIn('time bob out', '600'), 'the member leaves', leaves('bob'), leaves('cat')],
+  ['an owner who stays owner', withMembers, () => pressWith('aria-label', 'remove bob as owner'), 'the member leaves', leaves('bob'), leaves('cat')],
+  ['a group handed on', () => withMembers(false), async () => (await press('transfer-owner-cat'), yesTo('transfer-owner-cat-confirm')), 'the member leaves', leaves('cat'), leaves('bob')],
+  ['a role taken off', withMembers, () => pressWith('aria-label', 'take red from bob'), 'the member leaves', leaves('bob'), leaves('cat')],
+  ['a role taken off', withMembers, () => pressWith('aria-label', 'take red from bob'), 'the role is deleted', unroled('red'), unroled('blue')],
+  ['a role given', withMembers, () => pickIn('give bob a role', 'blue'), 'the role is deleted', unroled('blue'), unroled('red')],
+  ['a role given', withMembers, () => pickIn('give bob a role', 'blue'), 'the member leaves', leaves('bob'), leaves('cat')],
+  ['a timeout lifted in its own list', withMembers, async () => (await toTab('timeouts'), await press('timeouts-lift-bob'), await toTab('members')), 'the member leaves', leaves('bob'), leaves('cat')],
+  ['a ban by name', withMembers, async () => (await toTab('bans'), type('ban-name', 'cat'), await submit('ban-name'), await toTab('members')), 'the member leaves', leaves('cat'), leaves('bob')],
+  ['a deleted role', inRoles, () => deletesRole('red'), 'another owner deletes it', unroled('red'), unroled('blue')],
+  ['a revoked invite', withInvites, () => press('invite-revoke-first'), 'it runs out', () => pass(3_600_000), null]
+]
+const refusesNext = async (work: () => Promise<unknown>, error: string) => {
+  lost = [/^(POST|PUT|PATCH|DELETE) /, () => says(403, { error })]
+  await work()
+  await pass(600)
+  lost = null
+}
+for (const [what, opens, work, how, goes, others] of ABOUT_GONE) {
+  test(`settings: the error of ${what} goes at once, with nothing told, when ${how}${others ? ', and stays for another one' : ''}`, async () => {
+    await opens()
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await work()
+    await failsWith('broke')
+    await others?.()
+    await settle()
+    assert.equal(inManage(), 'broke')
+    await goes()
+    await settle()
+    assert.deepEqual([inManage(), stage.shown], ['', []])
+  })
+
+  test(`settings: an error that comes after ${how} is not told for ${what}`, async () => {
+    await opens()
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await work()
+    await settle()
+    await goes()
+    await settle()
+    if (waits.length === 0) return assert.equal(what, 'a revoked invite')
+    await failsWith('broke')
+    assert.deepEqual([inManage(), stage.shown], ['', []])
+  })
+}
+
+test('settings: two presses without an answer side by side say what was tried, not that it failed', async () => {
+  await withMembers()
+  lost = [/^(POST|DELETE|GET) /, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]
+  await pickIn('give bob a role', 'blue')
+  await pass(30_000)
+  await kicks('cat')()
+  await pass(30_000)
+  lost = null
+  assert.match(inManage(), /^give role blue to bob: [^;]+; kick cat: [^;]+$/)
+})
+
+test('settings: of two errors only the one goes whose member leaves', async () => {
+  await withMembers()
+  await refusesNext(kicks('bob'), 'broke')
+  await refusesNext(kicks('cat'), 'not allowed')
+  assert.equal(inManage(), 'bob not kicked: broke; cat not kicked: not allowed')
+  await leaves('bob')()
+  await settle()
+  assert.equal(inManage(), 'not allowed')
+})
+
+test('settings on a phone: the notice closes when its member leaves, and stays while it tells of another one', async () => {
+  try {
+    await withMembers()
+    onPhoneNow(true)
+    await refusesNext(kicks('cat'), 'broke')
+    assert.deepEqual(stage.shown, ['group-manage-error: not kicked: broke'])
+    await leaves('bob')()
+    await pass(100)
+    assert.deepEqual(stage.shown, ['group-manage-error: not kicked: broke'])
+    await leaves('cat')()
+    await pass(100)
+    assert.deepEqual(stage.shown, [])
+  } finally {
+    onPhoneNow(false)
+  }
+})
+
+test('settings: the error of a member who is only further down a list read again stays', async () => {
+  await withMembers()
+  await refusesNext(kicks('cat'), 'broke')
+  const all = store.get(roomAtom)!
+  flushSync(() => store.set(roomAtom, { ...all, roster: all.roster!.slice(0, 1), roster_next: '1.0.ann' }))
+  await settle()
+  assert.equal(inManage(), 'broke')
+  flushSync(() => store.set(roomAtom, { ...all, roster: all.roster!.slice(0, 2), roster_next: '0.0.dan' }))
+  await settle()
+  assert.equal(inManage(), '')
+})
+
+test('settings: a refused revoke is not told when the list read again says the invite is revoked', async () => {
+  await withInvites()
+  slow = /^DELETE /
+  await press('invite-revoke-first')
+  await toTab('members')
+  invited = ['second']
+  revoked = ['first']
+  await toTab('invites')
+  await failsWith('broke')
+  assert.deepEqual([inManage(), stage.shown], ['', []])
+})
+
+const NO_ASK = 'no such request'
+const withAsks = async () => {
+  asking = ['juno', 'pell', 'wren']
+  room = { ...room, public: false }
+  await inTab('requests')
+}
+test('settings: a refused answer to an ask that is gone tells nothing, and one whose row stays names the person', async () => {
+  await withAsks()
+  await refusesNext(() => press('request-deny-juno'), NO_ASK)
+  assert.deepEqual([has('request-deny-juno'), inManage(), stage.shown], [false, '', []])
+  await refusesNext(() => press('request-approve-pell'), NO_ASK)
+  assert.deepEqual([has('request-deny-pell'), inManage(), stage.shown], [false, '', []])
+  await refusesNext(() => press('request-deny-wren'), 'server is down')
+  assert.deepEqual([has('request-deny-wren'), inManage()], [true, 'wren not denied: server is down'])
+  asking = []
+  heard({ what: 'join_handled', name: 'wren', approved: true })
+  await pass(2000)
+  assert.deepEqual([has('request-deny-wren'), inManage(), stage.shown], [false, '', []])
+})
+
+test('settings: two refused answers whose rows stay stand side by side, and each goes with its row', async () => {
+  await withAsks()
+  await refusesNext(() => press('request-deny-juno'), 'broke')
+  await refusesNext(() => press('request-approve-pell'), 'not allowed')
+  assert.equal(inManage(), 'juno not denied: broke; pell not approved: not allowed')
+  asking = ['pell', 'wren']
+  heard({ what: 'join_handled', name: 'juno', approved: true })
+  await pass(2000)
+  assert.equal(inManage(), 'pell not approved: not allowed')
+})
+
+test('settings on a phone: a refused answer to an ask that is gone is a notice, also once its row left', async () => {
+  try {
+    await withAsks()
+    onPhoneNow(true)
+    await refusesNext(() => press('request-deny-juno'), NO_ASK)
+    assert.deepEqual([has('request-deny-juno'), stage.shown], [false, [`group-manage-error: not denied: ${NO_ASK}`]])
+    closeNotice()
+    await pass(100)
+    assert.deepEqual(stage.shown, [])
+    await refusesNext(() => press('request-deny-wren'), 'server is down')
+    assert.deepEqual(stage.shown, ['group-manage-error: not denied: server is down'])
+  } finally {
+    onPhoneNow(false)
+  }
+})
 
 const UNANSWERED = OWN.filter(([, , , ask]) => ask && !/automod\$|words\$|keepers|shield/.test(ask.source))
 const givesUp = async (ask: RegExp) => {

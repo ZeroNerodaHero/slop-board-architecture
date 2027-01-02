@@ -82,7 +82,7 @@ function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: 
       } finally {
         setBusy(null);
       }
-    }, doing, ask.name);
+    }, doing, ask.name, undefined, { about: { ask: ask.name } });
   };
 
   return (

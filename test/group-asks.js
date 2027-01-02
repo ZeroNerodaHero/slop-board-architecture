@@ -295,30 +295,34 @@ const CASES = {
       same(it.at.loads - before, 2, 'loads after 40 asks at once');
     }
   ],
-  'an answer to an ask that is gone says so and takes the row away, and one that failed keeps it': [
+  'an answer to an ask that is gone takes the row away, says so only on a phone, and one that failed keeps it': [
     { public: false, asks: ['juno', 'pell', 'wren'] },
     async (it) => {
+      const phone = it.page.viewportSize().width < 768;
       const error = it.page.locator('#group-manage-error');
       const ok = it.page.locator('#group-manage-error-ok');
       const said = async (words) => {
         await error.getByText(words).waitFor();
         if (await ok.count()) await ok.tap();
       };
+      const leaves = async (name) => {
+        if (phone) await said('no such request');
+        await it.gone(`[data-request="${name}"]`);
+        await wait(600);
+        if (!phone) same(await error.innerText(), '', `the line once the row of ${name} is gone`);
+      };
       await it.press('#manage-tab-requests');
       await it.seen('[data-request="juno"]');
       it.at.asks = ['wren'];
       await wait(600);
       await it.press('#request-deny-juno');
-      await said('no such request');
-      await it.gone('[data-request="juno"]');
-      await wait(600);
+      await leaves('juno');
       await it.press('#request-approve-pell');
-      await said('no such request');
-      await it.gone('[data-request="pell"]');
+      await leaves('pell');
       it.at.refuse = true;
-      await wait(600);
       await it.press('#request-deny-wren');
       await said('server is down');
+      if (!phone) same(await error.innerText(), 'wren not denied: server is down', 'the line of a row that stays');
       same([await it.rows(), it.at.said], [['wren'], []], 'rows and answers');
     }
   ],

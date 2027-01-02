@@ -75,6 +75,7 @@ export const roomOwedAtom = atom((get) => {
   return !!chat && get(chat.owedAtom).size > 0;
 });
 export const roomInDoubtAtom = atom(false);
+export const revokedInvitesAtom = atom<ReadonlySet<string>>(new Set<string>());
 export const channelRenamesAtom = atom<{ server: string; renames: ChannelRename[] } | null>(null);
 
 export interface RoleColors {

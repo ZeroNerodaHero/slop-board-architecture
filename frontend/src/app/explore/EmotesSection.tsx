@@ -209,8 +209,8 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     return () => watch.disconnect();
   }, []);
 
-  async function act(emote: string, work: () => Promise<unknown>, doing: string, what: string, tries: string) {
-    const toldLate = late(doing, what);
+  async function act(emote: string, work: () => Promise<unknown>, doing: string, what: string, tries: string, named: string) {
+    const toldLate = late(doing, what, { press: `emote ${emote}`, named });
     setTold((now) => pressed(now, emote));
     try {
       await work();
@@ -238,7 +238,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     });
     const { picture, name } = chosen;
     if (!cut || !picture || !name) return;
-    const toldLate = late('added', 'emote');
+    const toldLate = late('added', 'emote', { press: `upload emote ${name}`, named: `emote ${name} not added` });
     const sent = await up.run(picture, (onProgress) =>
       api.uploadEmote(server, picture, name, onProgress).catch((err: unknown) => {
         const why = uploadError(err);
@@ -422,7 +422,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
               return;
             }
             setRenaming(null);
-            if (name !== viewed.name) void act(viewed.id, () => presses.renameEmote(server, viewed.id, name, viewed.name), 'saved', 'emote name', `rename emote ${viewed.name}`);
+            if (name !== viewed.name) void act(viewed.id, () => presses.renameEmote(server, viewed.id, name, viewed.name), 'saved', 'emote name', `rename emote ${viewed.name}`, `emote ${viewed.name} not renamed`);
           }}
           onDelete={() => setDeleting(viewed)}
           onClose={() => closeView(viewed.id)}
@@ -443,7 +443,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             setDeleting(null);
             setViewing(null);
             setRenaming(null);
-            void act(emote.id, () => presses.deleteEmote(server, emote.id, emote.name), 'deleted', 'emote', `delete emote ${emote.name}`);
+            void act(emote.id, () => presses.deleteEmote(server, emote.id, emote.name), 'deleted', 'emote', `delete emote ${emote.name}`, `emote ${emote.name} not deleted`);
           }}
           onNo={() => setDeleting(null)}
         />

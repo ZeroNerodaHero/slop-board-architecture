@@ -107,12 +107,13 @@ import {
   roomAtom,
   roomErrorAtom,
   roomGoneAtom,
+  revokedInvitesAtom,
   rosterMoreAtom,
   setChannelMuted,
   setPinned
 } from '@/infra/atoms/room-atoms';
 import { mayStillLand } from '@/infra/own-saves';
-import { type ChannelRename, channelAfter, seenOf } from '@/infra/room-changes';
+import { type ChannelRename, channelAfter, memberGone, seenOf } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
@@ -129,12 +130,14 @@ import { store } from '@/infra/store';
 import {
   closeTold,
   byChannel,
+  byPart,
   errorLead,
   errorText,
   isReadError,
   frontAtom,
   groupPageUp,
   inPlace,
+  invitesTold,
   keysOf,
   lineUnits,
   lineInSight,
@@ -2292,6 +2295,8 @@ const drawn = (said: readonly { key: string; text: string; parts: string; isRead
 
 const FORM_LINE = 'flow-root text-sm text-decrease before:invisible before:float-left before:-mr-[100%] before:w-full before:content-[attr(data-room)]';
 
+const LONGEST_WAIT_MS = 2 ** 31 - 1;
+
 function ManageDialog({
   server,
   channel,
@@ -2313,8 +2318,8 @@ function ManageDialog({
   const pressedBackdrop = useRef(false);
   const here = useWindowUp();
   const [told, setTold] = useState(NOTHING_TOLD);
-  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel));
-  if (left !== told) setTold(left);
+  const [clock, setClock] = useState(Date.now);
+  const revoked = useAtomValue(revokedInvitesAtom);
   const line = useRef<HTMLParagraphElement | null>(null);
   const formLine = useRef<HTMLParagraphElement | null>(null);
   const form = useRef<OpenForm | null>(null);
@@ -2334,6 +2339,9 @@ function ManageDialog({
   const asksTab = withBans ? 'bans' : 'requests';
   const answers = tabs.some((item) => item.id === asksTab);
   const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab, withBans);
+  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), ({ role, member, invite, ask }) =>
+    (role !== undefined && !room.roles.some(({ id }) => id === role)) || (member !== undefined && memberGone(room, member)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) || (ask !== undefined && !phone && asks.list?.some(({ name }) => name === ask) === false));
+  if (left !== told) setTold(left);
   const wasListed = useRef(listed);
   const phoneTabs = useMemo(
     () => MANAGE_TABS.filter((item) => item.shown(room)).map((item) => ({ ...item, group: PHONE_FIRST.has(item.id) ? 'group' : 'people' })),
@@ -2349,6 +2357,13 @@ function ManageDialog({
     setErrorTab(tab);
     setTold(leftPart);
   }
+
+  const ends = Math.min(...invitesTold(told).map(({ expires_at }) => expires_at ?? Infinity));
+  useEffect(() => {
+    if (ends === Infinity) return;
+    const over = setTimeout(() => setClock(Date.now()), Math.min(Math.max(ends - Date.now(), 0), LONGEST_WAIT_MS));
+    return () => clearTimeout(over);
+  }, [ends, clock]);
 
   const onCloseRef = useRef(onClose);
   useLayoutEffect(() => {
@@ -2409,7 +2424,7 @@ function ManageDialog({
   const units = lineUnits(shown);
   const isAlone = units.length === 1 && units[0]?.error === null && units[0].parts.length === 1;
   const lineSaid = units.flatMap(({ error, parts }, unit) =>
-    [...(error ? [{ ...saidOf(units.length > 1 || error.channel !== openForm?.key ? byChannel(error) : error), isRead: isReadError(shown, error) }] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
+    [...(error ? [{ ...saidOf(units.length > 1 || parts.length > 0 || error.about?.ask !== undefined ? byPart(error) : error.channel !== openForm?.key ? byChannel(error) : error), isRead: isReadError(shown, error) }] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
   );
   const formSaid = [shown.errorInForm?.error, shown.form?.unsaved].flatMap((one) => (one ? [saidOf(one, true)] : [])).map((said, i) => ({ ...said, parts: i > 0 ? ', ' : '' }));
   const hasFormText = formSaid.length > 0;
@@ -2435,10 +2450,11 @@ function ManageDialog({
   const inNotice = wordsOf(unsavedUp && withNames(unsavedUp, names), false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
-  const run: Run = async (work, doing = 'saved', what, afterClose, press = `${doing} ${what ?? ''}`) => {
+  const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, about } = {}) => {
     const same = sameAccount();
     const pressed = (pressCount.current += 1);
     const [own = press] = Object.keys(afterClose?.(new Error()).of ?? {});
+    const member = room.roster?.find(({ name }) => name === about?.member);
     setTold((now) => pressedBeside(now, form.current, own));
     try {
       await work();
@@ -2446,8 +2462,9 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, ...(channel && { channel, title, reason: whyAlone(err), mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
+        if (about?.invite) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
         setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
