@@ -1533,6 +1533,268 @@ test('settings: the late error of a renamed emote leaves when that emote is dele
   assert.deepEqual([inManage(), stage.shown], ['', []])
 })
 
+const ofAsk = (answer: (ask: string) => Response) => {
+  let last = ''
+  lost = [{ test: (ask: string) => /^\w+ \/api\/groups/.test((last = ask)) } as RegExp, () => answer(last)]
+}
+const notAllowed = () => says(403, { error: 'not allowed' })
+const deletesOne = async () => {
+  await toTab('channels')
+  await press('channel-open-one')
+  await press('channel-delete')
+  await yesTo('manage-channel-delete-one')
+}
+const savesOne = async () => {
+  await toTab('channels')
+  await press('channel-open-one')
+  await picksCooldown(30)()
+  await submit('channel-name')
+}
+const kicksIn = (name: string) => async () => {
+  await toTab('members')
+  await kicks(name)()
+}
+const fromCard = async () => {
+  flushSync(() => askMod({ kind: 'kick', name: 'wren' }))
+  await settle()
+  await yesTo('mod-kick')
+}
+const refusesKick = (ask: string): Response => (/^POST .*\/kick$/.test(ask) ? notAllowed() : noAnswerYet())
+const firstKickRefused = () => {
+  let kicks = 0
+  return (ask: string): Response => (/^POST .*\/kick$/.test(ask) && (kicks += 1) === 1 ? notAllowed() : noAnswerYet())
+}
+const TOGETHER: [string, (() => Promise<unknown>)[], (ask: string) => Response, string][] = [
+  ['a channel delete and a word without an answer', [deletesOne, addsWord('worse')], noAnswerYet, 'delete #one: no answer; add filter word worse: no answer'],
+  ['a channel delete and two words without an answer', [deletesOne, addsWord('worse'), addsWord('bald')], noAnswerYet, 'delete #one: no answer; add filter word worse: no answer; add filter word bald: no answer'],
+  ['a refused kick and a channel delete without an answer', [kicksIn('cat'), deletesOne], refusesKick, 'cat not kicked: not allowed; delete #one: no answer'],
+  ["a refused kick and the refused save of a channel's form", [kicksIn('cat'), savesOne], notAllowed, 'cat not kicked: not allowed; #one cooldown not saved: not allowed'],
+  ["the refused save of a channel's form and a refused kick", [savesOne, kicksIn('cat')], notAllowed, '#one cooldown not saved: not allowed; cat not kicked: not allowed'],
+  ['a refused kick, a word and a channel delete without an answer', [kicksIn('cat'), addsWord('worse'), deletesOne], refusesKick, 'cat not kicked: not allowed; add filter word worse: no answer; delete #one: no answer'],
+  ['a refused kick, a word without an answer and a kick from the member card', [kicksIn('cat'), addsWord('worse'), fromCard], firstKickRefused(), 'cat not kicked: not allowed; add filter word worse: no answer; kick wren: no answer'],
+  ['two words and a channel delete without an answer', [addsWord('worse'), addsWord('bald'), deletesOne], noAnswerYet, 'add filter word worse: no answer; add filter word bald: no answer; delete #one: no answer'],
+  ['two refused kicks', [kicksIn('cat'), kicksIn('bob')], notAllowed, 'cat not kicked: not allowed; bob not kicked: not allowed']
+]
+for (const [what, works, answers, told] of TOGETHER)
+  test(`settings: ${what} after settings closed are each named in one notice`, async () => {
+    await withMembers()
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await pressWith('aria-label', 'ban bob')
+    for (const work of works) if (work !== fromCard) await work()
+    await shut()
+    if (works.includes(fromCard)) await fromCard()
+    slow = null
+    ofAsk(() => says(403, { error: 'broke' }))
+    waits.shift()!.go()
+    await pass(1000)
+    assert.deepEqual(stage.shown, ['group-action-error: not banned: broke'])
+    ofAsk(answers)
+    while (waits.length > 0) {
+      waits.shift()!.go()
+      await pass(1500)
+    }
+    await pass(30_000)
+    lost = null
+    closeNotice()
+    await pass(500)
+    assert.deepEqual(stage.shown, [`group-action-error: ${told}`])
+    closeNotice()
+    await pass(500)
+    assert.deepEqual(stage.shown, [])
+  })
+
+const aboutWords = async () => {
+  await toTab('about')
+  type('group-about', 'words')
+  await submit('group-about')
+}
+const roleCooldown = async () => {
+  await toTab('roles')
+  await press('role-row-red')
+  await press('role-cooldown-15')
+  await submit('role-name')
+}
+const KEPT_APART: [string, (() => Promise<unknown>)[], [string, string?][]][] = [
+  ['the about and a kick', [aboutWords, kicksIn('cat')], [['not saved: broke', 'about'], ['not kicked: broke']]],
+  ['a kick and the about', [kicksIn('cat'), aboutWords], [['not kicked: broke'], ['not saved: broke', 'about']]],
+  ['a role and a kick', [roleCooldown, kicksIn('cat')], [['not saved: broke', 'role cooldown'], ['not kicked: broke']]],
+  ["the about, a kick and a channel's form", [aboutWords, kicksIn('cat'), savesOne], [['not saved: broke', 'about'], ['cat not kicked: broke; #one cooldown not saved: broke']]]
+]
+for (const [what, works, told] of KEPT_APART)
+  test(`settings: a field and a press refused after settings closed stay two notices: ${what}`, async () => {
+    await withMembers()
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    for (const work of works) await work()
+    await shut()
+    slow = null
+    ofAsk(() => says(403, { error: 'broke' }))
+    for (const { go } of waits.splice(0)) {
+      go()
+      await pass(60)
+    }
+    await pass(1000)
+    lost = null
+    for (const [words, heading] of told) {
+      assert.deepEqual([stage.shown, whats.at(-1)], [[`group-action-error: ${words}`], heading])
+      closeNotice()
+      await pass(500)
+    }
+    assert.deepEqual(stage.shown, [])
+  })
+
+for (const [what, work, tried, full] of [
+  ['a word taken off', removesWord, 'remove filter word', 'remove filter word bad'],
+  ['a role given', () => pickIn('give bob a role', 'blue'), 'give role blue', 'give role blue to bob']
+] as const)
+  test(`settings: ${what} without an answer, alone, has the full words in the notice and stays bare in the line`, async () => {
+    for (const where of ['out of sight', 'phone', 'closed'] as const) {
+      try {
+        room = roomOf('slop')
+        await withMembers()
+        slow = /^(POST|PUT|PATCH|DELETE) /
+        await work()
+        if (where !== 'closed') await toTab('bans')
+        scrolled = where === 'out of sight'
+        if (where === 'phone') onPhoneNow(true)
+        if (where === 'closed') await shut()
+        lost = [/^\w+ \/api\/groups/, noAnswerYet]
+        slow = null
+        waits.splice(0).forEach(({ go }) => go())
+        await pass(30_000)
+        lost = null
+        if (where === 'out of sight') assert.equal(inManage(), `${tried}: no answer`)
+        assert.deepEqual([stage.shown, notice.lead], [[`${{ 'out of sight': 'group-manage-notice', phone: 'group-manage-error', closed: 'group-action-error' }[where]}: ${tried}: no answer`], full], where)
+      } finally {
+        scrolled = false
+        onPhoneNow(false)
+      }
+      leave()
+    }
+  })
+
+test('settings: a word taken off without an answer has the full words in the notice of its own part too', async () => {
+  await inTab('automod')
+  lost = [/^\w+ \/api\/groups/, noAnswerYet]
+  await removesWord()
+  await pass(30_000)
+  lost = null
+  assert.deepEqual([stage.shown, notice.lead], [['automod-error-dialog: remove filter word: no answer'], 'remove filter word bad'])
+})
+
+test('settings: the late errors of a renamed and a deleted emote stand side by side', async () => {
+  await inTab('emotes')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await renamesEmote()
+  await toTab('members')
+  await deletesEmote()
+  await toTab('members')
+  await failsWith('broke')
+  await failsWith('not allowed')
+  slow = null
+  assert.match(inManage(), /^emote .+: broke; emote .+: not allowed$/)
+})
+
+test('settings: the late errors of a word added and removed stand side by side', async () => {
+  await inTab('automod')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await addsWord('worse')()
+  await toTab('members')
+  lost = [/^GET .*\/automod\/words/, () => says(200, { items: [{ word: 'worse', normalized: 'worse' }], next_cursor: null, total: 1 })]
+  await toTab('automod')
+  await press('automod-remove-worse')
+  await yesTo('automod-remove-confirm')
+  lost = null
+  await toTab('members')
+  await failsWith('broke')
+  await failsWith('not allowed')
+  slow = null
+  assert.equal(inManage(), 'filter word worse not added: broke; filter word worse not removed: not allowed')
+})
+
+test('settings: the late error of a deleted emote stays when that emote is renamed, and leaves when it is deleted again', async () => {
+  await inTab('emotes')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await deletesEmote()
+  await toTab('members')
+  await toTab('emotes')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  await renamesEmote()
+  waits.shift()!.go()
+  await pass(500)
+  assert.equal(inManage(), 'broke')
+  await deletesEmote()
+  assert.equal(inManage(), '')
+  slow = null
+})
+
+test('settings: a rename refused after the emote was deleted is not told', async () => {
+  await inTab('emotes')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await renamesEmote()
+  await toTab('members')
+  await deletesEmote()
+  await settle()
+  const [rename, deletes] = waits.splice(0)
+  lost = [/^GET .*\/emotes$/, () => says(200, { emotes: [], max: 50, manage: true })]
+  deletes!.go()
+  await pass(500)
+  lost = [/^PATCH /, () => says(403, { error: 'broke' })]
+  rename!.go()
+  await pass(500)
+  lost = null
+  slow = null
+  assert.deepEqual([inManage(), stage.shown], ['', []])
+})
+
+test('settings: the late error of a deleted emote leaves when the list shows that emote gone', async () => {
+  const other = { id: 'e2', name: 'other', by: 'ann' }
+  const list = (...emotes: object[]): [RegExp, () => Response] => [/^GET .*\/emotes$/, () => says(200, { emotes, max: 50, manage: true })]
+  lost = list({ id: 'e1', name: 'first', by: 'ann' }, other)
+  await inTab('emotes')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await deletesEmote()
+  await toTab('members')
+  await toTab('emotes')
+  await pass(300)
+  lost = null
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  await pressWith('data-emote-id', 'e2')
+  await press('emote-view-rename')
+  type('emote-rename-e2', 'second')
+  await submit('emote-rename-e2')
+  assert.equal(inManage(), 'broke')
+  lost = list({ ...other, name: 'second' })
+  waits.shift()!.go()
+  await pass(500)
+  lost = null
+  slow = null
+  assert.deepEqual([inManage(), stage.shown], ['', []])
+})
+
+test('settings: a picture or a banner the server breaks on says what was tried, and a refused one that it is not saved', async () => {
+  for (const [what, id] of [['picture', 'manage-icon-pick'], ['banner', 'manage-banner-pick']] as const)
+    for (const [status, error, told] of [[503, 'server is down', `save ${what}`], [400, 'too large', `${what} not saved`]] as const)
+      for (const closes of [false, true]) {
+        room = roomOf('slop')
+        await withMembers()
+        await toTab('about')
+        picks[id]!(picture())
+        await settle()
+        if (closes) await shut()
+        else await toTab('members')
+        Object.assign(uploads.shift()!, { status, responseText: JSON.stringify({ error }) }).onload!()
+        await pass(1000)
+        if (closes) assert.deepEqual(stage.shown, [`group-action-error: ${status === 503 ? told : 'not saved'}: ${error}`])
+        else {
+          await refusesNext(kicks('cat'), 'not allowed')
+          assert.equal(inManage(), `${told}: ${error}; cat not kicked: not allowed`)
+        }
+        leave()
+      }
+})
+
 test('settings: the notice of a refused answer whose line is out of sight names the person as the line does', async () => {
   await withAsks()
   scrolled = true

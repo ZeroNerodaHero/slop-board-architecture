@@ -180,7 +180,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, saidAs, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
+import { apartAs, inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
 import { askAgain } from '@/infra/ask-again';
 import { inTurn, pressedNow } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
@@ -2552,7 +2552,7 @@ function ManageDialog({
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
         setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
-      } else onUnsaved(afterClose ? afterClose(err) : saidAs(undone(doing, what, tried && !(err instanceof Unknown) ? new Unknown(tried, err) : err), said, whyAlone(err)));
+      } else onUnsaved(afterClose ? afterClose(err) : apartAs(undone(doing, what, tried && !(err instanceof Unknown) ? new Unknown(tried, err) : err), whyAlone(err), said));
     }
   };
 

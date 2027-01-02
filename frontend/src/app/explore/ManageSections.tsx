@@ -89,7 +89,7 @@ import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import { UNREACHED } from '@/infra/unreached';
-import { namedByChannel, type Part, partsText, type Press, type SavesEnd, fieldsOut, saveInTurn, savesOut, type Tell, type Titles, undone, type Unsaved, whyAlone, withoutPart } from '@/infra/unsaved';
+import { apartAs, namedByChannel, type Part, partsText, type Press, type SavesEnd, fieldsOut, saveInTurn, savesOut, type Tell, type Titles, undone, type Unsaved, whyAlone, withoutPart } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -5352,7 +5352,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const key = uid ?? channelTitle(name, item);
     const titleNow = () => channelTitle(called.here() ?? called.last(), item);
     const naming = (title: string, err: unknown) => (err instanceof Unknown ? new Unknown(`delete ${title}`, new Error(err.why)) : err);
-    const notDeleted = (err: unknown) => undone('deleted', key, naming(key, err), undefined, { [key]: titleNow() });
+    const notDeleted = (err: unknown) => apartAs(undone('deleted', key, naming(key, err), undefined, { [key]: titleNow() }), whyAlone(err));
     await run(async () => {
       await presses.deleteChannel(server, name, uid).catch((err: unknown) => {
         throw naming(titleNow(), err);

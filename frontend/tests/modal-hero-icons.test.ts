@@ -25,6 +25,13 @@ test('a notice picks its hero icon from its words', () => {
   assert.equal(pick('pick a name first'), undefined);
 });
 
+test('the icon of a notice with more failures follows the first of them', () => {
+  assert.equal(pick('not kicked', 'not allowed'), 'RiErrorWarningLine');
+  for (const later of ['worse', 'camera', 'mic']) assert.equal(pick('cat not kicked', `not allowed; add filter word ${later}: no answer`), 'RiErrorWarningLine', later);
+  assert.equal(pick('role blue not given to bob', 'not allowed; add filter word mic: no answer'), 'RiErrorWarningLine');
+  assert.equal(pick('camera not allowed', 'allow it in the browser'), 'RiCameraOffLine');
+});
+
 test('a press nobody can know the end of has the warning mark, whatever its name holds', () => {
   const sources = ['group-presses', 'room-atoms', 'chat-atoms', 'groups-atoms', 'shield-group-atoms'].map((file) => src(`infra/atoms/${file}.ts`)).join('\n');
   const tries = [...sources.matchAll(/\btries: (.+?)(?:\.trim\(\))?,(?=\n| send)/g)].flatMap(([, words = '']) => [...words.matchAll(/['`]([a-z][^'`]*)/g)].map(([, one = '']) => one));

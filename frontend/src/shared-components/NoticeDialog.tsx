@@ -15,7 +15,7 @@ interface NoticeDialogProps {
 }
 
 const NOTICE_ICONS: readonly [RegExp, RemixiconComponentType][] = [
-  [/^(\d+ changes|ask to join|join|leave|kick|ban|unban|time out|extend|lift|give|take|approve|deny|add|delete|save|remove|rename|make|revoke|transfer|cancel|mute|unmute|disconnect|pin|unpin|hide|favorite|unfavorite|upload)( .*)?: ./, RiErrorWarningLine],
+  [/^(.+ not (?!allowed)(\w+ed|set|given|taken)|\d+ changes|ask to join|join|leave|kick|ban|unban|time out|extend|lift|give|take|approve|deny|add|delete|save|remove|rename|make|revoke|transfer|cancel|mute|unmute|disconnect|pin|unpin|hide|favorite|unfavorite|upload)( .*)?: ./, RiErrorWarningLine],
   [/\b(mic|microphone)\b/, RiMicOffLine],
   [/\bcamera\b/, RiCameraOffLine],
   [/^not\b|^(join|leave) group\b|\b(did|does|do|could|would) not\b|\bcannot\b|\bcan't\b|\bfailed\b|\bblocked\b|\bbroke\b/, RiErrorWarningLine]
