@@ -212,10 +212,10 @@ export function GroupShareCard({
   );
 }
 
-export function sendGroupPicture(up: Upload, server: string, kind: 'icon' | 'banner', jpeg: Blob, onError?: (text: string) => void) {
+export function sendGroupPicture(up: Upload, server: string, kind: 'icon' | 'banner', jpeg: Blob, onError?: (text: string, cause: unknown) => void) {
   return up.run<unknown>(jpeg, (onProgress) =>
     (kind === 'icon' ? api.saveGroupIcon(server, jpeg, onProgress) : api.saveGroupBanner(server, jpeg, onProgress)).catch((err: unknown) => {
-      onError?.(uploadError(err));
+      onError?.(uploadError(err), err);
       throw err;
     })
   );

@@ -124,6 +124,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const hushed = told.plus?.hushed === true;
   const placeless = useRef(false);
   const reads = useRef({ asked: 0, shown: 0 });
+  const listed = useRef<GroupEmote[]>([]);
   const picks = useRef(0);
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
@@ -209,11 +210,21 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     return () => watch.disconnect();
   }, []);
 
+  function rowGone(emote: string) {
+    void run(null, undefined, undefined, undefined, { press: `saved ${emote}` });
+  }
+
+  useEffect(() => {
+    for (const { id } of listed.current) if (!emotes?.some((emote) => emote.id === id)) rowGone(id);
+    listed.current = emotes ?? [];
+  }, [emotes]);
+
   async function act(emote: string, work: () => Promise<unknown>, doing: string, what: string, tries: string, named: string) {
-    const toldLate = late(doing, what, { press: `emote ${emote}`, named });
+    const toldLate = late(doing, what, { press: `${doing} ${emote}`, named });
     setTold((now) => pressed(now, emote));
     try {
       await work();
+      if (doing === 'deleted') rowGone(emote);
       await Promise.all([load(), loadMyEmotes()]);
     } catch (err) {
       if (toldLate(err)) return;

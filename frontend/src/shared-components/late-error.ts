@@ -11,7 +11,6 @@ export interface Own {
   asks?: string;
   isTried?: boolean;
   isPress?: boolean;
-  part?: string;
   about?: Partial<Omit<About, 'member'>> & { member?: string };
 }
 

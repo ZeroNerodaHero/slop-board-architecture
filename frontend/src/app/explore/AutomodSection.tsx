@@ -159,7 +159,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     );
     return () => {
       live = false;
-      const toldLate = new Map(Object.entries(SWITCHES).map(([key, name]) => [key, late(undefined, 'filter', { press: name, thing: name, asks: `save ${name}`, part: name, isPress: false })]));
+      const toldLate = new Map(Object.entries(SWITCHES).map(([key, name]) => [key, late(undefined, 'filter', { press: name, thing: name, asks: `save ${name}`, isPress: false })]));
       mine.show = (_, why, failed, cause) => {
         if (why) for (const key of failed) toldLate.get(key)?.(why, cause);
       };
@@ -193,7 +193,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
       setFull(true);
       return;
     }
-    const toldLate = late('added', 'filter word', { press: `filter word ${word.toLowerCase()}`, thing: `filter word ${word}`, asks: `add filter word ${word}` });
+    const toldLate = late('added', 'filter word', { press: `add filter word ${word.toLowerCase()}`, thing: `filter word ${word}`, asks: `add filter word ${word}` });
     const same = sameAccount();
     sending.current = word;
     void inTurn(
@@ -230,7 +230,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   }
 
   async function remove(item: GroupBannedWord) {
-    const toldLate = late('removed', 'filter word', { press: `filter word ${item.normalized}`, thing: `filter word ${item.word}`, asks: `remove filter word ${item.word}` });
+    const toldLate = late('removed', 'filter word', { press: `remove filter word ${item.normalized}`, thing: `filter word ${item.word}`, asks: `remove filter word ${item.word}` });
     setBusy(true);
     try {
       await presses.removeWord(server, item.normalized);

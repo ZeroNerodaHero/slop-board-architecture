@@ -27,7 +27,7 @@ await setStage(
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
-  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|RefusalNotice|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|InvitesSection|JoinRequests|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
+  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|RefusalNotice|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|InvitesSection|JoinRequests|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card|VisibilityToggle|LabeledSwitch)\.tsx$/
 )
 
 const { flushSync } = await import('react-dom')
@@ -1346,6 +1346,184 @@ test('settings: the notice of a refused kick whose line is out of sight names th
   await refusesNext(() => pressWith('aria-label', 'kick cat'), 'not allowed')
   assert.deepEqual([stage.shown, notice.lead], [['group-manage-notice: not kicked: not allowed'], 'cat not kicked'])
   assert.equal(inManage(), 'add filter word worse: no answer; cat not kicked: not allowed')
+})
+
+const TOLD_AS: [string, () => Promise<unknown>, () => Promise<unknown>, string, string][] = [
+  ['a word taken off', async () => (await withMembers(), (slow = /^DELETE .*\/words/), await removesWord(), await toTab('members'), await refusesNext(kicks('cat'), 'not allowed')), async () => undefined, 'remove filter word bad', 'cat not kicked'],
+  ['a role given', async () => (await withMembers(), await refusesNext(kicks('cat'), 'not allowed')), () => pickIn('give bob a role', 'blue'), 'give role blue to bob', 'cat not kicked'],
+  ['a role taken off', async () => ((room = { ...room, holders: { red: ['bob'] } } as never), await withMembers(), await refusesNext(kicks('cat'), 'not allowed')), () => pressWith('aria-label', 'take red from bob'), 'take role red from bob', 'cat not kicked'],
+  ['the order of text channels', async () => (await inChannels(), await refusesNext(() => press('manage-channel-add'), 'not allowed')), () => moved('#one', 'one'), 'save text channel order', 'text channel not added'],
+  ['a revoked invite', async () => (await withInvites(), await refusesNext(() => press('invite-revoke-second'), 'not allowed')), () => press('invite-revoke-first'), 'revoke invite first', 'invite second not revoked']
+]
+for (const [what, opens, work, tried, beside] of TOLD_AS)
+  test(`settings: the notice of ${what} without an answer whose line is out of sight has the words of the line`, async () => {
+    await opens()
+    scrolled = true
+    lost = [/^(POST|PUT|PATCH|DELETE|GET) /, noAnswerYet]
+    await work()
+    waits.splice(0).forEach(({ go }) => go())
+    await pass(30_000)
+    lost = null
+    slow = null
+    assert.equal(inManage(), `${beside}: not allowed; ${tried}: no answer`)
+    assert.equal(stage.shown.length, 1)
+    assert.match(stage.shown[0]!, /^group-manage-notice: .+: no answer$/)
+    assert.equal(notice.lead, tried)
+  })
+
+const eachFails = (answers: (ask: string) => Response) => {
+  let last = ''
+  lost = [{ test: (ask: string) => /^(POST|PUT|PATCH|DELETE) /.test((last = ask)) } as RegExp, () => answers(last)]
+}
+const SAID_APART: [string, (() => Promise<unknown>)[], (ask: string) => Response, string][] = [
+  ['a switch and a word', [() => press('automod-mode-block'), addsWord('worse')], (ask) => (ask.includes('/words') ? noAnswerYet() : noLink()), 'save filter mode: could not reach the server; add filter word worse: no answer'],
+  ['two words', [addsWord('worse'), addsWord('bald')], () => noLink(), 'add filter word worse: could not reach the server; add filter word bald: could not reach the server'],
+  ['three words', [addsWord('worse'), addsWord('bald'), addsWord('worst')], () => noLink(), 'add filter word worse: could not reach the server; add filter word bald: could not reach the server; add filter word worst: could not reach the server'],
+  ['two switches and a word', [addsWord('worse'), () => press('automod-mode-block'), () => press('automod-enabled')], () => noLink(), 'add filter word worse: could not reach the server; save filter mode: could not reach the server; save filter: could not reach the server']
+]
+for (const [what, works, answers, told] of SAID_APART)
+  test(`settings: ${what} without an answer after settings closed are each named with their own reason`, async () => {
+    await inTab('automod')
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    for (const work of works) await work()
+    await shut()
+    eachFails(answers)
+    slow = null
+    if (what === 'a switch and a word') {
+      waits.splice(waits.findIndex(({ ask }) => !ask.includes('/words')), 1)[0]!.go()
+      await settle()
+    }
+    waits.splice(0).forEach(({ go }) => go())
+    await pass(3000)
+    lost = null
+    assert.deepEqual(stage.shown, [`group-action-error: ${told}`])
+  })
+
+for (const [what, id] of [['picture', 'manage-icon-pick'], ['banner', 'manage-banner-pick']] as const)
+  test(`settings: a group ${what} without an answer says what was tried, in the line and in the notice`, async () => {
+    const reason = 'could not reach the server'
+    for (const where of ['line', 'phone', 'closed'] as const) {
+      try {
+        room = roomOf('slop')
+        await withMembers()
+        await toTab('about')
+        picks[id]!(picture())
+        await settle()
+        if (where === 'closed') await shut()
+        else await toTab('members')
+        if (where === 'phone') onPhoneNow(true)
+        uploads.shift()!.onerror!()
+        await pass(1000)
+        if (where === 'line') {
+          assert.equal(inManage(), reason)
+          await refusesNext(kicks('cat'), 'not allowed')
+          assert.equal(inManage(), `save ${what}: ${reason}; cat not kicked: not allowed`)
+        } else assert.deepEqual(stage.shown, [`${where === 'phone' ? 'group-manage-error' : 'group-action-error'}: save ${what}: ${reason}`], where)
+      } finally {
+        onPhoneNow(false)
+      }
+      leave()
+    }
+  })
+
+for (const isUp of [false, true])
+  test(`settings: a refused kick and a word without an answer after settings closed share one notice${isUp ? ', also while another one is up' : ''}`, async () => {
+    await withMembers()
+    await toTab('automod')
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await addsWord('worse')()
+    await toTab('members')
+    await kicks('cat')()
+    if (isUp) await kicks('bob')()
+    await shut()
+    if (isUp) {
+      refused = /./
+      waits.pop()!.go()
+      await pass(1000)
+      refused = null
+      assert.deepEqual(stage.shown, ['group-action-error: not kicked: broke'])
+    }
+    eachFails((ask) => (ask.includes('/words') ? noAnswerYet() : says(403, { error: 'not allowed' })))
+    slow = null
+    waits.pop()!.go()
+    await pass(isUp ? 1000 : 100)
+    waits.pop()!.go()
+    await pass(3000)
+    lost = null
+    if (isUp) {
+      closeNotice()
+      await pass(500)
+    }
+    assert.deepEqual(stage.shown, ['group-action-error: cat not kicked: not allowed; add filter word worse: no answer'])
+  })
+
+test('settings: the error of the privacy switch leaves when make private is pressed', async () => {
+  store.set(shieldConfigAtom, { enabled: { groups: true }, allowed: true } as never)
+  store.set(shieldStateAtom, 'ready')
+  await inTab('about')
+  await refusesNext(() => press('room-private'), 'broke')
+  assert.equal(inManage(), 'broke')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await press('group-make-private')
+  await yesTo('group-shield-confirm')
+  assert.equal(inManage(), 'broke')
+  await yesTo('group-shield-keepers')
+  assert.equal(inManage(), '')
+  slow = null
+})
+
+test('settings: the late error of make private leaves when the privacy switch is pressed', async () => {
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await encrypt()
+  await toTab('members')
+  await toTab('about')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  await press('room-private')
+  assert.equal(inManage(), '')
+  slow = null
+})
+
+test('settings: the late error of an added word stays when that word is removed, and leaves when it is added again', async () => {
+  const adds = addsWord('worse')
+  await inTab('automod')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await adds()
+  await toTab('members')
+  lost = [/^GET .*\/automod\/words/, () => says(200, { items: [{ word: 'worse', normalized: 'worse' }], next_cursor: null, total: 1 })]
+  await toTab('automod')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  await press('automod-remove-worse')
+  await yesTo('automod-remove-confirm')
+  assert.equal(inManage(), 'broke')
+  waits.shift()!.go()
+  await pass(500)
+  assert.equal(inManage(), 'broke')
+  lost = null
+  await adds()
+  await settle()
+  assert.equal(inManage(), '')
+  slow = null
+})
+
+test('settings: the late error of a renamed emote leaves when that emote is deleted', async () => {
+  await inTab('emotes')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await renamesEmote()
+  await toTab('members')
+  await toTab('emotes')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  await deletesEmote()
+  await settle()
+  assert.equal(inManage(), 'broke')
+  lost = [/^GET .*\/emotes$/, () => says(200, { emotes: [], max: 50, manage: true })]
+  waits.shift()!.go()
+  await pass(500)
+  lost = null
+  slow = null
+  assert.deepEqual([inManage(), stage.shown], ['', []])
 })
 
 test('settings: the notice of a refused answer whose line is out of sight names the person as the line does', async () => {
