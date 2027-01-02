@@ -113,7 +113,10 @@ pub(crate) struct State {
 impl State {
     pub(crate) fn tick(&mut self, now: DateTime<Utc>, every_hours: u32) {
         if time(&self.next).is_some_and(|t| t <= now) {
-            self.due = std::mem::take(&mut self.next);
+            let missed = std::mem::take(&mut self.next);
+            if self.due.is_empty() {
+                self.due = missed;
+            }
         }
         self.next = stamp(slot_after(now, every_hours));
     }
@@ -139,6 +142,7 @@ impl State {
             "next_version": board.next_version,
             "changes": board.changes,
             "waiting": board.waiting,
+            "late_since": if cfg.is_some() { self.due.as_str() } else { "" },
             "last": { "at": self.last.at, "version": self.last.version, "kind": self.last.kind, "from": self.last.from },
         });
         if full {
@@ -307,6 +311,10 @@ mod tests {
         assert_eq!(s.due, "", "a train that left is not due again");
         s.tick(at("2027-01-01T15:00:00Z"), 2);
         assert_eq!((s.next.as_str(), s.due.as_str()), ("2027-01-01T16:00:00Z", "2027-01-01T10:00:00Z"), "hours of downtime are one train");
+        s.tick(at("2027-01-01T16:00:05Z"), 2);
+        assert_eq!((s.next.as_str(), s.due.as_str()), ("2027-01-01T18:00:00Z", "2027-01-01T10:00:00Z"), "late since the first hour it missed");
+        let cfg = Some(Cfg::default());
+        assert_eq!((s.view(cfg, at("2027-01-01T16:00:05Z"), false)["late_since"].as_str(), s.view(None, at("2027-01-01T16:00:05Z"), false)["late_since"].as_str()), (Some("2027-01-01T10:00:00Z"), Some("")));
     }
 
     fn look(floor: &str) -> Look<'_> {
