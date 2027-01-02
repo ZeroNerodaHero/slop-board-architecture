@@ -10,15 +10,17 @@ export interface Own {
   named?: string;
   asks?: string;
   isTried?: boolean;
+  isPress?: boolean;
   part?: string;
   about?: Partial<Omit<About, 'member'>> & { member?: string };
 }
 
-export type Run = (work: () => Promise<unknown>, doing?: string, what?: string, afterClose?: (err: unknown) => Unsaved, own?: Own) => Promise<void>;
+export type Run = (work: (() => Promise<unknown>) | null, doing?: string, what?: string, afterClose?: (err: unknown) => Unsaved, own?: Own) => Promise<void>;
 
 export function useLateError(run: Run) {
   const here = useWindowUp();
   return (doing?: string, what?: string, own?: Own) => {
+    if (here.current && own?.isPress !== false) void run(null, doing, what, undefined, own);
     const same = sameAccount();
     return (err: unknown, cause = err): boolean => {
       if (err instanceof Overtaken || !same()) return true;

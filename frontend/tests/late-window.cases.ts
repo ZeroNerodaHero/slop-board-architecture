@@ -1228,9 +1228,124 @@ test("settings: lifting a member's timeout in two parts of settings is one press
   await toTab('members')
   await failsWith('broke')
   assert.equal(inManage(), 'broke')
-  slow = null
-  await refusesNext(() => pressWith('aria-label', "lift bob's timeout"), 'not allowed')
+  await pressWith('aria-label', "lift bob's timeout")
+  await settle()
+  assert.equal(inManage(), '')
+  await failsWith('not allowed')
   assert.equal(inManage(), 'not allowed')
+  slow = null
+})
+
+test("settings: a member's timeout lifted in members and again in timeouts tells only the newest", async () => {
+  await withMembers()
+  heard({ what: 'timeout', who: 'bob', until: timedUntil })
+  await settle()
+  slow = /^DELETE /
+  await pressWith('aria-label', "lift bob's timeout")
+  await toTab('timeouts')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  await press('timeouts-lift-bob')
+  await settle()
+  assert.equal(inManage(), '')
+  await failsWith('not allowed')
+  assert.deepEqual([inManage(), stage.shown], ['', ['timeouts-error-dialog: lift timeout bob: not allowed']])
+  slow = null
+})
+
+for (const same of [true, false])
+  test(`settings: a refused delete of a role and a refused cooldown of ${same ? 'that role are parted by a comma' : 'another role by a semicolon'}`, async () => {
+    await inRoles()
+    await refusesNext(() => deletesRole('red'), 'broke')
+    if (!same) {
+      await press('role-cancel')
+      await press('role-row-blue')
+    }
+    await press('role-cooldown-15')
+    await refusesNext(() => submit('role-name'), 'not allowed')
+    assert.equal(inManage(), `role red not deleted: broke${same ? ',' : ';'} role cooldown not saved: not allowed`)
+  })
+
+test('settings: the late error of an added word leaves when it is added again in its own part', async () => {
+  const adds = addsWord('worse')
+  await inTab('automod')
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await adds()
+  await toTab('members')
+  await toTab('automod')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  await adds()
+  await settle()
+  assert.equal(inManage(), '')
+  slow = null
+})
+
+const unanswered = async (fails: () => Response) => {
+  lost = [/^(POST|PUT|PATCH|DELETE) /, fails]
+  if (uploads.length > 0) uploads.shift()!.onerror!()
+  waits.splice(0).forEach(({ go }) => go())
+  await pass(30_000)
+  lost = null
+  slow = null
+}
+const noAnswerYet = (): Response => {
+  throw new DOMException('The operation timed out.', 'TimeoutError')
+}
+const TRIED_AFTER: [string, (() => Promise<void>)[], () => Response, string][] = [
+  ['two switches of the filter', [() => press('automod-mode-block'), () => press('automod-enabled')], () => noLink(), 'save filter mode: could not reach the server; save filter: could not reach the server'],
+  ['a switch of the filter', [() => press('automod-mode-block')], () => noLink(), 'save filter mode: could not reach the server'],
+  ['an added word', [addsWord('worse')], noAnswerYet, 'add filter word worse: no answer']
+]
+for (const [what, works, fails, told] of TRIED_AFTER)
+  test(`settings: ${what} without an answer after settings closed says what was tried`, async () => {
+    await inTab('automod')
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    for (const work of works) await work()
+    await shut()
+    await unanswered(fails)
+    assert.deepEqual(stage.shown, [`group-action-error: ${told}`])
+  })
+
+for (const [what, work, tried] of UNKNOWN_OWN)
+  test(`settings on a phone: ${what} without an answer says what was tried`, async () => {
+    try {
+      await withMembers()
+      slow = /^(POST|PUT|PATCH|DELETE) /
+      await work()
+      await toTab('members')
+      onPhoneNow(true)
+      await unanswered(noAnswerYet)
+      assert.deepEqual(stage.shown, [`group-manage-error: ${tried}: ${what === 'an added word' ? 'no answer' : 'could not reach the server'}`])
+    } finally {
+      onPhoneNow(false)
+    }
+  })
+
+test('settings: the notice of a word without an answer whose line is out of sight says what was tried', async () => {
+  await withMembers()
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await addsWord('worse')()
+  await toTab('members')
+  slow = null
+  await refusesNext(() => pressWith('aria-label', 'kick cat'), 'not allowed')
+  scrolled = true
+  await unanswered(noAnswerYet)
+  assert.deepEqual(stage.shown, ['group-manage-notice: add filter word worse: no answer'])
+  assert.equal(inManage(), 'cat not kicked: not allowed; add filter word worse: no answer')
+})
+
+test('settings: the notice of a refused kick whose line is out of sight names the member while another error stands', async () => {
+  await withMembers()
+  slow = /^(POST|PUT|PATCH|DELETE) /
+  await addsWord('worse')()
+  await toTab('members')
+  await unanswered(noAnswerYet)
+  assert.deepEqual([inManage(), stage.shown], ['no answer', []])
+  scrolled = true
+  await refusesNext(() => pressWith('aria-label', 'kick cat'), 'not allowed')
+  assert.deepEqual([stage.shown, notice.lead], [['group-manage-notice: not kicked: not allowed'], 'cat not kicked'])
+  assert.equal(inManage(), 'add filter word worse: no answer; cat not kicked: not allowed')
 })
 
 test('settings: the notice of a refused answer whose line is out of sight names the person as the line does', async () => {

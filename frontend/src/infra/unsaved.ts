@@ -11,6 +11,7 @@ export interface Unsaved {
   alone: boolean;
   undone?: Undone[];
   of?: Titles;
+  role?: string;
   named?: string[];
   over?: true;
   page?: true;
@@ -159,6 +160,7 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
     alone: false,
     ...(undone.length > 0 && { undone }),
     ...(of && { of }),
+    ...(now.role !== undefined && now.role === next.role && { role: now.role }),
     ...(named && { named }),
     ...merged,
     ...((next.late ?? now.late) && { late: next.late ?? now.late }),
@@ -317,7 +319,7 @@ export function undone(doing: string, what: string | undefined, err: unknown, as
 export const ofPart = (unsaved: Unsaved, part: string | undefined): Unsaved => (part === undefined ? unsaved : { ...unsaved, undone: unsaved.undone?.map((one) => ({ ...one, part })) });
 
 function partsApart(presses: Undone[], whys: string[]): string | null {
-  const texts = presses.map(({ doing, part, tries, why = whys.join(', ') }) => part && !tries && `${part} not ${doing}: ${why}`);
+  const texts = presses.map(({ doing, part, tries, why = whys.join(', ') }) => part && `${tries ?? `${part} not ${doing}`}: ${why}`);
   const apart = together(texts.flatMap((text) => text || []), []);
   return apart.length > 1 && texts.every(Boolean) ? apart.join('; ') : null;
 }

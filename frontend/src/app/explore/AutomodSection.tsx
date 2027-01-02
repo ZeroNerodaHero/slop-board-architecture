@@ -159,7 +159,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     );
     return () => {
       live = false;
-      const toldLate = new Map(Object.entries(SWITCHES).map(([key, name]) => [key, late(undefined, 'filter', { press: name, thing: name, asks: `save ${name}`, part: name })]));
+      const toldLate = new Map(Object.entries(SWITCHES).map(([key, name]) => [key, late(undefined, 'filter', { press: name, thing: name, asks: `save ${name}`, part: name, isPress: false })]));
       mine.show = (_, why, failed, cause) => {
         if (why) for (const key of failed) toldLate.get(key)?.(why, cause);
       };
