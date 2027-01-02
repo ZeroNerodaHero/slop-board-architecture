@@ -2267,7 +2267,7 @@ function hiddenSince(draft: ChannelDraft, room: GroupRoom, item: Channel): Chann
   }
   if (item.hidden) return draft.picked?.seers && !draft.opened && !draft.closed ? { ...draft, closed: true, hidSince: true, offOver: true } : draft;
   const kept = keptIds(room, item);
-  if (draft.offOver && draft.hidSince && kept.length > 0 && kept.every((id) => isOwnStored(draft, room, id))) return withoutSeers(draft, room, item);
+  if (draft.offOver && draft.hidSince && !isTakeOffOut(channelLine(room.name, draft)) && kept.length > 0 && kept.every((id) => isOwnStored(draft, room, id))) return withoutSeers(draft, room, item);
   return draft.hidSince && draft.tried.seers.length === 0 && kept.length === 0 ? { ...draft, closed: false, hidSince: false, hid: true } : draft;
 }
 
@@ -2831,20 +2831,26 @@ const isChangedByOthers = (line: string): boolean => changedByOthers.has(line);
 
 const lastPressed = (line: string): number => Math.max(0, storedParts.get(line)?.seers?.n ?? 0, ...allHeld(line, true).map(({ n }) => n));
 
+const isTakeOffOut = (line: string): boolean => allHeld<ChannelDraft>(line, true).some(({ held }) => held.picked?.seers === true && seersPicked(held) === 'everyone');
+
 function notesHide(line: string, isHidden: boolean) {
   const seen = watched.get(line);
   if (!seen || seen.isHidden === isHidden) return;
   seen.isHidden = isHidden;
-  const takesOff = ({ held }: { held: ChannelDraft }) => held.picked?.seers === true && held.roles.length === 0;
-  if (isHidden && !allHeld<ChannelDraft>(line, true).some(takesOff)) changedByOthers.set(line, lastPressed(line));
+  if (isHidden && !isTakeOffOut(line)) changedByOthers.set(line, lastPressed(line));
 }
 
-function notesTheirs(line: string, now: string[]) {
+function notesTheirs(line: string, now: string[], roles: GroupRole[]) {
   const seen = watched.get(line);
   if (!seen) return;
   const own = ownStored.get(line);
   const out = allHeld<ChannelDraft>(line, true).flatMap(({ held }) => (held.picked?.seers ? held.roles.filter((id) => !held.was.roles.includes(id)) : []));
-  for (const id of seen.kept.filter((one) => !now.includes(one))) {
+  const gone = seen.kept.filter((one) => !now.includes(one));
+  const stored = storedParts.get(line)?.seers?.press;
+  const takesOff = (held: ChannelDraft, id: string) => held.picked?.seers === true && !held.roles.includes(id);
+  const isHers = (id: string) => allHeld<ChannelDraft>(line, true).some(({ held }) => takesOff(held, id)) || (stored !== undefined && stored.was.roles.includes(id) && takesOff(stored, id));
+  if (gone.some((id) => roles.some((role) => role.id === id) && !isHers(id))) changedByOthers.set(line, lastPressed(line));
+  for (const id of gone) {
     seen.theirs.delete(id);
     if (own?.has(id)) seen.over.add(id);
   }
@@ -3192,7 +3198,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       for (const item of live.channels) {
         const key = channelLine(server, { uid: item.uid, from: item.name });
         for (const { line, sight } of lost) if (sight && line === key) follows(sight, live, item);
-        notesTheirs(key, keptIds(live, item));
+        notesTheirs(key, keptIds(live, item), live.roles);
       }
     };
     followsAll();
