@@ -2769,6 +2769,52 @@ const elsewhere = async (change: ByOther) => {
   await pass(300)
 }
 const lit = (...ids: string[]) => ids.map((id) => propsAt(`channel-${id}`)['aria-pressed'] as unknown as boolean)
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+  for (const then of ['saves as it stands', 'presses everyone'])
+    test(`settings: the role another owner gives while a deleted one she took off is asked about lights and ends the question, and she ${then}, saved by ${by}`, async () => {
+      room = { ...room, roles: [...room.roles, role('yellow')] }
+      byOther({ roles: ['blue'] })
+      await openOne()
+      await elsewhere({ roles: ['yellow'] })
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-role-yellow')
+      room = { ...room, roles: room.roles.filter((one) => one.id !== 'yellow') }
+      byOther({ roles: [], hidden: true })
+      storing = true
+      await save()
+      await pass(1000)
+      assert.equal(inWindow(), 'channel visibility not saved: pick everyone or a role')
+      await elsewhere({ roles: ['blue'], hidden: false })
+      assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), inWindow(), keys.save!.dirty], [[false, false, true], '', false])
+      parts.length = 0
+      if (then === 'presses everyone') {
+        await press('channel-seers-everyone')
+        assert.equal(keys.save!.dirty, true)
+      }
+      await save()
+      await pass(1000)
+      assert.deepEqual([keptNow(), isHiddenNow(), inWindow(), has('channel-name')], [then === 'presses everyone' ? [] : ['blue'], false, '', by === 'the keys'])
+    })
+
+  test(`settings: a role taken off that leaves the channel hidden, as another owner took the other one off unheard, keeps the form open with nothing lit and no line, and the next save asks, saved by ${by}`, async () => {
+    byOther({ roles: ['red', 'blue'] })
+    await openOne()
+    byOther({ roles: ['red'] })
+    await press('channel-role-red')
+    storing = true
+    await save()
+    await pass(1000)
+    await elsewhere({})
+    assert.deepEqual([keptNow(), isHiddenNow(), keys.save?.dirty], [[], true, true])
+    assert.deepEqual([has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [[false, false, false], ''])
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [[], true, 'channel visibility not saved: pick everyone or a role'])
+  })
+}
 const MINE: [() => unknown, string][] = [
   [() => type('channel-name', 'solo'), 'one "solo"'],
   [() => press('channel-cooldown-15'), 'one/cooldown 15'],
