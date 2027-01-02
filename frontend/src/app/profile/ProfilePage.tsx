@@ -272,7 +272,7 @@ function Body({ name, tab = false, seen = true, onDraft }: { name: string; tab?:
       }
     >
       <div className="max-md:px-4 max-md:pb-8 max-md:has-[[data-fills]]:pb-0">
-        <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4 md:w-[calc(80%+3rem)] md:px-6')}>
+        <div id="profile-page" className={cn('mx-auto flex w-full flex-col gap-4 md:w-4/5', editing && 'overflow-x-clip max-md:-mx-4 max-md:w-auto max-md:px-4 md:box-content md:px-6')}>
           {waiting && mobile && <PhoneProfileLoading known={me !== undefined} />}
           {waiting && !mobile && (
             <div aria-busy="true" className="flex flex-col gap-2">
