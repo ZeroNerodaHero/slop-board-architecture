@@ -381,6 +381,27 @@ test('replies stay apart from the own lines, in feed order', () => {
   assert.equal(replyNumber(0x23), '0x23')
 })
 
+for (const [name, one, two] of [
+  ['http', 'https://example.com', 'HTTP://b.example'],
+  ['www', 'www.example.com', 'WWW.b.example']
+] as const) {
+  test(`an opening post keeps the words in brackets before a ${name} address and leaves the address out`, () => {
+    const body = bodyFor(`[one](${one}/x_(y))'s and [two](${two}).\n[go](${one}/Go_(game))`, [])
+    assert.deepEqual(body.own, ["[one]'s and [two].", '[go]'])
+  })
+
+  test(`a reply keeps the words in brackets before a ${name} address and leaves the address out`, () => {
+    const { replies } = bodyFor('lan party', [replyPost(1, `see [more](${two}/x) now`), replyPost(2, `[one](${one}/x_(y))'s and [go](${one}/Go_(game))`)])
+    assert.deepEqual(replies.map((reply) => reply.text), ['see [more] now', "[one]'s and [go]"])
+  })
+}
+
+test('a www address outside brackets stays in an opening post and a reply', () => {
+  const body = bodyFor('see www.example.com/a now', [replyPost(1, 'or www.b.example/x here')])
+  assert.deepEqual(body.own, ['see www.example.com/a now'])
+  assert.deepEqual(body.replies.map((reply) => reply.text), ['or www.b.example/x here'])
+})
+
 test('a greentext reply loses its > and is marked green', () => {
   const texts = ['> zero sleep', '>one\n>two', '>>12 >quoted', '>> old habit', '> they said\nbut no']
   const { replies } = bodyFor('lan party', texts.map((words, i) => replyPost(i + 1, words)))

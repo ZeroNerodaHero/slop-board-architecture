@@ -373,7 +373,7 @@ export function plainSnippet(text: string, max: number): string {
 }
 
 const URLS = /(?:https?:\/\/|www\.)\S+/gi
-const BRACKETED_URLS = /\]\(https?:\/\/[^\s()]*(?:\([^\s()]*\)[^\s()]*)*(?:\)|\(\S*)?/gi
+const BRACKETED_URLS = /\]\((?:https?:\/\/|www\.)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*(?:\)|\(\S*)?/gi
 
 export function dropBracketedUrls(text: string): string {
   return text.replace(BRACKETED_URLS, ']')
