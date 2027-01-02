@@ -116,7 +116,9 @@ const waiting = async ({ page }) => {
   const [busy, off] = await page.locator('#about-done').evaluate((el) => [el.getAttribute('aria-busy'), el.disabled]);
   expect(busy === 'true' && off, `publish can be pressed again: busy ${busy}, off ${off}`);
 };
-const showsNew = async ({ page }) => {
+const showsNew = async ({ page, phone }) => {
+  if (phone) await page.goto(`${BASE}/profile/billy`);
+  await page.locator('#profile-billy').waitFor();
   const words = (await page.locator('#profile-billy').innerText()).split('words').length - 1;
   expect(words === 1, `the page from before is shown: ${words} texts, not 1`);
 };

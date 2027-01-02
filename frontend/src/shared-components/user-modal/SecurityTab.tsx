@@ -22,7 +22,8 @@ import {
 } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { addShieldPasskey, shieldBusyAtom, shieldErrorAtom } from '@/infra/atoms/shield-atoms';
-import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST, shieldPasskeysOnAtom } from '@/infra/atoms/shield-state';
+import { logoutCheck, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST, shieldPasskeysOnAtom } from '@/infra/atoms/shield-state';
+import { toastAtom } from '@/infra/atoms/toast-atom';
 import { PASSKEY_WORDS } from '@/infra/shield/passkey';
 import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
 import { store } from '@/infra/store';
@@ -293,7 +294,7 @@ function LoggedIn({ me }: { me: string }) {
                   }
                   if (w === 'toast') {
                     closeUserModal();
-                    store.set(logoutToastAtom, PASSKEY_TOAST);
+                    store.set(toastAtom, PASSKEY_TOAST);
                   }
                   return logout().then((left) => left && identityChanged());
                 })

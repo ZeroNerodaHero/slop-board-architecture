@@ -105,17 +105,20 @@ async function open(browser, engine, shape, waiting) {
   at.see = () =>
     page.evaluate(() => {
       const there = (what) => Boolean(document.querySelector(what));
-      return { editor: there('#about-canvas'), pencil: there('#about-edit'), block: there('#about-block-modal'), menu: there('[role=menu]') };
+      return { editor: there('#about-canvas'), pencil: there('#about-edit'), home: there('#home-pages'), block: there('#about-block-modal'), menu: there('[role=menu]') };
     });
+  at.arrive = async () => {
+    await page.goto(`${BASE}/profile/${NAME}`);
+    await page.locator('#about-edit:not([disabled])').waitFor();
+    await page.waitForLoadState('networkidle');
+    await wait(600);
+  };
   at.editor = async () => {
     await at.press(await at.spot('#about-edit'));
     await page.locator('#about-done').waitFor();
     await wait(1200);
   };
-  await page.goto(`${BASE}/profile/${NAME}`);
-  await page.locator('#about-edit:not([disabled])').waitFor();
-  await page.waitForLoadState('networkidle');
-  await wait(600);
+  await at.arrive();
   return at;
 }
 
@@ -134,7 +137,7 @@ const staysShut = async (at, publishes) => {
   const seen = await settled(at);
   expect(at.api.publishes === publishes, `${at.api.publishes} publishes, not ${publishes}`);
   expect(!seen.block, 'the editor and a block are open again');
-  expect(!seen.editor && seen.pencil, 'the editor is open again');
+  expect(!seen.editor && (at.shape === 'phone' ? seen.home : seen.pencil), 'the editor is open again');
 };
 const publishes = async (at) => {
   await at.press(await at.spot('#about-done'));
@@ -153,6 +156,7 @@ const CASES = [
       await at.editor();
       await at.twice('#about-done', gap);
       await staysShut(at, 0);
+      if (at.shape === 'phone') await at.arrive();
       await at.editor();
     }],
     [`publish pressed twice, ${gap} ms`, ALL, true, async (at) => {

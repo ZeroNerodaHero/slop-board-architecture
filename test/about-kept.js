@@ -1741,6 +1741,7 @@ const shutsBlock = (typed) => async (at) => {
   answer();
   if (!typed) {
     await closed(page);
+    if (at.phone) return page.locator('#home-pages').waitFor();
     return until(async () => (await focusAt(page)) === 'about-edit', 'the focus on edit about');
   }
   await freed(page);
@@ -1835,6 +1836,7 @@ const comesBack = (leave, press) => async (at) => {
   await leave(page);
   answer();
   await closed(page);
+  if (at.phone) return page.locator('#home-pages').waitFor();
   await until(async () => (await focusAt(page)) === 'about-edit', 'the focus on edit about');
 };
 const holds = async (page, key, ms) => {
@@ -2319,7 +2321,6 @@ const CASES = {
   'a block opened and closed unchanged before a publish lands closes the editor': shutsBlock(''),
   ...Object.fromEntries(Object.entries(HANDS).map(([name, hand]) => [`${name} when a publish lands: the editor stays`, Object.assign(handIn(hand), { views: ['computer'] })])),
   'a sentence typed on a phone turned while a publish lands is whole': Object.assign(turnsThrough, { views: ['phone'] }),
-  'a publish that lands leaves the focus on the link back': Object.assign(restsElsewhere('#phone-back'), { views: ['phone'] }),
   'a publish that lands leaves the focus on the bell': Object.assign(restsElsewhere('#notifications'), { views: ['computer'] }),
   'enter on the bell right after a publish lands opens it': Object.assign(bellRings, { views: ['computer'] }),
   'a publish pressed by key brings the focus to edit about': comesBack(() => undefined, byKey),

@@ -12,7 +12,7 @@ export const STACK_IDS = [
   'attach',
   'media-menu',
   'shield-unlock',
-  'shield-toast',
+  'toast',
   'about-block',
   'about-preview',
   'shield-optin',

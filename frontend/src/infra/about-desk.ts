@@ -11,6 +11,7 @@ import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onAccountLeft, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
+import { onPhone } from '@/infra/mobile';
 import { pageOf } from '@/infra/own-reads';
 import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
@@ -20,6 +21,8 @@ export const unsentAtom = atom<Unsent | null>(null);
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
+export type DeskPress = { phone: boolean; published: boolean };
+
 export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void; writing?: () => boolean; unfinished?: (press: Unfinished) => void; closed?: (live: AboutPage | null, left: boolean) => void; busy?: () => boolean };
 export type Unfinished = { login: string; moved: boolean };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
@@ -259,6 +262,7 @@ export class AboutDesk {
   private pressedIn = 0;
   private went = false;
   private goes = false;
+  private phone = false;
   private left = false;
   private nthPress = 0;
   private givenAtPress = 0;
@@ -634,6 +638,7 @@ export class AboutDesk {
     this.failure = null;
     this.endPress();
     this.goes = goes;
+    this.phone = onPhone();
     this.nthPress = ++presses;
     this.givenAtPress = given = Math.max(given, this.edited.nth);
     if (goes) {
@@ -671,6 +676,10 @@ export class AboutDesk {
       this.watch.closed?.(live, waits);
     } else if (live && this.goes) this.isLive(live);
     else if (live) holdLive(this.name, live);
+  }
+
+  lastPress(): DeskPress {
+    return { phone: this.phone, published: this.goes };
   }
 
   private staysOpen(): boolean {

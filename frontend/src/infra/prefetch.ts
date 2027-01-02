@@ -36,6 +36,14 @@ function isHere(route: PrefetchRoute): boolean {
   return here !== null && here.kind === route.kind && here.name === route.name;
 }
 
+let bringPageOf: (path: string) => Promise<unknown> = () => Promise.resolve();
+
+export function onBringPage(bring: (path: string) => Promise<unknown>): void {
+  bringPageOf = bring;
+}
+
+export const bringPage = (path: string): Promise<unknown> => bringPageOf(path);
+
 export function prefetchRoute(path: string): void {
   const route = prefetchRouteOf(path);
   if (!route || isHere(route)) return;

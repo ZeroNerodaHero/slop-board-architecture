@@ -21,6 +21,7 @@
     { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 125, "webkit": 180 }, "variant": "part 2 of 3", "env": { "PART": "2/3" } },
     { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 125, "webkit": 180 }, "variant": "part 3 of 3", "env": { "PART": "3/3" } },
     { "script": "about-close-box", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 165, "webkit": 180 } },
+    { "script": "about-done-leaves", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 40, "webkit": 45 } },
     { "script": "about-double-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 85, "webkit": 100 } },
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 290, "webkit": 170 } },
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium"], "seconds": 15, "variant": "late fonts", "env": { "ONLY": "fonts that arrive late" } },

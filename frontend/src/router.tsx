@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { type ComponentType, Suspense, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { type Location, Navigate, Outlet, createBrowserRouter, redirect, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
+import { type Location, Navigate, Outlet, createBrowserRouter, matchRoutes, redirect, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
@@ -15,7 +15,8 @@ import { closeNotifications, notificationsOpenAtom } from '@/infra/atoms/notific
 import { closeProfilePopup, profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
 import { channelRenamesAtom } from '@/infra/atoms/room-atoms';
 import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
-import { closeShieldSetup, closeUnlockSheet, logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
+import { closeShieldSetup, closeUnlockSheet, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
+import { toastAtom } from '@/infra/atoms/toast-atom';
 import { closeUserModal, userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { keyIn, pathIn, slugIn } from '@/infra/group-slug-map';
@@ -24,7 +25,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { onBackOnline, pageBusy, pageShown, pageWaits, retryPages, stepsBackTo, subscribePages, trackHeldPages } from '@/infra/lazy-load';
 import { cleanName } from '@/infra/names';
 import { openAtPost, threadAtPost } from '@/infra/post-link';
-import { loadHomePage, loadNewsWindow, loadServerPage } from '@/infra/prefetch';
+import { loadHomePage, loadNewsWindow, loadServerPage, onBringPage } from '@/infra/prefetch';
 import { pressOnce } from '@/infra/press-once';
 import { leaveTrails, trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
@@ -62,7 +63,7 @@ const VoicePip = lazyPart(() => import('@/app/explore/VoicePip').then((m) => ({ 
 const CallRing = lazyPart(() => import('@/shared-components/CallRing').then((m) => ({ default: m.CallRing })), 'quiet');
 const ShieldUnlockSheet = lazyPart(() => import('@/shared-components/shield/ShieldUnlockSheet').then((m) => ({ default: m.ShieldUnlockSheet })), closeUnlockSheet);
 const ShieldSetupModal = lazyPart(() => import('@/shared-components/shield/ShieldSetupModal').then((m) => ({ default: m.ShieldSetupModal })), closeShieldSetup);
-const ShieldToast = lazyPart(() => import('@/shared-components/shield/ShieldToast').then((m) => ({ default: m.ShieldToast })), 'quiet');
+const Toast = lazyPart(() => import('@/shared-components/Toast').then((m) => ({ default: m.Toast })), 'quiet');
 const StrandedNotice = lazyPart(() => import('@/app/board/stranded-notice').then((m) => ({ default: m.StrandedNotice })), 'quiet');
 const CropDialog = lazyPart(() => import('@/shared-components/CropDialog').then((m) => ({ default: m.CropDialog })), dropCrop);
 
@@ -164,7 +165,6 @@ function VoicePipWhenUsed() {
 
 function ShieldUnlockWhenUsed() {
   const open = useAtomValue(unlockSheetAtom);
-  const toast = useAtomValue(logoutToastAtom);
   const setup = useAtomValue(shieldSetupAtom);
   return (
     <>
@@ -174,10 +174,16 @@ function ShieldUnlockWhenUsed() {
       <WhenUsed on={setup !== null}>
         <ShieldSetupModal />
       </WhenUsed>
-      <WhenUsed on={!!toast}>
-        <ShieldToast />
-      </WhenUsed>
     </>
+  );
+}
+
+function ToastWhenUsed() {
+  const text = useAtomValue(toastAtom);
+  return (
+    <WhenUsed on={text !== ''}>
+      <Toast />
+    </WhenUsed>
   );
 }
 
@@ -265,6 +271,7 @@ function Shell() {
         <VoicePipWhenUsed />
         <CallRingWhenUsed />
         <ShieldUnlockWhenUsed />
+        <ToastWhenUsed />
         <IpBannedDialog />
         <VpnDialog />
         <ProfileNotices />
@@ -407,6 +414,16 @@ router.subscribe((state) => {
   if (state.location.key !== arrival.location.key) arrival = state;
 });
 
+const viewsProfile = (path: string, search: string) => path === '/' && new URLSearchParams(search).get('view') === 'profile';
+
+const partsOf = (matches: readonly { route: { handle?: unknown } }[]) => matches.flatMap(({ route }) => (route.handle as (() => Promise<unknown>) | undefined)?.() ?? []);
+
 export function loadFirstParts(): void {
-  for (const { route } of router.state.matches) (route.handle as (() => Promise<unknown>) | undefined)?.().catch(() => undefined);
+  for (const part of partsOf(router.state.matches)) part.catch(() => undefined);
 }
+
+onBringPage((path) => {
+  const { pathname, search } = new URL(path, window.location.origin);
+  const tab = viewsProfile(pathname, search) ? import('@/app/home/phone-profile-tab').then((m) => m.bringProfileTab()) : null;
+  return Promise.all([tab, ...partsOf(matchRoutes(router.routes, pathname) ?? [])]);
+});

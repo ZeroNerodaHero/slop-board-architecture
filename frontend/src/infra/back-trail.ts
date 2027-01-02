@@ -43,6 +43,7 @@ export function trailFor(prev: Location | null, next: Location, action: Action, 
   if (!prev || action === 'POP' || (boardOfThread(next.pathname) === null && !isProfile(next.pathname))) return null;
   const before = known(prev.key);
   if (action === 'REPLACE') return before ?? null;
+  if (isProfile(next.pathname) && next.pathname === prev.pathname) return before ? { ...before, depth: before.depth + (onSheet ? 2 : 1) } : null;
   if (boardOfThread(prev.pathname) !== null && !isProfile(next.pathname)) return before ? { ...before, depth: before.depth + (onSheet ? 2 : 1) } : null;
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
@@ -131,6 +132,7 @@ export function useBackTarget(): { to: string; label: string; onClick?: (e: Mous
 export interface PhoneBack {
   to: string;
   label: string;
+  steps?: number;
   replace?: boolean;
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
 }
@@ -185,6 +187,7 @@ export function usePhoneBack(): PhoneBack {
   return {
     to: trail.origin,
     label: phoneBackLabel(trail.origin),
+    steps: trail.depth,
     onClick: (e) => {
       if (!plainClick(e)) return;
       e.preventDefault();

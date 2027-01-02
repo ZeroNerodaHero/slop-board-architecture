@@ -159,9 +159,19 @@ const opened = async (at, name = NAME) => {
   await at.quiet();
 };
 
+const TAB = '[role=tab]:has-text("profile")';
+const onTab = async (at) => {
+  await at.page.goto(`${BASE}/`);
+  await at.page.locator('#home-tab-0').waitFor();
+  await at.press(TAB);
+  await at.pencil('#home-profile-edit');
+  await at.quiet();
+};
+
 const CASES = {
   'the page to the editor and back, twice': async (at) => {
     await opened(at);
+    if (at.phone) return [await at.turn('pencil to editor', () => at.press('#about-edit'), 'editor')];
     const all = [];
     for (const nth of ['first', 'second']) {
       all.push(await at.turn(`${nth} time, pencil to editor`, () => at.press('#about-edit'), 'editor'));
@@ -171,17 +181,12 @@ const CASES = {
   },
   'the profile tab to the editor and back, twice': async (at) => {
     if (!at.phone) return null;
-    await at.page.goto(`${BASE}/`);
-    await at.page.locator('#home-tab-0').waitFor();
+    await onTab(at);
     const all = [];
-    const tab = '[role=tab]:has-text("profile")';
-    await at.press(tab);
-    await at.pencil('#home-profile-edit');
-    await at.quiet();
-    for (const nth of ['first', 'second']) {
+    for (const [nth, way] of [['first', '#phone-back'], ['second', '#about-done']]) {
       all.push(await at.turn(`${nth} time, tab to editor`, () => at.press('#home-profile-edit'), 'editor'));
       expect(new URL(at.page.url()).pathname.endsWith(`/${NAME}`), `the editor is at ${at.page.url()}`);
-      all.push(await at.turn(`${nth} time, back to the tab`, () => at.press('#phone-back'), 'profile'));
+      all.push(await at.turn(`${nth} time, back to the tab`, () => at.press(way), 'profile'));
       expect(new URL(at.page.url()).pathname === '/', `back is at ${at.page.url()}`);
       await at.pencil('#home-profile-edit');
       await at.quiet();
@@ -189,15 +194,16 @@ const CASES = {
     return all;
   },
   'a change that is published is on the page at once': async (at) => {
-    await opened(at);
-    await at.press('#about-edit');
+    const pencil = at.phone ? '#home-profile-edit' : '#about-edit';
+    await (at.phone ? onTab(at) : opened(at));
+    await at.press(pencil);
     await at.page.locator('#about-done').waitFor();
     await wait(700);
     await drop(at);
     const back = await at.turn('publish to page', () => at.press('#about-done'), 'profile');
     expect(at.api.live.blocks.length === PAGE.length - 1, 'the change is not published');
     expect(back.after.filter((f) => f.profile).every((f) => !f.words.includes(LAST)), 'the old page shows after the publish');
-    const again = await at.turn('to the editor after a publish', () => at.press('#about-edit'), 'editor');
+    const again = await at.turn('to the editor after a publish', () => at.press(pencil), 'editor');
     expect(again.after.every((f) => !f.words.includes(LAST)), 'the editor opens with the old page');
     return [back, again];
   },
@@ -237,6 +243,7 @@ const CASES = {
     const there = await at.turn('pencil to editor, scrolled', () => at.press('#about-edit'), 'editor');
     const stays = (now, where) => expect(Math.abs(now.top - before.top) <= 1, `${before.words} was at ${before.top}, ${where} at ${now.top}`);
     stays(await topOf(grid, before.words), 'in the editor');
+    if (at.phone) return [there];
     const back = await at.turn('done to page, scrolled', () => at.press('#about-done'), 'profile');
     stays(await topOf(page, before.words), 'back on the page');
     return [there, back];

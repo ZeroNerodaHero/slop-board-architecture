@@ -4570,7 +4570,8 @@
       "how": [
         "It shows the whole page small enough to fit, and a button zooms in. On empty squares two fingers scroll the page.",
         "Blocks have their tools at the bottom, and preview and discard are in the \"more\" menu.",
-        "Turning the phone keeps the block you have open.", "It works on an older iPhone with Safari 16 too."
+        "\"done\" and \"publish\" take you back to the page you came from, not to your own profile. After a publish it says \"published\" there.",
+        "Turning the phone keeps the block you have open. It works on an older iPhone with Safari 16 too."
       ],
       "also": [
         "mobile editor",
