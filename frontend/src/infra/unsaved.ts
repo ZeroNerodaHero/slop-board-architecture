@@ -58,6 +58,7 @@ export interface Part {
   isLate?: true;
   mayLand?: () => boolean;
   whyLate?: (why: string) => string;
+  reasonOf?: (err: unknown) => string;
   answers?: string;
   stored: () => boolean;
   untold?: (n: number) => void;
@@ -100,6 +101,8 @@ const books = new Map<string, Book>();
 
 onAccountLeft(leaveLines);
 onLeaving(linesEnded);
+
+const reasonIn = ({ reasonOf = messageOf }: Part, err: unknown): string => reasonOf(err);
 
 const isOwed = ({ owed = true }: Part): boolean => owed;
 
@@ -413,12 +416,12 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
         if (!refusedForSure(err)) book.known.delete(field);
         const one = book.owed.get(field);
         if (one && one.whyOf !== n) letGo(one);
-        if (one) Object.assign(one, { why: messageOf(err), whyOf: n });
+        if (one) Object.assign(one, { why: reasonIn(one, err), whyOf: n });
       }
     },
     keeps: (field, err, asked) => {
       const one = book.owed.get(field);
-      if (one && (one.why === null || one.why === asked)) one.why = messageOf(err);
+      if (one && (one.why === null || one.why === asked)) one.why = reasonIn(one, err);
     },
     unsent: (field, why) => {
       const one = book.owed.get(field);
