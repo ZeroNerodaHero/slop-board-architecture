@@ -270,8 +270,8 @@ function Shell() {
         <StrandedNoticeWhenUsed />
         <VoicePipWhenUsed />
         <CallRingWhenUsed />
-        <ShieldUnlockWhenUsed />
         <ToastWhenUsed />
+        <ShieldUnlockWhenUsed />
         <IpBannedDialog />
         <VpnDialog />
         <ProfileNotices />

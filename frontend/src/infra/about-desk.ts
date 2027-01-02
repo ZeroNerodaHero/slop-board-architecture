@@ -21,7 +21,7 @@ export const unsentAtom = atom<Unsent | null>(null);
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
-export type DeskPress = { phone: boolean; published: boolean };
+export type DeskPress = { phone: boolean; live: boolean };
 
 export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void; writing?: () => boolean; unfinished?: (press: Unfinished) => void; closed?: (live: AboutPage | null, left: boolean) => void; busy?: () => boolean };
 export type Unfinished = { login: string; moved: boolean };
@@ -679,7 +679,7 @@ export class AboutDesk {
   }
 
   lastPress(): DeskPress {
-    return { phone: this.phone, published: this.goes };
+    return { phone: this.phone, live: this.goes };
   }
 
   private staysOpen(): boolean {

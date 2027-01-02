@@ -43,7 +43,7 @@ export function useDoneLeaves(back: PhoneBack, ahead: boolean, shut: () => void)
       window.clearTimeout(late.current);
       if (!press) return;
       guardLanding();
-      if (press.published) store.set(toastAtom, 'published');
+      if (press.live) store.set(toastAtom, 'published');
     },
     []
   );
