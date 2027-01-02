@@ -88,8 +88,8 @@ impl Watch {
             return Step::Replacing { why, ready, pending };
         }
         if let Some(since) = self.bad_since.take() {
+            self.unlisted = beta.listed.is_some() || self.waits_for_list(now);
             self.trouble.push((since, now));
-            self.unlisted = beta.listed.is_some();
         }
         self.weigh(restarted, now);
         self.saw(beta);
@@ -721,6 +721,23 @@ mod tests {
         assert_eq!(train(&w, 3000), None, "the containers left the lists");
         w.step(&healthy("v902"), at(3010));
         assert_eq!(train(&w, 3010).as_deref(), Some("v902"), "twenty minutes at most");
+    }
+
+    #[test]
+    fn a_second_trouble_with_no_list_known_keeps_the_wait_of_the_first() {
+        for (again, waits) in [(1900, true), (3100, false)] {
+            let mut w = long_clock(30);
+            w.step(&down(), at(1800));
+            w.step(&Beta { listed: Some(at(1795)), ..healthy("v902") }, at(1810));
+            for t in (1820..again).step_by(10) {
+                w.step(&healthy("v902"), at(t));
+            }
+            w.step(&down(), at(again));
+            for t in (again + 10..=again + 60).step_by(10) {
+                w.step(&healthy("v902"), at(t));
+            }
+            assert_eq!(train(&w, again + 60).is_none(), waits, "again at {again}s");
+        }
     }
 
     #[test]
