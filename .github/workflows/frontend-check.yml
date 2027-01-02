@@ -16,6 +16,7 @@ on:
       - 'desktop/src-tauri/tauri.conf.json'
       - 'scripts/word-guard.mjs'
       - 'test/ci/check-paths.test.mjs'
+      - 'test/ci/frontend-parts.test.mjs'
       - '.github/workflows/frontend-check.yml'
   push:
     branches: [main]
@@ -29,9 +30,13 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  parts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     defaults:
       run:
         working-directory: frontend
@@ -47,14 +52,28 @@ jobs:
       - run: npm ci --ignore-scripts
 
       - name: Lint
+        if: matrix.part == 1
         run: npm run lint
 
-      - run: npx tsc --noEmit
-
-      - run: node --test --experimental-strip-types tests/shield-vectors.test.ts tests/shield-envelope.test.ts
+      - if: matrix.part == 1
+        run: npx tsc --noEmit
 
       - run: npm test
+        env:
+          TEST_PART: ${{ matrix.part }}/${{ strategy.job-total }}
 
       - name: every file the tests read starts this check
-        if: success() || failure()
+        if: (success() || failure()) && matrix.part == 1
         run: node ../test/ci/check-paths.test.mjs frontend-check
+
+      - name: the parts are the whole list
+        if: (success() || failure()) && matrix.part == 1
+        run: node --test ../test/ci/frontend-parts.test.mjs
+
+  test:
+    needs: parts
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test '${{ needs.parts.result }}' = success
