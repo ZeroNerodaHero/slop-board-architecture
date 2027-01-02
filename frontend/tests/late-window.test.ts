@@ -18149,14 +18149,18 @@ const leftWhileWaiting = async ({ start = {}, news, meanwhile, stored, gap }: Le
   await pass(300)
 }
 const LEFT_LINE = 'channel visibility not saved: changed somewhere else'
+const beforeTheRead = (...ids: string[]) => async () => {
+  assert.ok(waits.some(({ ask }) => GROUP_READ.test(ask)), 'the group is not read yet')
+  await pressing(...ids)()
+}
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
   for (const [what, order, shown, sent] of [
     ['her role pressed off while its save is out', { meanwhile: pressing('role-red'), stored: { roles: ['blue'] } }, [false, false, true, false], []],
     ['her role pressed off while its save is out, in a channel kept to another role', { start: { roles: ['blue'] }, meanwhile: pressing('role-red'), stored: { roles: ['blue', 'green'] } }, [false, false, true, true], []],
     ['a second role picked while the save is out', { meanwhile: pressing('role-green'), stored: { roles: ['blue'] } }, [false, false, true, true], [{ add: ['green'], remove: [] }]],
     ['a second role picked while the save is out and the change is heard', { news: { roles: ['blue'] }, meanwhile: pressing('role-green'), stored: { roles: ['blue'] } }, [false, false, true, true], [{ add: ['green'], remove: [] }]],
-    ['a role pressed on and off before the group is read', { stored: { roles: ['blue'] }, gap: pressing('role-red', 'role-red') }, [false, false, true, false], []],
-    ['a role picked again before the group is read, where another one was swapped', { start: { roles: ['green'] }, stored: { roles: ['blue'] }, gap: pressing('role-red') }, [false, true, true, false], [{ add: ['red'], remove: [] }]]
+    ['a role pressed on and off before the group is read', { stored: { roles: ['blue'] }, gap: beforeTheRead('role-red', 'role-red') }, [false, false, true, false], []],
+    ['a role picked again before the group is read, where another one was swapped', { start: { roles: ['green'] }, stored: { roles: ['blue'] }, gap: beforeTheRead('role-red') }, [false, true, true, false], [{ add: ['red'], remove: [] }]]
   ] as [string, LeftWaiting, boolean[], unknown[]][])
     test(`settings: a role that waited and was changed somewhere else leaves the form on what is stored beside her picks: ${what}, saved by ${by}`, async () => {
       await leftWhileWaiting(order)
@@ -18166,60 +18170,81 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       type('channel-name', 'solo')
       await save()
       await pass(600)
-      assert.deepEqual([parts, puts.at(-1), rolePuts().length, inWindow()], [sent, 'one "solo"', sent.length, ''])
+      assert.deepEqual([parts, puts.at(-1), puts.length, rolePuts().length, inWindow()], [sent, 'one "solo"', sent.length + 1, sent.length, ''])
       assert.equal(has('channel-name'), by === 'the keys')
     })
 
-test('settings: a role stored by a second save follows another owner when the group is read late', async () => {
-  storing = true
-  await leftWhileWaiting({
-    stored: { roles: ['blue'] },
-    gap: async () => {
-      const read = waits.splice(0)
-      await press('channel-role-red')
-      await press('channel-cooldown-30')
-      slow = COOLDOWN_PUT
-      await saveKey()
-      await pass(300)
-      byOther({ roles: ['blue'] })
-      const cooldown = waits.splice(0)
-      await goAll(read)
-      byOther({ cooldown: 30 })
-      slow = null
-      await goAll(cooldown)
+for (const ends of ['a save of that channel', 'the roles tab is opened'])
+  test(`settings: the line of a role that waited and was changed somewhere else stands at the top after cancel until ${ends}`, async () => {
+    await leftWhileWaiting({ meanwhile: pressing('role-red'), stored: { roles: ['blue'] } })
+    assert.deepEqual([litAll(), inWindow()], [[false, false, true, false], LEFT_LINE])
+    await press('channel-cancel')
+    await pass(1000)
+    assert.deepEqual([has('channel-name'), inWindow()], [false, '#one visibility not saved: changed somewhere else'])
+    if (ends === 'a save of that channel') {
+      await press('channel-open-one')
+      assert.deepEqual([litAll(), /changed somewhere else$/.test(inWindow())], [[false, false, true, false], true])
+      await nameAndSave('solo')
+    } else {
+      await press('manage-tab-roles')
+      await press('manage-tab-channels')
     }
+    await pass(600)
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, '', []])
   })
-  assert.deepEqual([litAll(), inWindow(), keys.save!.dirty], [[false, false, true, false], '', false])
-  puts.length = 0
-  type('channel-name', 'solo')
-  await saveKey()
-  await pass(300)
-  assert.deepEqual([puts, has('channel-name')], [['one "solo"'], true])
-})
 
-test('settings: a cooldown stored by a second save follows another owner while the name beside it is out', async () => {
-  const read = await overtakenBy('channel-cooldown-30', { cooldown: 60 }, COOLDOWN_PUT)
-  const held = waits.splice(0)
-  await press('channel-cooldown-30')
-  type('channel-name', 'news')
-  slow = PUT_ONE
-  await saveKey()
-  await pass(300)
-  const name = waits.splice(0)
-  assert.deepEqual([name.length, puts], [1, ['one/cooldown 30']])
-  byOther({ cooldown: 60 })
-  waits.push(...held)
-  await read()
-  assert.deepEqual([lit('cooldown-0', 'cooldown-15', 'cooldown-30', 'cooldown-60'), inWindow()], [[false, false, false, true], ''])
-  puts.length = 0
-  await goAll(name)
-  keptAs('news')
-  byOther({ cooldown: 60 })
-  await press('channel-role-red')
-  await saveKey()
-  await pass(300)
-  assert.deepEqual([puts.filter((put) => put.includes('cooldown')), lit('cooldown-30', 'cooldown-60')], [[], [false, true]])
-})
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  test(`settings: a role stored by a second save follows another owner when the group is read late, a name saved by ${by} after it`, async () => {
+    storing = true
+    await leftWhileWaiting({
+      stored: { roles: ['blue'] },
+      gap: async () => {
+        const read = waits.splice(0)
+        await press('channel-role-red')
+        await press('channel-cooldown-30')
+        slow = COOLDOWN_PUT
+        await saveKey()
+        await pass(300)
+        byOther({ roles: ['blue'] })
+        const cooldown = waits.splice(0)
+        await goAll(read)
+        byOther({ cooldown: 30 })
+        slow = null
+        await goAll(cooldown)
+      }
+    })
+    assert.deepEqual([litAll(), inWindow(), keys.save!.dirty], [[false, false, true, false], '', false])
+    puts.length = 0
+    type('channel-name', 'solo')
+    await save()
+    await pass(300)
+    assert.deepEqual([puts, has('channel-name')], [['one "solo"'], by === 'the keys'])
+  })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  test(`settings: a cooldown stored by a second save follows another owner while the name beside it is out, a role saved by ${by} after it`, async () => {
+    const read = await overtakenBy('channel-cooldown-30', { cooldown: 60 }, COOLDOWN_PUT)
+    const held = waits.splice(0)
+    await press('channel-cooldown-30')
+    type('channel-name', 'news')
+    slow = PUT_ONE
+    await saveKey()
+    await pass(300)
+    const name = waits.splice(0)
+    assert.deepEqual([name.length, puts], [1, ['one/cooldown 30']])
+    byOther({ cooldown: 60 })
+    waits.push(...held)
+    await read()
+    assert.deepEqual([lit('cooldown-0', 'cooldown-15', 'cooldown-30', 'cooldown-60'), inWindow()], [[false, false, false, true], ''])
+    puts.length = 0
+    await goAll(name)
+    keptAs('news')
+    byOther({ cooldown: 60 })
+    await press('channel-role-red')
+    await save()
+    await pass(300)
+    assert.deepEqual([puts.filter((put) => put.includes('cooldown')), rolePuts().length, has('channel-name'), has('channel-name') && lit('cooldown-30', 'cooldown-60')], [[], 1, by === 'the keys', by === 'the keys' && [false, true]])
+  })
 
 test('settings: a role and a cooldown stored by saves sent at once leave nothing to save, and follow another owner afterwards', async () => {
   storing = true
