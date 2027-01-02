@@ -21,8 +21,8 @@ test('a cut snippet keeps what the thread page would show as text', () => {
 
 test('a cut snippet drops a mark the cut left unfinished at its end', () => {
   assert.match(cut('a'.repeat(132) + ' **bold** move', 140), /a bold$/)
-  assert.match(cut('b'.repeat(90) + ' [wiki](https://en.wikipedia.org/wiki/Go_(game)_strategy_and_tactics) is deep', 140), /b \[wiki\]\(https:\/\/en\.wikipedia\.org\/wiki\/Go_\(game\)_st?r?a?t?$/)
-  assert.match(cut('f'.repeat(120) + ' see [the label](https://exa', 140), /f see \[the label\]\(http?s?/)
+  assert.ok(cut('b'.repeat(90) + ' [wiki](https://en.wikipedia.org/wiki/Go_(game)_strategy_and_tactics) is deep', 140).endsWith('b [wiki](https://en.wikipedia.org/wiki/Go_(game)_st'))
+  assert.ok(cut('f'.repeat(120) + ' see [the label](https://exa', 140).endsWith('f see [the label](htt'))
   assert.match(cut('g'.repeat(130) + ' ok **done', 140), /ok \*\*done$/)
   assert.equal(plainSnippet('**a** and [b](https://a.example)', 140), 'a and [b](https://a.example)')
 })

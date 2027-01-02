@@ -10,7 +10,7 @@ const TYPED = `it is gone now. use this one please.\n\n[${LONG}]${LONG})`;
 const PLAIN = `>see www.example.com/a.\n(https://example.com/wiki/Foo_(bar)) https://127.0.0.1/x https://example.com%2eevil.example/a`;
 const WORD = `https://example.com/${'a'.repeat(700)}`;
 const SIGNS = ['ab\u202ecd', 'ab\u2067cd', '\u2069\u2069\u202eabcd', `ab${'\u2067'.repeat(80)}cd`];
-const NAMED = SIGNS.map((label) => [`go [${label}](https://a.example%2eevil.example/a end ok`, 'https', '(a.example.evil.example)']);
+const NAMED = SIGNS.map((label) => [`go [${label}](https://a.example%2eevil.example/a) end ok`, 'https', '(a.example.evil.example)']);
 const WIKI = 'https://en.wikipedia.org/wiki/Go_(game)';
 const BRACKETED = `[words](https://example.com/a)\n**see [the wiki](${WIKI})** ok\n>*[green](https://example.com/b)*'s\n# [head](https://example.com/c)\n[one](https://example.com/1)[two](https://example.com/2)`;
 const SAID = [
