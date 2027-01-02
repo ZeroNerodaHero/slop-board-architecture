@@ -7603,18 +7603,55 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
       })
 
-  test(`a lost list of roles is not told any more when another owner keeps the channel to another role while settings are closed, and they are opened again and nothing is saved, saved by ${by}`, async () => {
-    await wholeListLost()
+  const closesAndReopens = async (meanwhile?: () => Promise<void>) => {
     assert.deepEqual(await closesTold(), [[NOTED], ['#one visibility']])
     ;(globalThis as unknown as { told: { close: () => void } }).told.close()
     await pass(500)
-    numbered(9)
-    await elsewhere({ roles: ['green'] })
+    if (meanwhile) await meanwhile()
     await press('group-manage-open')
     await pass(300)
     await press('manage-tab-channels')
     await press('channel-open-one')
-    assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), inWindow(), stage.shown], [only('green'), '', []])
+    assert.deepEqual([inWindow(), stage.shown], ['', []])
+  }
+  const keepsToGreen = async () => {
+    numbered(9)
+    await elsewhere({ roles: ['green'] })
+  }
+
+  for (const [ends, then] of [
+    ['', undefined],
+    [', also once the page reads the channel open to everyone', { roles: [] }]
+  ] as [string, ByOther | undefined][])
+    test(`a lost list of roles is told again when another owner keeps the channel to another role while settings are closed, and they are opened again and nothing is saved, as her everyone before it can still be stored${ends}, saved by ${by}`, async () => {
+      await wholeListLost()
+      await closesAndReopens(keepsToGreen)
+      assert.deepEqual(allLit(), only('green'))
+      await savesNothing()
+      assert.deepEqual([allLit(), inWindow()], [by === 'the keys' && only('green'), here(lostBefore)])
+      if (then) {
+        numbered(10)
+        await elsewhere(then)
+        assert.equal(inWindow(), here(lostBefore))
+      }
+      assert.deepEqual(await closesTold(), [[NOTED], ['#one visibility']])
+    })
+
+  test(`a lost list of roles is told again when settings are opened again, nothing is saved and another owner keeps the channel to another role then, as her everyone before it can still be stored, saved by ${by}`, async () => {
+    await wholeListLost()
+    await closesAndReopens()
+    await savesNothing()
+    assert.equal(inWindow(), here(lostBefore))
+    await keepsToGreen()
+    assert.equal(inWindow(), here(lostBefore))
+    assert.deepEqual(await closesTold(), [[NOTED], ['#one visibility']])
+  })
+
+  test(`a lost save of which every request of hers carried its number is not told any more when another owner keeps the channel to another role while settings are closed, and they are opened again and nothing is saved, saved by ${by}`, async () => {
+    await allCarried()
+    await savesNothing()
+    await closesAndReopens(keepsToGreen)
+    assert.deepEqual(allLit(), only('green'))
     await savesNothing()
     assert.equal(inWindow(), '')
     assert.deepEqual(await closesTold(), [[], []])
