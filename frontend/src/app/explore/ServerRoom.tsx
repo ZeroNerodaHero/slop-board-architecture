@@ -2235,6 +2235,8 @@ const PHONE_FIRST: ReadonlySet<ManageTab> = new Set(['about', 'channels', 'roles
 
 const RAIL_GROUP = 'px-3 pb-1 pt-4 text-xs font-semibold text-textTertiary first:pt-0';
 
+const RAIL_ROW = 'w-[calc(13rem-1px)]';
+
 const RAIL_TAB = cn(
   'flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left font-semibold leading-tight transition-colors duration-150',
   'w-full border-l-2 bubble:rounded-control bubble:border-transparent',
@@ -2541,7 +2543,7 @@ function ManageDialog({
               </span>
             </div>
             <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
-              <div id="manage-tabs" role="tablist" aria-orientation="vertical" aria-label="sections" onKeyDown={rove} className="flex flex-col p-2">
+              <div id="manage-tabs" role="tablist" aria-orientation="vertical" aria-label="sections" onKeyDown={rove} className={cn(RAIL_ROW, 'flex flex-col p-2')}>
                 {tabs.map((item, i) => {
                   const on = item.id === tab;
                   const before = tabs[i - 1];
@@ -2572,7 +2574,7 @@ function ManageDialog({
                 })}
               </div>
               {danger && (
-                <div className="mt-auto flex shrink-0 items-center border-t border-primaryStroke p-2 bubble:border-transparent">
+                <div className={cn(RAIL_ROW, 'mt-auto flex shrink-0 items-center border-t border-primaryStroke p-2 bubble:border-transparent')}>
                   <button id={danger.id} type="button" onClick={danger.onClick} className={cn(RAIL_TAB, 'border-transparent text-decrease hover:bg-decrease/10')}>
                     <RiDeleteBinLine aria-hidden size={18} />
                     {danger.label}

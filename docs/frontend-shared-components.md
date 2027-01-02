@@ -35,6 +35,9 @@ goes. Safari keeps no room for a bar that is not there, so the track is always t
 tests, also keep 6px beside the padding. the empty `data-kept-bar` cell is as wide as what the browser keeps, so the
 rows stay as wide as before there. it is a real element because a `::before` does not get the page's own bar. a subgrid
 was tried and gives wrong widths in WebKit once the bar comes. phones hide their bars and do not use the rule.
+
+the list of tabs on the left is always 13rem wide with a line of 1px, so its rows have that width themselves and keep it
+when the bar comes. the bar then lies over the last 6px of their 8px padding, and no room is kept for it.
 `test/manage-bar.js` measures it.
 
 ## `frontend/src/shared-components/AuthDialog.tsx`
