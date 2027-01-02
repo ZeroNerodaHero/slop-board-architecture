@@ -4753,6 +4753,97 @@ async function builtFits(browser) {
   return `the real list fits at ${out.join(', ')}`;
 }
 
+const WEB_PAGE = { status: 200, contentType: 'text/html', body: '<!doctype html><h1>sign in to this network</h1>' };
+const RAW_WORDS = /Unexpected (token|end)|did not match|not valid JSON|JSON Parse|is not an object|Cannot read/i;
+
+async function webPageReadsInWords(browser) {
+  const { context, page, errors } = await open(browser, '#tab=host');
+  const main = () => page.innerText('#main');
+  const status = async () => (await page.getAttribute('#status', 'data-tip')) || '';
+  const wrong = [];
+  const look = async (where, text) => {
+    const raw = text.split(/\n| · /).find((l) => RAW_WORDS.test(l));
+    if (raw) wrong.push(`${where}: ${raw}`);
+    return !!raw;
+  };
+  try {
+    await page.waitForSelector('.mcard', { timeout: 20000 });
+    const asked = new Set();
+    let answer = WEB_PAGE;
+    await context.route(/\/(api\/monitor|health)([/?]|$)/, (route) => {
+      asked.add(new URL(route.request().url()).pathname);
+      return route.fulfill(answer);
+    });
+    const tabs = [
+      ['containers', '/api/monitor/machines'],
+      ['endpoints', '/api/monitor/timings'],
+      ['calls', '/api/monitor/timings'],
+      ['deploys', '/api/monitor/deploys'],
+      ['built', '/api/monitor/built'],
+      ['mod', '/api/monitor/mod'],
+    ];
+    for (const [tab, route] of tabs) {
+      await page.click(`#views button[data-id="${tab}"]`);
+      for (let i = 0; i < 100 && !asked.has(route); i += 1) await page.waitForTimeout(50);
+      expect(asked.has(route), `the ${tab} tab never asked ${route}`);
+      await page.waitForFunction((t) => document.querySelector(`#views button[data-id="${t}"]`).getAttribute('aria-selected') === 'true' && /could not/.test(document.querySelector('#main').innerText), tab, { timeout: 3000 }).catch(() => 0);
+      const text = await main();
+      if (!(await look(tab, text)) && !text.includes('could not reach stats')) wrong.push(`${tab} does not say that stats was not reached`);
+    }
+    await look('the status dot', await status());
+    for (const [name, next] of [['a web page', WEB_PAGE], ['nothing', { ...WEB_PAGE, body: '' }], ['null', { status: 200, contentType: 'application/json', body: 'null' }]]) {
+      answer = next;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#status[data-tip*="could not load"]', { state: 'attached', timeout: 10000 });
+      const text = await status();
+      if (!text.includes('could not load: could not reach stats')) wrong.push(`a fresh load answered by ${name}: ${text}`);
+    }
+    expect(!wrong.length, `a web page as the answer prints ${wrong.join(' | ')}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${tabs.length} tabs and a fresh load say it in plain words`;
+  } finally {
+    await context.close();
+  }
+}
+
+async function webPageIsNoSave(browser) {
+  const { context, page, errors } = await open(browser, '#tab=mod');
+  const wrong = [];
+  const told = async (what, words = 'could not reach stats') => {
+    const note = await page.waitForSelector('#note[open]', { timeout: 3000 }).then(() => page.textContent('#note-text'), () => '');
+    if (note !== words) wrong.push(`${what} says ${note ? `"${note}"` : 'nothing'}`);
+    if (note) await page.click('#note-ok');
+  };
+  try {
+    await page.waitForSelector('#mod-allow tbody tr button', { timeout: 20000 });
+    let answer = WEB_PAGE;
+    await context.route(/\/api\/monitor\//, (route) => (route.request().method() === 'POST' ? route.fulfill(answer) : route.fallback()));
+    const again = FAKE.after('/api/monitor/mod/allow', 1, 15000).then(() => true, () => false);
+    await page.fill('#mod-entry', '198.51.100.0/24');
+    await page.click('#mod-add-go');
+    await told('an add');
+    if ((await page.inputValue('#mod-entry')) !== '198.51.100.0/24') wrong.push('the add emptied the form');
+    if (!(await again)) wrong.push('the list is not read again after the add');
+    answer = { status: 200, contentType: 'application/json', body: 'null' };
+    await page.click('#mod-allow tbody tr button');
+    await page.click('#ask-yes');
+    await told('a remove');
+    answer = WEB_PAGE;
+    await page.click('#views button[data-id="settings"]');
+    const sw = '.setcard .setopt:not(:disabled)';
+    await page.waitForSelector(sw, { timeout: 10000 });
+    const was = await page.getAttribute(sw, 'aria-pressed');
+    await page.click(sw);
+    await told('a permission', `${await page.textContent('.setcard .setname')}: could not reach stats`);
+    if ((await page.getAttribute(sw, 'aria-pressed')) !== was) wrong.push('the permission looks saved');
+    expect(!wrong.length, `a web page as the answer: ${wrong.join(', ')}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'an add, a remove and a permission answered by a web page are not taken as saved';
+  } finally {
+    await context.close();
+  }
+}
+
 const NEW = [
   { name: 'builtSearch', fn: builtSearch },
   { name: 'builtOpensAndHolds', fn: builtOpensAndHolds },
@@ -4844,6 +4935,8 @@ const NEW = [
   { name: 'mapSaysWhenChecked', fn: mapSaysWhenChecked, setup: { machines: 2 } },
   { name: 'mapSurvivesOddAnswers', fn: mapSurvivesOddAnswers },
   { name: 'mapFits', fn: mapFits, setup: { machines: 2 } },
+  { name: 'webPageReadsInWords', fn: webPageReadsInWords },
+  { name: 'webPageIsNoSave', fn: webPageIsNoSave },
 ];
 
 async function main() {

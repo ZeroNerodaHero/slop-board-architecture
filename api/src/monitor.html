@@ -8266,6 +8266,7 @@
       ok = r.ok;
       if (!ok) msg = str(r.data.error) || 'could not save';
     } catch (e) {
+      st.at = 0;
       if (e.message !== 'signed out') msg = 'could not reach stats';
     } finally {
       st.saving.delete(service);
@@ -8303,6 +8304,7 @@
       st.shown = flagsNow().filter((s) => flagsPass(s, st.filter)).map((s) => s.service);
       return true;
     } catch (e) {
+      st.at = 0;
       if (e.message !== 'signed out') note('could not reach stats');
       return false;
     } finally {
@@ -8425,6 +8427,7 @@
       signedOut();
       throw new Error('signed out');
     }
+    if (res.ok && !data) throw new Error('could not reach stats');
     return { ok: res.ok, status: res.status, data: obj(data) };
   }
 
@@ -8442,6 +8445,7 @@
       render();
       return true;
     } catch (e) {
+      md.at = 0;
       if (e.message !== 'signed out') note('could not reach stats');
       return false;
     } finally {
@@ -9161,7 +9165,9 @@
       try { why = (await res.json()).error || ''; } catch (e) { why = ''; }
       throw new Error(`GET ${url.split('?')[0]} answered ${res.status}${why ? `: ${why}` : ''}`);
     }
-    const d = await res.json();
+    let d = null;
+    try { d = await res.json(); } catch (e) { d = null; }
+    if (!d) throw new Error('could not reach stats');
     d.received = Date.now();
     return d;
   }
