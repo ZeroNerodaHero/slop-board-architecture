@@ -724,7 +724,13 @@ const wholeFrame = async (at) => {
   expect(wrong.length === 0, wrong.join(', '));
   await at.shot(`${at.name.replace(/\W+/g, '-')}`);
   const still = async (what) => {
-    const now = await page.evaluate(() => [document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollX, document.querySelector('#profile-page').scrollLeft]);
+    const now = await page.evaluate(() => {
+      const was = scrollX;
+      scrollTo({ left: 10_000, behavior: 'instant' });
+      const far = scrollX;
+      scrollTo({ left: was, behavior: 'instant' });
+      return [far, was, document.querySelector('#profile-page').scrollLeft];
+    });
     expect(now.every((n) => n === 0), `${what}: the page moves sideways, ${now}`);
   };
   await still('at rest');
@@ -751,8 +757,10 @@ const wholeFrame = async (at) => {
 
 const DESKS = [[1440, 900], [1440, 1400]];
 const PHONE = [[390, 844]];
+const NARROW = { chromium: 768, webkit: process.platform === 'darwin' ? 768 : 774 };
 const SIDES = [DESKS[0], [1000, 800], [768, 800]];
 const EVERY = [...SIZES, ...DESKS, ...SIDES.slice(1)];
+const sizeOn = ([width, height], engine) => [width === 768 ? NARROW[engine] : width, height];
 const FEW = [block(1, 1, 1, 8, 3), block(2, 9, 1, 8, 3), block(3, 1, 4, 16, 2)];
 const CASES = {
   ...Object.fromEntries(
@@ -790,7 +798,7 @@ const CASES = {
 };
 
 (async () => {
-  const jobs = ENGINES.flatMap((engine) => EVERY.flatMap((size) => Object.entries(CASES).filter(([name, one]) => (one.sizes || SIZES).some((own) => own.join() === size.join()) && ONLY.test(`${size.join('x')} ${name}`)).map(([name, one]) => ({ engine, size, name, one }))));
+  const jobs = ENGINES.flatMap((engine) => EVERY.flatMap((size) => Object.entries(CASES).filter(([name, one]) => (one.sizes || SIZES).some((own) => own.join() === size.join()) && ONLY.test(`${sizeOn(size, engine).join('x')} ${name}`)).map(([name, one]) => ({ engine, size: sizeOn(size, engine), name, one }))));
   const browsers = Object.fromEntries(await Promise.all(ENGINES.map(async (engine) => [engine, await playwright[engine].launch()])));
   let next = 0;
   let bad = 0;

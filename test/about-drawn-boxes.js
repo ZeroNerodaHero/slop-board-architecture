@@ -8,6 +8,7 @@ const SLOW_MS = 60000;
 const QUIET_MS = 1200;
 const COLS = 16;
 const SAVED_H = 3;
+const NARROW = { chromium: 768, webkit: process.platform === 'darwin' ? 768 : 774 };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -273,9 +274,8 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
     if (['/api/following', '/api/groups', '/api/dms', '/api/boards', '/api/news'].includes(p)) return json([]);
     return json(null, req.method() === 'GET' ? 404 : 403);
   });
+  context.setDefaultTimeout(SLOW_MS);
   const page = await context.newPage();
-  page.setDefaultTimeout(SLOW_MS);
-  page.setDefaultNavigationTimeout(SLOW_MS);
   const at = { page, api, blocks, phone, engine, context, fonts, errors: [] };
   page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
 
@@ -302,7 +302,7 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
       const now = JSON.stringify((await at.look()).map(({ id, col, row, w, h, cut }) => [id, col, row, w, h, cut]));
       same = now === was ? same + 1 : 0;
       was = now;
-      return same >= 5;
+      return same >= 5 && was !== '[]';
     }, 'the boxes come to rest');
     return at.look();
   };
@@ -719,28 +719,28 @@ const CASES = {
   },
   'narrow days while the text gets smaller': {
     on: 'desktop',
-    width: 768,
+    width: NARROW,
     cols: 32,
     blocks: DAY_WORDS,
     run: wordsFollow(125, 100, false)
   },
   'narrow days while the text gets larger': {
     on: 'desktop',
-    width: 768,
+    width: NARROW,
     cols: 32,
     blocks: DAY_WORDS,
     run: wordsFollow(100, 125, false)
   },
   'narrow days behind the settings while the text gets smaller': {
     on: 'desktop',
-    width: 768,
+    width: NARROW,
     cols: 32,
     blocks: DAY_WORDS,
     run: wordsFollow(125, 100, true)
   },
   'narrow texts in the editor while the text gets smaller': {
     on: 'desktop',
-    width: 768,
+    width: NARROW,
     cols: 32,
     blocks: TEXT_WORDS,
     run: wordsFollow(125, 100, false)
@@ -1183,8 +1183,9 @@ async function main() {
   let good = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch(engine === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
+    const widthOf = ({ width }) => (width === NARROW ? NARROW[engine] : width);
     const jobs = Array.from({ length: ROUNDS }, () =>
-      Object.entries(CASES).flatMap(([name, one]) => ['desktop', 'phone'].filter((where) => (!one.on || one.on === where) && (!one.engine || one.engine === engine)).map((where) => ({ name: `${engine} ${where === 'phone' ? 'phone' : one.width || 800}: ${name}`, one, where })))
+      Object.entries(CASES).flatMap(([name, one]) => ['desktop', 'phone'].filter((where) => (!one.on || one.on === where) && (!one.engine || one.engine === engine)).map((where) => ({ name: `${engine} ${where === 'phone' ? 'phone' : widthOf(one) || 800}: ${name}`, one, where })))
     )
       .flat()
       .filter(({ name }) => ONLY.test(name));
@@ -1195,7 +1196,7 @@ async function main() {
           const { mid, cols } = job.one;
           const rowsOf = (words) => rowsDrawn(browser, engine, { ...job.one, mid: words });
           const blocks = mid ? inRow(mid, await rowsOf(mid), cols) : typeof job.one.blocks === 'function' ? await job.one.blocks(rowsOf) : job.one.blocks;
-          at = await open(browser, engine, { phone: job.where === 'phone', width: job.one.width, blocks, lateFonts: job.one.lateFonts, cols, textSize: job.one.textSize });
+          at = await open(browser, engine, { phone: job.where === 'phone', width: widthOf(job.one), blocks, lateFonts: job.one.lateFonts, cols, textSize: job.one.textSize });
           await job.one.run(at, browser);
           expect(!at.errors.length, `page errors: ${at.errors}`);
           good += 1;
