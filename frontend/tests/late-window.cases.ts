@@ -16786,8 +16786,9 @@ for (const ends of ['is stored', 'gets no answer'] as const)
         return says(502, { error: 'no answer here' })
       }]
     await goAll(held, 12_000)
-    assert.deepEqual([puts.filter((one) => one.startsWith('one/cooldown')), puts.at(-1)], [['one/cooldown 30'], 'one/roles ["red","blue"]'])
-    assert.deepEqual([stage.shown, inWindow()], [[], ends === 'is stored' ? '' : 'channel cooldown not saved: no answer here'])
+    const cooldowns = puts.filter((one) => one.startsWith('one/cooldown'))
+    assert.deepEqual([cooldowns, puts.includes('one/roles ["red","blue"]')], [ends === 'is stored' ? ['one/cooldown 30'] : ['one/cooldown 30', 'one/cooldown 30'], true])
+    assert.deepEqual([stage.shown, inWindow()], [[], ''])
   })
 
 test('settings: the old cooldown picked in the form opened again is sent although one saved before cancel was sent at once', async () => {
@@ -30613,3 +30614,158 @@ test('settings: a role pressed on and off in the form opened again sends nothing
   await submit('channel-name')
   assert.deepEqual(await sentAtTheClose(), [])
 })
+const CD_NO = () => says(403, { error: 'not allowed' })
+const cdSaved = async (by: string) => {
+  type('channel-name', 'news')
+  await (by === 'the keys' ? saveKey() : submit('channel-name'))
+}
+const cdPuts = () => puts.filter((put) => put.includes('/cooldown'))
+const cdNames = () => puts.filter((put) => /^\w+ "/.test(put))
+const cdOut = async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-cooldown-15')
+}
+const cdFails = async (answer: () => Response) => {
+  fuFails(COOLDOWN_PUT, answer)
+  await fuGo(COOLDOWN_PUT)
+}
+const cdEnds = async () => {
+  await answeredInOrder()
+  await pass(600)
+}
+const cdLit = () => has('channel-name') && lit('cooldown-0', 'cooldown-15', 'cooldown-30', 'cooldown-60')
+for (const by of ['the keys', 'the button']) {
+  const closes = by === 'the button'
+  for (const red of [false, true])
+    test(`settings: a cooldown from before cancel whose connection broke twice goes out with the name saved over it${red ? ', also with a role saved in between' : ''}, saved by ${by}`, async () => {
+      storing = true
+      await cdOut()
+      await cdFails(noLink)
+      await fuAgain()
+      if (red) {
+        await pickAndSave('channel-role-red')
+        await fuAgain()
+      }
+      assert.deepEqual(lit('cooldown-15'), [true])
+      await cdSaved(by)
+      await cdFails(noLink)
+      puts.length = 0
+      await cdEnds()
+      assert.deepEqual([cdPuts(), cdNames(), inWindow(), stage.shown], [['one/cooldown 15'], ['one "news"'], '', []])
+      assert.deepEqual(cdLit(), closes ? false : [false, true, false, false])
+    })
+  test(`settings: a cooldown from before cancel that broke and then got no answer goes out with the name saved over it, saved by ${by}`, async () => {
+    await cdOut()
+    await cdFails(noLink)
+    await fuAgain()
+    await cdSaved(by)
+    await cdFails(NOT_SURE)
+    puts.length = 0
+    await cdEnds()
+    assert.deepEqual([cdPuts(), cdNames(), cdLit(), inWindow(), stage.shown], [['one/cooldown 15'], ['one "news"'], closes ? false : [false, true, false, false], '', []])
+  })
+  test(`settings: a cooldown taken along by a name that gets no answer again is told with its own reason and stays lit, saved by ${by}`, async () => {
+    await cdOut()
+    await fuAgain()
+    await cdSaved(by)
+    await cdFails(NOT_SURE)
+    puts.length = 0
+    await cdFails(() => says(502, { error: 'try again soon' }))
+    await cdEnds()
+    assert.deepEqual([cdPuts(), cdNames(), cdLit(), inWindow(), stage.shown], [['one/cooldown 15'], ['one "news"'], [false, true, false, false], 'channel cooldown not saved: try again soon', []])
+  })
+  test(`settings: a cooldown taken along by a name that is refused goes and the form shows what is stored, saved by ${by}`, async () => {
+    await cdOut()
+    await fuAgain()
+    await cdSaved(by)
+    await cdFails(NOT_SURE)
+    puts.length = 0
+    await cdFails(CD_NO)
+    await cdEnds()
+    assert.deepEqual([cdPuts(), cdNames(), cdLit(), keys.save!.dirty, inWindow(), stage.shown], [['one/cooldown 15'], ['one "news"'], [true, false, false, false], false, 'channel cooldown not saved: not allowed', []])
+  })
+  for (const when of ['before', 'after'])
+    test(`settings: a cooldown another owner set over hers ${when} the name is saved ends hers that got no answer, and the name goes alone, saved by ${by}`, async () => {
+      await cdOut()
+      if (when === 'before') await elsewhere({ cooldown: 60 })
+      await fuAgain()
+      if (when === 'before') assert.deepEqual(cdLit(), [false, false, false, true])
+      await cdSaved(by)
+      if (when === 'after') await elsewhere({ cooldown: 60 })
+      await cdFails(NOT_SURE)
+      puts.length = 0
+      await cdEnds()
+      assert.deepEqual([cdPuts(), cdNames(), cdLit(), inWindow(), stage.shown], [[], ['one "news"'], closes ? false : [false, false, false, true], '', []])
+    })
+  test(`settings: a cooldown that was refused never goes again and the older one that may still arrive goes out with the name, saved by ${by}`, async () => {
+    await cdOut()
+    await fuAgain()
+    await pickAndSave('channel-cooldown-30')
+    await fuAgain()
+    await cdSaved(by)
+    await cdFails(NOT_SURE)
+    await cdFails(CD_NO)
+    puts.length = 0
+    assert.deepEqual(cdLit(), [false, true, false, false])
+    await cdEnds()
+    assert.deepEqual([cdPuts(), cdNames(), cdLit(), inWindow(), stage.shown], [['one/cooldown 15'], ['one "news"'], closes ? false : [false, true, false, false], '', []])
+  })
+  test(`settings: a cooldown left because of another owner is not sent again by the name, and the line says so, saved by ${by}`, async () => {
+    await cdOut()
+    await fuAgain()
+    await pickAndSave('channel-cooldown-30')
+    await elsewhere({ cooldown: 60 })
+    await fuAgain()
+    await cdSaved(by)
+    await cdFails(NOT_SURE)
+    await cdFails(saveLeft)
+    puts.length = 0
+    await cdEnds()
+    assert.deepEqual([cdPuts(), cdNames(), cdLit(), inWindow(), stage.shown], [[], ['one "news"'], closes ? false : [false, false, false, true], closes ? '#news cooldown not saved: changed somewhere else' : 'channel cooldown not saved: changed somewhere else', []])
+  })
+  test(`settings: the cooldown a refused one fell back to goes out with the next name, saved by ${by}`, async () => {
+    await cdOut()
+    await fuAgain()
+    await pickAndSave('channel-cooldown-30')
+    await fuAgain()
+    await cdFails(NOT_SURE)
+    await cdFails(CD_NO)
+    assert.deepEqual([cdLit(), inWindow()], [[false, true, false, false], 'channel cooldown not saved: not allowed'])
+    puts.length = 0
+    await cdSaved(by)
+    assert.deepEqual(cdLit(), [false, true, false, false])
+    await cdEnds()
+    assert.deepEqual([cdPuts(), cdNames(), cdLit(), inWindow(), stage.shown], [['one/cooldown 15'], ['one "news"'], closes ? false : [false, true, false, false], '', []])
+  })
+  test(`settings: a stored cooldown that another owner puts back is gone from the form opened again while a role is out, saved by ${by}`, async () => {
+    storing = true
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await saveKey()
+    await press('channel-role-red')
+    await (by === 'the keys' ? saveKey() : submit('channel-name'))
+    await fuAgain()
+    assert.deepEqual(lit('cooldown-15', 'role-red'), [true, true])
+    await fuGo(COOLDOWN_PUT)
+    await elsewhere({ cooldown: 0 })
+    assert.deepEqual(cdLit(), [true, false, false, false])
+    await cdEnds()
+    assert.deepEqual([cdLit(), inWindow(), stage.shown], [closes ? false : [true, false, false, false], '', []])
+  })
+  test(`settings: a refused cooldown falls back to what another owner stored over the older one of hers, saved by ${by}`, async () => {
+    await cdOut()
+    await press('channel-cancel')
+    await cdFails(NOT_SURE)
+    await elsewhere({ cooldown: 60 })
+    await press('channel-open-one')
+    assert.deepEqual(cdLit(), [false, false, false, true])
+    await press('channel-cooldown-30')
+    await (by === 'the keys' ? saveKey() : submit('channel-name'))
+    await fuAgain()
+    assert.deepEqual(cdLit(), [false, false, true, false])
+    await cdFails(CD_NO)
+    assert.deepEqual([cdLit(), inWindow()], [[false, false, false, true], 'channel cooldown not saved: not allowed'])
+  })
+}
