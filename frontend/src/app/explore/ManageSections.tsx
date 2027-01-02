@@ -3155,7 +3155,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const out = saving?.draft.opening === open.opening ? wantedOf.current.get(open.opening) : undefined;
     const isMore = (nameOwed(open, room, draftItem) && (!out || cleanName(open.name) !== cleanName(out.name))) || (!isVoice(draftItem) && cooldownOwed(open, draftItem) && open.cooldown !== out?.cooldown);
     if (isSecond && (!isMore || (!isOther && alikeChannel(before, open)))) return;
-    const isUntouched = toldOver.current.has(open.opening) && !wantedOf.current.has(open.opening) && (!open.picked?.seers || (isPutBack(open, draftItem) && open.tried.seers.length === 0)) && !open.picked?.cooldown && untouchedChannel(open) && !isMore && seersOwed(open, room, draftItem) === null;
+    const isUntouched = toldOver.current.has(open.opening) && !wantedOf.current.has(open.opening) && (!open.picked?.seers || (isPutBack(open, draftItem) && open.tried.seers.length === 0)) && (!open.picked?.cooldown || (open.tappedWait === true && open.tried.cooldown.length === 0)) && untouchedChannel(open) && !isMore && seersOwed(open, room, draftItem) === null;
     if (!stay && isUntouched && allHeld(lineOf(open)).length === 0) return closeForm(open, () => null);
     if (open.isRefused) setDraft((now) => now && { ...now, isRefused: undefined });
     clickedAt.current = timeNow();

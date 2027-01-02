@@ -18116,6 +18116,33 @@ test('settings: a role ticked on and off in the form opened again over one that 
   await pass(1000)
   assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '#one visibility not saved: changed somewhere else', []])
 })
+for (const [what, away, back] of [
+  ['a role ticked on and off', () => press('channel-role-red'), () => press('channel-role-red')],
+  ['a cooldown pressed away and back', () => press('channel-cooldown-30'), () => press('channel-cooldown-0')],
+  ['a name typed and taken back', async () => type('channel-name', 'solo'), async () => type('channel-name', 'one')]
+] as [string, () => Promise<void>, () => Promise<void>][])
+  test(`settings: ${what} in the form opened again over a role that was changed somewhere else sends nothing, and the button closes the form and moves the line to the top`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await saveKey()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    lost = [/^PUT /, () => saveLeft()]
+    await answerAll()
+    await pass(500)
+    lost = null
+    const LINE = 'channel visibility not saved: changed somewhere else'
+    assert.deepEqual([has('channel-name'), inWindow()], [true, LINE])
+    puts.length = 0
+    await away()
+    assert.deepEqual([inWindow(), keys.save!.dirty], [LINE, true])
+    await back()
+    assert.deepEqual([inWindow(), keys.save!.dirty], [LINE, false])
+    await submit('channel-name')
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '#one visibility not saved: changed somewhere else', []])
+  })
 type LeftWaiting = { start?: ByOther; mine?: string[]; news?: ByOther; meanwhile?: () => unknown; stored: ByOther; gap?: () => unknown }
 const litAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
 const pressing = (...ids: string[]) => async () => {
