@@ -5,7 +5,7 @@ import { StillImage } from '@/app/board/still-image'
 import type { PictureSize } from '@/infra/picture-size'
 import { useRemoved } from '@/infra/removed-pictures'
 import { useSmallCopy } from '@/infra/small-copy'
-import { type ThumbSide, thumbSrc } from '@/infra/thumb'
+import { type Shape, type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { KeptImage } from '@/shared-components/KeptImage'
 import { RemovedTile } from '@/shared-components/RemovedTile'
 import { cn } from '@/utils/cn'
@@ -40,6 +40,7 @@ export function LeadThumb({
   video = false,
   side,
   box,
+  hint,
   mark = 'md',
   eager = false,
   home = false,
@@ -53,6 +54,7 @@ export function LeadThumb({
   video?: boolean
   side?: ThumbSide
   box?: PictureSize | null
+  hint?: Shape
   mark?: LeadMark | null
   eager?: boolean
   home?: boolean
@@ -63,7 +65,7 @@ export function LeadThumb({
   className?: string
 }) {
   const removed = useRemoved(src)
-  const copy = useSmallCopy(removed ? null : src, side ? undefined : box)
+  const copy = useSmallCopy(removed ? null : src, side ? undefined : box, null, false, hint)
   const picture = useLostPicture(removed ? null : src && side ? thumbSrc(src, side) : copy.src, !onBroken)
   const early = !side && src !== null && copy.src === null
   const { shown: from, again } = picture

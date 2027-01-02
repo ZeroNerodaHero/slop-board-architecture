@@ -124,7 +124,7 @@ the tab is a grid of blocks, kept in two jsonb columns on `users`: `about_draft`
 
 ## the about files
 
-- **routes**: `PUT /api/users/:name/about-file?type=` for one picture or video (`type=image` or `type=video`), and `GET /api/users/:name/about-file/:id` for its bytes; a video can be asked for in parts (`Range`), so a player can seek in it. a still picture also has the small copies of a posted one (`?thumb=160`, `320`, `816`, see `THUMB_SIDES`), and the page asks for the one its box needs. writes go through the gate (`may_act_as`).
+- **routes**: `PUT /api/users/:name/about-file?type=` for one picture or video (`type=image` or `type=video`), and `GET /api/users/:name/about-file/:id` for its bytes; a video can be asked for in parts (`Range`), so a player can seek in it. a still picture also has the small copies of a posted one (`?thumb=160`, `320`, `816`, see `THUMB_SIDES`), and the page asks for the one its box needs. `about_files` keeps the width and height of a picture, 0 for one that is turned or cannot be read, and the public page answers them as `sizes` (`{"<file>": [width, height]}`), so the page knows which copy is enough without fetching one first, and a picture block has its height before its picture is there. a picture from before these columns is measured when its page is first read (`measure` in `about_files.rs`): one page at a time, and the answer waits 300 ms at most for it. writes go through the gate (`may_act_as`).
 - **files** go up on their own and the block page names them by id. the kind is sniffed from the bytes, not trusted from the name: png, jpeg, gif, webp pictures; mp4 and webm videos. caps: a picture 2 MB, a video 12 MB. every upload goes through image moderation (`image-moderation.md`).
 
 ## not this

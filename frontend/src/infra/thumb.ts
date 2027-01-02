@@ -10,6 +10,7 @@ export interface Copy {
 }
 
 const HAS_COPIES = /^\/api\/(chat-images\/[^/?#]+|users\/[^/?#]+\/about-file\/\d+)$/;
+const WORTH_A_LOOK = /^\/api\/chat-images\//;
 const CHOICES: readonly ThumbSide[] = [320, 816];
 const CHOICES_SHARP: readonly ThumbSide[] = [816];
 const LOST_IN_SUMS = 0.01;
@@ -31,13 +32,16 @@ function copySize(side: number, shape: PictureSize | number): PictureSize {
   return ratio >= 1 ? [Math.floor(side * ratio), side] : [side, Math.floor(side / ratio)];
 }
 
-export function copyOf(src: string, box: PictureSize, dots: number, shape: Shape = null): Copy {
+export function copyOf(src: string, box: PictureSize, dots: number, shape: Shape = null, hint: Shape = null): Copy {
   const whole = { src, side: Infinity, sure: true };
-  if (!HAS_COPIES.test(src)) return whole;
+  if (!HAS_COPIES.test(src) || (!shape && !hint && !WORTH_A_LOOK.test(src))) return whole;
   const sides = (dots > 1 ? CHOICES_SHARP : CHOICES).filter((side) => !Array.isArray(shape) || Math.min(...shape) > side);
   const enough = sides.find((side) => fills(shape ? copySize(side, shape as PictureSize | number) : [side, side], box, dots));
   if (enough) return { src: thumbSrc(src, enough), side: enough, sure: true };
   const largest = sides.at(-1);
-  if (!shape && largest && Math.min(...box) * dots <= largest) return { src: thumbSrc(src, largest), side: largest, sure: false };
-  return whole;
+  if (shape || !largest || Math.min(...box) * dots > largest) return whole;
+  const copy = { src: thumbSrc(src, largest), side: largest };
+  if (!hint) return { ...copy, sure: false };
+  const smaller = Array.isArray(hint) && Math.min(...hint) <= largest;
+  return !smaller && fills(copySize(largest, hint as PictureSize | number), box, dots) ? { ...copy, sure: true } : whole;
 }

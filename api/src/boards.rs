@@ -448,6 +448,8 @@ struct CardRow {
     thumb_image_id: Option<Uuid>,
     lead_video: bool,
     thumb_removed: bool,
+    thumb_width: Option<i32>,
+    thumb_height: Option<i32>,
     op_num: i64,
     op_text: String,
     op_name: Option<String>,
@@ -457,10 +459,10 @@ struct CardRow {
 const CARD_COLS: &str = "t.id, t.slug, t.subject, t.bumped_at, t.created_at, t.archived_at, t.reply_count, t.image_count, t.view_count, t.locked_at IS NOT NULL AS locked,
     t.sunk, t.sticky, t.op_excerpt, t.thumb_image_id,
     EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video,
-    EXISTS (SELECT 1 FROM media_removed r WHERE r.id = t.thumb_image_id) AS thumb_removed, op.public_id AS op_num, left(op.body, 8000) AS op_text,
+    EXISTS (SELECT 1 FROM media_removed r WHERE r.id = t.thumb_image_id) AS thumb_removed, lead.width AS thumb_width, lead.height AS thumb_height, op.public_id AS op_num, left(op.body, 8000) AS op_text,
     CASE WHEN op.as_account THEN COALESCE(ou.name, 'deleted') END AS op_name,
     (SELECT p.created_at FROM board_posts p WHERE p.thread_id = t.id ORDER BY p.public_id DESC LIMIT 1) AS last_post_at
-    FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op LEFT JOIN users ou ON op.as_account AND ou.id = op.author_id";
+    FROM board_threads t JOIN board_posts op ON op.thread_id = t.id AND op.is_op LEFT JOIN users ou ON op.as_account AND ou.id = op.author_id LEFT JOIN chat_images lead ON lead.id = t.thumb_image_id";
 
 const LAST_REPLIES: i64 = 3;
 const LAST_TEXT_MAX: i32 = 300;
@@ -534,13 +536,16 @@ fn with_last(threads: &mut [Value], ids: &[Uuid], last: &mut HashMap<Uuid, Vec<V
 
 fn card_json(board: &str, row: &CardRow) -> Value {
     let archived = row.archived_at.is_some();
-    let card = json!({
+    let mut card = json!({
         "slug": row.slug, "board": board, "subject": row.subject, "opNum": row.op_num, "createdAt": ms(row.created_at), "bumpedAt": ms(row.archived_at.unwrap_or(row.bumped_at)),
         "replies": row.reply_count, "images": row.image_count, "views": row.view_count,
         "archived": archived, "closed": archived || row.locked, "sunk": row.sunk, "sticky": row.sticky, "excerpt": row.op_excerpt,
         "thumb": row.thumb_image_id.map(|id| format!("/api/chat-images/{id}")), "video": row.lead_video,
         "opText": row.op_text, "opName": row.op_name, "lastPostAt": ms(row.last_post_at),
     });
+    if let Some(aspect) = row.thumb_width.zip(row.thumb_height).and_then(|(w, h)| aspect_of(w, h)) {
+        card["thumbAspect"] = json!(aspect);
+    }
     with_removed(card, row.thumb_removed)
 }
 
@@ -4314,6 +4319,8 @@ mod tests {
             thumb_image_id: None,
             lead_video: false,
             thumb_removed: false,
+            thumb_width: None,
+            thumb_height: None,
             op_num: 17,
             op_text: "hi there".into(),
             op_name: None,
@@ -4341,6 +4348,16 @@ mod tests {
         assert_eq!(lead_of(&held, Some(0), None), Some(a), "a pdf in front, or a video with no still, leaves the picture as the lead");
         assert_eq!(lead_of(&[], Some(0), Some(poster)), Some(poster));
         assert_eq!(lead_of(&[], Some(0), None), None);
+    }
+
+    #[test]
+    fn a_card_carries_the_shape_of_its_picture() {
+        let mut row = card(1, false, false);
+        row.thumb_image_id = Some(Uuid::from_u128(9));
+        for (size, told) in [((Some(1600), Some(1200)), json!(1.333)), ((Some(360), Some(640)), json!(0.563)), ((None, None), Value::Null), ((Some(0), Some(9)), Value::Null)] {
+            (row.thumb_width, row.thumb_height) = size;
+            assert_eq!(card_json("tech", &row)["thumbAspect"], told, "{size:?}");
+        }
     }
 
     #[test]
@@ -4394,6 +4411,8 @@ mod tests {
             thumb_image_id: None,
             lead_video: false,
             thumb_removed: false,
+            thumb_width: None,
+            thumb_height: None,
             op_num: n as i64,
             op_text: "hi".into(),
             op_name: None,
@@ -5732,6 +5751,9 @@ mod tests {
         let listed = body_of(catalogue(State(s.clone()), Path(slug.clone()), list_query(None, None)).await.unwrap()).await;
         let card = listed["threads"].as_array().unwrap().iter().find(|c| c["slug"] == json!(thread_slug)).cloned().unwrap();
         assert_eq!((card["thumb"].clone(), card["video"].clone()), (json!(format!("/api/chat-images/{poster}")), json!(true)));
+        sqlx::query("UPDATE chat_images SET width = 1600, height = 1200 WHERE id = $1").bind(poster).execute(&db).await.unwrap();
+        let listed = body_of(catalogue(State(s.clone()), Path(slug.clone()), list_query(None, None)).await.unwrap()).await;
+        assert_eq!(listed["threads"].as_array().unwrap().iter().find(|c| c["slug"] == json!(thread_slug)).unwrap()["thumbAspect"], json!(1.333));
 
         sqlx::query("UPDATE board_posts SET is_op = false WHERE id = $1").bind(saved.id).execute(&db).await.unwrap();
         for (place, picture, video) in [(Some(0i16), poster, true), (Some(1), b, false), (None, b, false)] {

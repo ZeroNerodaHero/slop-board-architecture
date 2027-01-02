@@ -5,7 +5,7 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
 import { Head, LINE, PictureFrame, PictureRow, POST_BOX, POST_TITLE, POST_TITLE_SMALL, Words } from '@/app/home/bulletin-parts'
 import { ReplyText } from '@/app/home/bulletin-replies'
-import { bodyOf, type BulletinItem, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
+import { bodyOf, type BulletinItem, gallery, isStill, type Placement, posterHeight, replyGap, shapeOf } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { useBox } from '@/infra/small-copy'
@@ -31,13 +31,13 @@ function Lines({ lines, clamp, signs, className }: { lines: string[]; clamp: num
   )
 }
 
-function Frame({ pic, lead = false, video = false }: { pic: string; lead?: boolean; video?: boolean }) {
+function Frame({ pic, item, lead = false }: { pic: string; item: BulletinItem; lead?: boolean }) {
   const phone = useIsMobile()
   const frame = useRef<HTMLSpanElement>(null)
   const box = useBox(frame)
   return (
     <PictureFrame ref={frame}>
-      <LeadThumb src={pic} box={box} video={video} eager={lead || !phone} home />
+      <LeadThumb src={pic} box={box} hint={shapeOf(item, pic)} video={isStill(item, pic)} eager={lead || !phone} home />
     </PictureFrame>
   )
 }
@@ -96,14 +96,14 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
       {mode === 'grid' ? (
         <PictureRow count={gridPics.length} className="min-h-0 flex-1 overflow-hidden">
           {gridPics.map((pic, i) => (
-            <Frame key={pic} pic={pic} lead={i === 0} video={isStill(item, pic)} />
+            <Frame key={pic} pic={pic} lead={i === 0} item={item} />
           ))}
         </PictureRow>
       ) : (
         <span className={cn('flex min-h-0 flex-1 gap-2 overflow-hidden', mode === 'side' ? 'flex-row' : 'flex-col', body.replies.length > 0 && '-mx-1 px-1')}>
           {mode === 'stack' && lead ? (
             <span className="block w-full shrink-0 overflow-hidden" style={{ height: Math.round(avail * 0.5) }}>
-              <Frame pic={lead} lead video={isStill(item, lead)} />
+              <Frame pic={lead} lead item={item} />
             </span>
           ) : null}
           {clamp > 0 && body.replies.length ? (
@@ -122,7 +122,7 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
           ) : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Frame pic={lead} lead video={isStill(item, lead)} />
+              <Frame pic={lead} lead item={item} />
             </span>
           ) : null}
           {mode === 'poster' ? (
@@ -130,11 +130,11 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
               {pics.length >= 2 && posterH < innerW * 0.55 ? (
                 <PictureRow count={Math.min(pics.length, wide ? 3 : 2)} className="h-full">
                   {pics.slice(0, wide ? 3 : 2).map((pic, i) => (
-                    <Frame key={pic} pic={pic} lead={i === 0} video={isStill(item, pic)} />
+                    <Frame key={pic} pic={pic} lead={i === 0} item={item} />
                   ))}
                 </PictureRow>
               ) : lead ? (
-                <Frame pic={lead} lead video={isStill(item, lead)} />
+                <Frame pic={lead} lead item={item} />
               ) : null}
             </span>
           ) : null}

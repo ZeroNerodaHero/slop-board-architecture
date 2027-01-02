@@ -363,6 +363,12 @@ pub(crate) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
 }
 
+pub(crate) fn upright_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let turned = is_turned_webp(bytes) || decoder.orientation().is_ok_and(|turn| turn != Orientation::NoTransforms);
+    (!turned).then(|| decoder.dimensions())
+}
+
 pub(crate) fn decode_still(bytes: &[u8], format: Format) -> Result<DynamicImage, &'static str> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), image_format(format));
     reader.limits(limits());

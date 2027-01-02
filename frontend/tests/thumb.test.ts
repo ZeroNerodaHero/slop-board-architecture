@@ -22,8 +22,8 @@ test('anything else is left as it is', () => {
 
 const PICTURE = '/api/chat-images/abc';
 const ABOUT = '/api/users/ann/about-file/7';
-const sideOf = (box: [number, number], dots: number, shape?: Shape, src = PICTURE) => {
-  const { side, sure } = copyOf(src, box, dots, shape);
+const sideOf = (box: [number, number], dots: number, shape?: Shape, src = PICTURE, hint?: Shape) => {
+  const { side, sure } = copyOf(src, box, dots, shape, hint);
   return sure ? side : `${side} to look at`;
 };
 
@@ -45,6 +45,25 @@ test('every box gets the smallest copy that has all its points', () => {
     ['a tall one in a chat', [240, 320], [1500, 4000], [320, 816, 816]]
   ];
   for (const [what, box, shape, sides] of PLACES) assert.deepEqual([1, 2, 3].map((dots) => sideOf(box, dots, shape)), sides, what);
+});
+
+test('a picture of an about page of unknown shape is asked for whole', () => {
+  for (const box of [[620, 400], [180, 84]] as [number, number][]) assert.deepEqual([1, 2, 3].map((dots) => sideOf(box, dots, undefined, ABOUT)), [Infinity, Infinity, Infinity]);
+});
+
+test('a hint about the shape only settles whether a doubtful copy is large enough', () => {
+  for (const src of [PICTURE, ABOUT])
+    for (const hint of [1.5, [3000, 2000], 1.333, [1600, 1200], 0.6, [1000, 1600], [640, 480]] as Shape[])
+      for (const box of [[620, 400], [180, 84], [358, 200], [900, 300], [368, 154]] as [number, number][])
+        for (const dots of [1, 2, 3]) {
+          const bare = copyOf(PICTURE, box, dots);
+          const told = copyOf(src, box, dots, null, hint);
+          assert.equal(told.sure, true);
+          if (bare.sure) assert.equal(told.side, bare.side);
+          else assert.ok([bare.side, Infinity].includes(told.side));
+        }
+  const lead = (hint: Shape) => [1, 2, 3].map((dots) => sideOf([368, 154], dots, null, PICTURE, hint));
+  assert.deepEqual([lead(1.5), lead(1.333), lead([640, 480])], [[816, 816, 816], [816, 816, Infinity], [816, 816, Infinity]]);
 });
 
 test('no copy is ever taken that has fewer points than its box', () => {

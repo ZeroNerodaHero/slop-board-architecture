@@ -110,6 +110,7 @@ export interface ThreadCard {
   sunk: boolean
   excerpt: string
   thumb: string | null
+  thumbAspect?: number
   thumbRemoved?: boolean
   video?: boolean
   closed?: boolean
