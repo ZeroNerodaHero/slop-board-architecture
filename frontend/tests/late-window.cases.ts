@@ -33851,6 +33851,7 @@ for (const by of ['the button', 'the keys']) {
     await press('channel-open-theirs')
     fuFails(PUT_ONE, saveLeft)
     await fuGo()
+    assert.deepEqual([has('channel-name'), inWindow()], [true, 'channel name not saved: changed somewhere else'])
     await answerAll()
     room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'songs' } : one)) }
     await elsewhere({})
@@ -33931,4 +33932,211 @@ test('settings: a deleted role is told in the form opened again, which stays whe
   keptAs('news')
   await pass(600)
   assert.deepEqual([has('channel-name') && propsAt('channel-name').value, inWindow(), stage.shown], ['news', 'channel visibility not saved: no such role', []])
+})
+
+const LEFT_NAME = 'channel name not saved: changed somewhere else'
+const nameShown = () => [has('channel-name') && propsAt('channel-name').value, inWindow()]
+const namesSent = () => windowSent().map(({ name }) => name)
+const hearsGarden = async () => {
+  heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 9 })
+  await pass(300)
+}
+const cutThenLeft = async (hears: boolean) => {
+  room = counted()
+  await openOne()
+  slow = PUT_ONE
+  type('channel-name', 'news')
+  await saveKey()
+  lost = [/^PUT /, () => {
+    lost = null
+    throw new TypeError('Failed to fetch')
+  }]
+  waits.splice(0)[0]!.go()
+  await pass(300)
+  room = numberedName('garden', 9)
+  if (hears) await hearsGarden()
+  slow = new RegExp(`${/^PUT /.source}|${GROUP_READ.source}`)
+  lost = [/^PUT /, saveLeft]
+  await goAll(waits.splice(0))
+  assert.equal(inWindow(), LEFT_NAME)
+  const read = waits.splice(0)
+  assert.ok(read.length > 0 && read.every(({ ask }) => GROUP_READ.test(ask)), 'the group is not read yet')
+  return read
+}
+const answersPut = async (isLeft: boolean, stored?: string) => {
+  const out = waits.splice(0)
+  assert.equal(out.filter(({ ask }) => ask.startsWith('PUT ')).length, 1)
+  if (isLeft) lost = [/^PUT /, saveLeft]
+  if (stored) room = numberedName(stored, 11)
+  await goAll(out)
+}
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
+  const endsStored = (name: string) => {
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [by === 'the keys', '', []])
+    if (by === 'the keys') assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], [name, false])
+  }
+  const endsLeft = async () => {
+    leaveBox()
+    await pass(1000)
+    assert.deepEqual([nameShown(), keys.save!.dirty, namesSent(), stage.shown], [['garden', LEFT_NAME], false, [], []])
+  }
+
+  test(`settings: a name left for another owner's and saved again behind a second one stays in the box when the group is read late, and is stored last, saved by ${by}`, async () => {
+    const read = await cutThenLeft(true)
+    type('channel-name', 'second')
+    await saveKey()
+    const second = waits.splice(0)
+    assert.equal(second.length, 1)
+    type('channel-name', 'news')
+    await save()
+    windowSent()
+    slow = /^PUT /
+    room = numberedName('second', 10)
+    await goAll(read)
+    assert.deepEqual([nameShown(), namesSent()], [['news', ''], []])
+    await goAll(second)
+    assert.deepEqual([namesSent(), nameShown()], [['news'], ['news', '']])
+    await answersPut(false, 'news')
+    endsStored('news')
+  })
+
+  test(`settings: a name saved again behind a second one before another owner's rename is heard is sent after the second one is left, and the line stands once it is left too, saved by ${by}`, async () => {
+    const read = await cutThenLeft(false)
+    type('channel-name', 'second')
+    await saveKey()
+    const second = waits.splice(0)
+    type('channel-name', 'news')
+    await save()
+    windowSent()
+    slow = /^PUT /
+    await goAll(read)
+    assert.deepEqual([nameShown(), namesSent()], [['news', ''], []])
+    lost = [/^PUT /, saveLeft]
+    await goAll(second)
+    assert.deepEqual([namesSent(), nameShown()], [['news'], ['news', LEFT_NAME]])
+    await answersPut(true)
+    await endsLeft()
+  })
+
+  test(`settings: the line of a second name that was left goes when a name saved after another owner's rename was heard is stored, the group read late, saved by ${by}`, async () => {
+    const read = await cutThenLeft(false)
+    type('channel-name', 'second')
+    await saveKey()
+    const second = waits.splice(0)
+    await hearsGarden()
+    type('channel-name', 'news')
+    await save()
+    windowSent()
+    slow = /^PUT /
+    await goAll(read)
+    lost = [/^PUT /, saveLeft]
+    await goAll(second)
+    assert.deepEqual([namesSent(), nameShown()], [['news'], ['news', LEFT_NAME]])
+    await answersPut(false, 'news')
+    endsStored('news')
+  })
+
+  test(`settings: a name left for another owner's while a newer one is out is told at once, and the line goes when the newer one is stored, saved by ${by}`, async () => {
+    room = counted()
+    await openOne()
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await saveKey()
+    room = numberedName('garden', 9)
+    await hearsGarden()
+    type('channel-name', 'second')
+    await save()
+    windowSent()
+    assert.equal(inWindow(), '')
+    await answersPut(true)
+    assert.deepEqual([namesSent(), nameShown()], [['second'], ['second', LEFT_NAME]])
+    await answersPut(false, 'second')
+    endsStored('second')
+  })
+
+  for (const words of [['news', 'second', 'news'], ['second', 'second'], ['news', 'one']])
+    test(`settings: ${words.join(', then ')} saved while the first is out: the last is sent once the first is left for another owner's, and the line stands when it is left too, saved by ${by}`, async () => {
+      room = counted()
+      await openOne()
+      slow = /^PUT /
+      for (const [i, word] of words.entries()) {
+        type('channel-name', word)
+        await (i === words.length - 1 ? save() : saveKey())
+      }
+      windowSent()
+      room = numberedName('garden', 9)
+      if (words.at(-1) === 'one') await hearsGarden()
+      await answersPut(true)
+      assert.deepEqual([namesSent(), nameShown()], [[words.at(-1)], [words.at(-1), LEFT_NAME]])
+      await answersPut(true)
+      await endsLeft()
+    })
+}
+
+test('settings: a name left while a newer one is out is told at the top when its form was cancelled, and the line goes when the newer one is stored', async () => {
+  room = counted()
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await nameAndSave('second')
+  await press('channel-cancel')
+  room = numberedName('garden', 9)
+  await hearsGarden()
+  await answersPut(true)
+  assert.match(inWindow(), /name not saved: changed somewhere else$/)
+  await answersPut(false, 'second')
+  assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, '', []])
+})
+
+test('settings on a phone: two names left one after the other are told in one notice', async () => {
+  try {
+    room = counted()
+    await openOne()
+    onPhoneNow(true)
+    slow = /^PUT /
+    await nameAndSave('news')
+    await nameAndSave('second')
+    room = numberedName('garden', 9)
+    await answersPut(true)
+    const told = [...stage.shown]
+    assert.equal(told.length, 1)
+    assert.match(told[0]!, /changed somewhere else$/)
+    await answersPut(true)
+    await pass(1000)
+    assert.deepEqual(stage.shown, told)
+  } finally {
+    onPhoneNow(false)
+  }
+})
+
+for (const again of [true, false])
+  test(`settings: a name ${again ? 'saved again' : 'carried along with a new cooldown'} after another owner set a cooldown, its first save left then, is ${again ? 'sent again' : 'not sent again'}`, async () => {
+    room = counted()
+    await openOne()
+    slow = /^PUT /
+    await nameAndSave('news')
+    await elsewhere({ cooldown: 60 })
+    if (!again) await press('channel-cooldown-0')
+    await submit('channel-name')
+    windowSent()
+    room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'garden', save_seq: 9 } : one)) } as never
+    await answersPut(true)
+    assert.deepEqual([namesSent(), nameShown()[0]], again ? [['news'], 'news'] : [[], 'garden'])
+  })
+
+test('settings: a name left after settings were closed is told though an older one was told in them', async () => {
+  room = counted()
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await nameAndSave('second')
+  room = numberedName('garden', 9)
+  await answersPut(true)
+  assert.equal(inWindow(), LEFT_NAME)
+  await shut()
+  stage.shown.length = 0
+  await answersPut(true)
+  await pass(1000)
+  assert.equal(stage.shown.length, 1)
+  assert.match(stage.shown[0]!, /changed somewhere else$/)
 })
