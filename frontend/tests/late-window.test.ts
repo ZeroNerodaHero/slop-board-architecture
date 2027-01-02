@@ -18041,6 +18041,26 @@ for (const [part, why, line] of [
     assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, `${line}: ${why}`, []])
   })
 
+test('settings: the untouched form opened again over a role that was changed somewhere else stays open with its line when it is saved by the keys', async () => {
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await saveKey()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  lost = [/^PUT /, () => saveLeft()]
+  await answerAll()
+  await pass(500)
+  lost = null
+  const LINE = 'channel visibility not saved: changed somewhere else'
+  assert.deepEqual([has('channel-name'), inWindow()], [true, LINE])
+  puts.length = 0
+  assert.equal(keys.save!.dirty, false)
+  if (keys.save!.dirty) await saveKey()
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name') && lit('seers-everyone', 'role-red'), inWindow(), stage.shown], [[], [true, false], LINE, []])
+})
+
 test('settings: a role ticked on and off in the form opened again over one that was changed somewhere else sends nothing, and the button closes the form and moves the line to the top', async () => {
   await openOne()
   slow = /^PUT /
