@@ -2881,7 +2881,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     [server]
   );
   const here = useWindowUp();
-  const toldOver = useRef(new Set<number>());
+  const toldBy = useRef(new Map<string, number>());
   const lineAsks = useRef<{ opening: number; of: Titles } | null>(null);
   const leftAsks = useRef(new Map<string, { form: ChannelDraft; word: string; of: Titles }>());
   const heldOpen = useRef(new Set<number>());
@@ -3246,8 +3246,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const out = saving?.draft.opening === open.opening ? wantedOf.current.get(open.opening) : undefined;
     const isMore = (nameOwed(open, room, draftItem) && (!out || cleanName(open.name) !== cleanName(out.name))) || (!isVoice(draftItem) && cooldownOwed(open, draftItem) && open.cooldown !== out?.cooldown);
     if (isSecond && (!isMore || (!isOther && alikeChannel(before, open)))) return;
-    const isUntouched = toldOver.current.has(open.opening) && !wantedOf.current.has(open.opening) && (!open.picked?.seers || (isPutBack(open, draftItem) && open.tried.seers.length === 0)) && (!open.picked?.cooldown || (open.tappedWait === true && open.tried.cooldown.length === 0)) && untouchedChannel(open) && !isMore && seersOwed(open, room, draftItem) === null;
-    if (!stay && isUntouched && allHeld(lineOf(open)).length === 0) return closeForm(open, () => null);
+    const isUntouched = (toldBy.current.get(lineOf(open)) ?? open.opening) !== open.opening && !wantedOf.current.has(open.opening) && (!open.picked?.seers || (isPutBack(open, draftItem) && open.tried.seers.length === 0)) && (!open.picked?.cooldown || (open.tappedWait === true && open.tried.cooldown.length === 0)) && untouchedChannel(open) && !isMore && seersOwed(open, room, draftItem) === null;
+    if (isUntouched && allHeld(lineOf(open)).length === 0) return stay ? undefined : closeForm(open, () => null);
     if (open.isRefused) setDraft((now) => now && { ...now, isRefused: undefined });
     if (stay) savedByKeys.current.add(open.opening);
     clickedAt.current = timeNow();
@@ -3313,7 +3313,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (isOpen) read.add(asking);
       if (isOpen || !now || lineOf(now) === key) lineAsks.current = isOpen ? { opening: asking, of } : null;
       const told = next && { ...next, alone: false, of, ...(isGone && { page: true as const }) };
-      if (now && !sameOpening(now, held) && lineOf(now) === key) toldOver.current[told ? 'add' : 'delete'](now.opening);
+      if (told) toldBy.current.set(key, held.opening);
+      else toldBy.current.delete(key);
       const left = asking !== undefined && !isOpen && here.current ? channelOf(roomNow(room).channels, wantedOf.current.get(asking) ?? held) : undefined;
       if (left) leftAsks.current.set(key, { form: held, word: seersWord(keptIds(roomNow(room), left), left.hidden), of });
       else leftAsks.current.delete(key);

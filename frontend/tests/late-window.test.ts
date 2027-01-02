@@ -17432,7 +17432,7 @@ for (const by of ['the keys', 'the button'] as const)
 
 for (const by of ['the keys', 'the button'] as const)
   for (const own of [false, true])
-    test(`settings: a save that has nothing to send and finds no other one out leaves the line of another channel${own ? ' and ends the one of its own' : ''}, saved by ${by}`, async () => {
+    test(`settings: a save that has nothing to send and finds no other one out leaves the line of another channel${own ? ' and the one of its own' : ''}, saved by ${by}`, async () => {
       await openOne()
       if (own) {
         lost = [/one\/cooldown$/, () => says(403, { error: 'not allowed' })]
@@ -17449,10 +17449,14 @@ for (const by of ['the keys', 'the button'] as const)
       await press('channel-open-one')
       const other = '#two cooldown not saved: not allowed'
       const first = inWindow()
+      const inForm = inOpenForm()
       const before = puts.length
       await (by === 'the keys' ? saveKey() : submit('channel-name'))
       await pass(300)
-      assert.deepEqual([first.includes(other), inWindow(), inOpenForm(), puts.length - before], [true, other, '', 0])
+      const both = '#one cooldown not saved: not allowed; #two cooldown not saved: not allowed'
+      const shown = own && by === 'the keys' ? [first, inForm] : [own ? both : other, '']
+      if (own) assert.match(first, /cooldown not saved: not allowed.*#two cooldown not saved: not allowed/)
+      assert.deepEqual([first.includes(other), inWindow(), inOpenForm(), puts.length - before, has('channel-name')], [true, ...shown, 0, by === 'the keys'])
     })
 
 for (const by of ['the keys', 'the button'] as const) {
@@ -18740,6 +18744,25 @@ for (const [how, hears, away, lostAt] of [
     await pass(1000)
     assert.deepEqual(rolePuts().at(-1), 'one/roles []')
     assert.deepEqual([stage.shown, inWindow()], [[], ''])
+  })
+for (const touched of [false, true])
+  test(`settings: a line told while the form was closed stays at the top when the button of the form opened again sends nothing, ${touched ? 'a cooldown pressed and put back' : 'nothing pressed'}`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-role-red')
+    await press('channel-cancel')
+    lost = [ROLES_PUT, saveLeft]
+    await answerAll()
+    lost = null
+    const LINE = 'visibility not saved: changed somewhere else'
+    assert.equal(inWindow(), `#one ${LINE}`)
+    await press('channel-open-one')
+    assert.equal(inWindow(), `channel ${LINE}`)
+    puts.length = 0
+    if (touched) for (const id of ['channel-cooldown-30', 'channel-cooldown-0']) await press(id)
+    await submit('channel-name')
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, `#one ${LINE}`, []])
   })
 type LeftWaiting = { start?: ByOther; mine?: string[]; news?: ByOther; meanwhile?: () => unknown; stored: ByOther; gap?: () => unknown }
 const litAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
