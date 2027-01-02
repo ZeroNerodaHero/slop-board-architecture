@@ -2178,6 +2178,7 @@ test('settings: a refused ban of a name that is no member goes when somebody els
   await failsWith('broke')
   slow = null
   heard({ what: 'banned', who: 'pal1', members: 2, reason: '' })
+  heard({ what: 'unbanned', who: 'dan' })
   await settle()
   assert.equal(inManage(), 'broke')
   heard({ what: 'banned', who: 'dan', members: 2, reason: '' })

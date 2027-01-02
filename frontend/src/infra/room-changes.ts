@@ -163,7 +163,7 @@ export function timeoutEnd({ name, until, news }: Unlisted, now: ModNews): numbe
   return ((fact?.what === 'timeout' ? fact.until : until) ?? 0) * 1000;
 }
 
-export const wasBannedSince = ({ name, news }: Unlisted, now: ModNews): boolean => heardSince(news, now, 'banned', name) !== undefined;
+export const wasBannedSince = ({ name, until, news }: Unlisted, now: ModNews): boolean => until === undefined && heardSince(news, now, 'banned', name)?.what === 'banned';
 
 export function withMemberNews(news: MemberNews, change: GroupChange): MemberNews {
   if (change.what === 'left' || change.what === 'banned' || change.what === 'unbanned') return new Map(news).set(change.who, change.what);
