@@ -340,7 +340,7 @@ export interface BoardFields {
   slots: number;
   bumpLimit: number;
   postMax: number;
-  strictSfw: boolean;
+  nsfw: boolean;
   autoArchive: boolean;
   siteModsOnly: boolean;
   category: string;

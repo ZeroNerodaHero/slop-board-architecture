@@ -359,7 +359,6 @@ struct BoardRow {
     slots: i32,
     bump_limit: i32,
     post_max: i32,
-    strict_sfw: bool,
     nsfw: bool,
     auto_archive: bool,
     site_mods_only: bool,
@@ -373,7 +372,7 @@ struct BoardRow {
 fn board_json(row: &BoardRow) -> Value {
     json!({
         "slug": row.slug, "title": row.title, "description": row.description, "belong": row.belong, "dont": row.dont, "note": row.note,
-        "hue": row.hue, "slots": row.slots, "bumpLimit": row.bump_limit, "postMax": row.post_max, "strictSfw": row.strict_sfw, "nsfw": row.nsfw,
+        "hue": row.hue, "slots": row.slots, "bumpLimit": row.bump_limit, "postMax": row.post_max, "nsfw": row.nsfw,
         "autoArchive": row.auto_archive, "siteModsOnly": row.site_mods_only, "category": row.category, "threads": row.threads,
         "posts": row.posts, "images": row.images, "archived": row.archived,
     })
@@ -388,7 +387,7 @@ fn site_totals(boards: &[BoardRow]) -> Value {
     })
 }
 
-const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.strict_sfw, b.nsfw, b.auto_archive, b.site_mods_only, b.category, b.thread_count AS threads,
+const BOARD_COLS: &str = "b.slug, b.name AS title, b.description, b.belong, b.dont, b.note, b.hue, b.slot_cap AS slots, b.bump_limit, b.post_max, b.nsfw, b.auto_archive, b.site_mods_only, b.category, b.thread_count AS threads,
     (SELECT count(*) + COALESCE(sum(t.reply_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS posts,
     (SELECT COALESCE(sum(t.image_count), 0) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NULL)::bigint AS images,
     (SELECT count(*) FROM board_threads t WHERE t.board_id = b.id AND t.archived_at IS NOT NULL) AS archived";
@@ -2868,7 +2867,6 @@ struct BoardWrite {
     slots: Option<i32>,
     bump_limit: Option<i32>,
     post_max: Option<i32>,
-    strict_sfw: Option<bool>,
     nsfw: Option<bool>,
     auto_archive: Option<bool>,
     site_mods_only: Option<bool>,
@@ -2934,8 +2932,8 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, body:
     slug_ok(&slug)?;
     let title = body.title.unwrap_or_default();
     sqlx::query(
-        "INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, strict_sfw, auto_archive, site_mods_only, category, nsfw, position)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, (SELECT COALESCE(max(position), 0) + 1 FROM boards))",
+        "INSERT INTO boards (slug, name, description, belong, dont, note, hue, slot_cap, bump_limit, post_max, auto_archive, site_mods_only, category, nsfw, position)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, (SELECT COALESCE(max(position), 0) + 1 FROM boards))",
     )
     .bind(&slug)
     .bind(title.trim())
@@ -2947,7 +2945,6 @@ async fn admin_board_create(State(s): State<AppState>, headers: HeaderMap, body:
     .bind(body.slots.unwrap_or(150))
     .bind(body.bump_limit.unwrap_or(300))
     .bind(body.post_max.unwrap_or(2000))
-    .bind(body.strict_sfw.unwrap_or(false))
     .bind(body.auto_archive.unwrap_or(true))
     .bind(body.site_mods_only.unwrap_or(false))
     .bind(body.category.as_deref().map(category_of).unwrap_or_default())
@@ -2970,8 +2967,8 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
         "UPDATE boards SET
             name = COALESCE($2, name), description = COALESCE($3, description), belong = COALESCE($4, belong), dont = COALESCE($5, dont), note = COALESCE($6, note),
             hue = COALESCE($7, hue), slot_cap = COALESCE($8, slot_cap), bump_limit = COALESCE($9, bump_limit), post_max = COALESCE($10, post_max),
-            strict_sfw = COALESCE($11, strict_sfw), auto_archive = COALESCE($12, auto_archive), site_mods_only = COALESCE($13, site_mods_only),
-            category = COALESCE($14, category), nsfw = COALESCE($15, nsfw)
+            auto_archive = COALESCE($11, auto_archive), site_mods_only = COALESCE($12, site_mods_only),
+            category = COALESCE($13, category), nsfw = COALESCE($14, nsfw)
          WHERE id = $1",
     )
     .bind(id)
@@ -2984,7 +2981,6 @@ async fn admin_board_patch(State(s): State<AppState>, headers: HeaderMap, Path(s
     .bind(body.slots)
     .bind(body.bump_limit)
     .bind(body.post_max)
-    .bind(body.strict_sfw)
     .bind(body.auto_archive)
     .bind(body.site_mods_only)
     .bind(body.category.as_deref().map(category_of))
@@ -4264,7 +4260,6 @@ pub(crate) mod tests {
             slots: 150,
             bump_limit: 300,
             post_max: 2000,
-            strict_sfw: false,
             nsfw: false,
             auto_archive: true,
             site_mods_only: false,
@@ -5524,7 +5519,7 @@ pub(crate) mod tests {
         assert_eq!(now, reversed);
         admin_board_order(State(s.clone()), ops(), Ok(Json(BoardOrder { slugs: all }))).await.unwrap();
         let added = format!("adn{run}");
-        let created = admin_board_create(State(s.clone()), ops(), Ok(Json(BoardWrite { slug: Some(added.clone()), title: Some("added".into()), hue: None, description: None, belong: None, dont: None, note: None, slots: None, bump_limit: None, post_max: None, strict_sfw: None, nsfw: None, auto_archive: None, site_mods_only: None, category: None }))).await.unwrap();
+        let created = admin_board_create(State(s.clone()), ops(), Ok(Json(BoardWrite { slug: Some(added.clone()), title: Some("added".into()), hue: None, description: None, belong: None, dont: None, note: None, slots: None, bump_limit: None, post_max: None, nsfw: None, auto_archive: None, site_mods_only: None, category: None }))).await.unwrap();
         assert_eq!(created.status(), StatusCode::CREATED);
         let last: Vec<String> = sqlx::query_scalar("SELECT slug FROM boards ORDER BY position DESC, slug DESC LIMIT 1").fetch_all(&db).await.unwrap();
         assert_eq!(last, vec![added.clone()]);
@@ -5533,7 +5528,7 @@ pub(crate) mod tests {
         assert_eq!(listed().await, json!(false), "a new board has it off");
         switched(BoardWrite { nsfw: Some(true), ..Default::default() }).await.unwrap();
         assert_eq!(listed().await, json!(true));
-        switched(BoardWrite { hue: Some(9), strict_sfw: Some(true), ..Default::default() }).await.unwrap();
+        switched(BoardWrite { hue: Some(9), ..Default::default() }).await.unwrap();
         assert_eq!(listed().await, json!(true), "a save without it leaves it");
         switched(BoardWrite { nsfw: Some(false), ..Default::default() }).await.unwrap();
         assert_eq!(listed().await, json!(false));

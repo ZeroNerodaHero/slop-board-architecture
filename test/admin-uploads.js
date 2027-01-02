@@ -30,7 +30,7 @@ const TALL = { text: 'a few made-up words in a post' };
 const post = (id) => ({ id, anon: 'a1', text: TALL.text, author: null, at: NOW - id * MINUTE, images: id % 9 ? [] : [uuid(id)], audio: false, file: null });
 const POSTS = [many(100, (i) => post(i + 120)), many(90, (i) => post(i + 220))];
 const thread = { slug: 'made-up', subject: 'a made-up thread', replies: 189, images: 9, bumpedAt: NOW, createdAt: NOW - 9e6, sticky: false, locked: false, sunk: false, archivedAt: null, archiveReason: null };
-const board = { slug: 'tech', title: 'technology', category: 'main', hue: 210, slots: 100, bumpLimit: 300, postMax: 500, strictSfw: false, autoArchive: true, siteModsOnly: false, description: '', belong: '', dont: '', note: '', threads: 1, position: 0, archivedAt: null };
+const board = { slug: 'tech', title: 'technology', category: 'main', hue: 210, slots: 100, bumpLimit: 300, postMax: 500, nsfw: false, autoArchive: true, siteModsOnly: false, description: '', belong: '', dont: '', note: '', threads: 1, position: 0, archivedAt: null };
 
 const COVER = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="21"><linearGradient id="a" x2="1" y2="1"><stop stop-color="#4661c8"/><stop offset="1" stop-color="#c8ab57"/></linearGradient><rect width="32" height="21" fill="url(#a)"/></svg>').toString('base64')}`;
 
