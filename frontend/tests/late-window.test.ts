@@ -17955,6 +17955,65 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       assert.deepEqual([puts.includes('one/cooldown 60') || puts, stage.shown, closes ? '' : inWindow()], [true, [], ''])
     })
 
+{
+  const noAnswer = (): void => {
+    lost = [ROLES_PUT, () => says(502, { error: 'no answer here' })]
+  }
+  const deletes = async (id: string) => {
+    room = { ...room, roles: room.roles.filter((one) => one.id !== id) }
+    await elsewhere({})
+  }
+  const LINE = 'channel visibility not saved: no answer here'
+  for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+    for (const left of ['the form was cancelled', 'settings were closed twice'] as const)
+      for (const red of ['is on the channel', 'may still arrive, and lands then', 'may still arrive, and is deleted then', 'may still arrive, and a later green is stored then'] as const)
+        test(`settings: the line of a blue without an answer ${red === 'is on the channel' ? 'goes' : 'stays'} when blue is deleted while an older red without an answer ${red}, ${left} in between, saved by ${by}`, async () => {
+          withThree({})
+          await openOne()
+          await press('channel-role-red')
+          noAnswer()
+          await save()
+          await pass(12_000)
+          lost = null
+          if (left === 'the form was cancelled') await press('channel-cancel')
+          else
+            for (const last of [false, true]) {
+              await shut()
+              await press('group-manage-open')
+              await pass(300)
+              await press('manage-tab-channels')
+              if (last) break
+              await press('channel-open-one')
+            }
+          await press('channel-open-one')
+          stage.shown.length = 0
+          await press('channel-role-blue')
+          noAnswer()
+          await save()
+          await pass(12_000)
+          lost = null
+          assert.deepEqual([lit('role-red', 'role-blue'), inWindow()], [[false, true], LINE])
+          if (red === 'is on the channel') {
+            await elsewhere({ roles: ['red'] })
+            assert.deepEqual([lit('role-blue'), inWindow()], [[true], LINE])
+          }
+          await deletes('blue')
+          await pass(500)
+          assert.equal(inWindow(), red === 'is on the channel' ? '' : LINE)
+          if (red === 'is on the channel') return assert.deepEqual([lit('role-red', 'role-green'), stage.shown], [[true, false], []])
+          assert.deepEqual(lit('role-red', 'role-green'), [false, false])
+          if (red.endsWith('lands then')) await elsewhere({ roles: ['red'] })
+          if (red.endsWith('deleted then')) await deletes('red')
+          if (red.endsWith('stored then')) {
+            storing = true
+            await press('channel-role-green')
+            await save()
+          }
+          await pass(500)
+          assert.deepEqual([inWindow(), stage.shown], ['', []])
+        })
+}
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
