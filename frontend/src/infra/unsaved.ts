@@ -15,6 +15,7 @@ export interface Unsaved {
   named?: string[];
   over?: true;
   page?: true;
+  inSettings?: true;
   isRange?: true;
   late?: Late;
   kept?: true;
