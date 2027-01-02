@@ -52,6 +52,10 @@ pub(crate) fn address(url: &Url) -> Option<Url> {
     Url::parse_with_params("https://publish.x.com/oembed", [("omit_script", "1"), ("dnt", "1"), ("url", &x_post(url)?)]).ok()
 }
 
+pub(crate) fn of_a_video(url: &Url) -> Option<Url> {
+    matches!(og::poster(url)?, og::Poster::Picture(_)).then(|| Url::parse_with_params("https://www.youtube.com/oembed", [("format", "json"), ("url", url.as_str())]).ok())?
+}
+
 pub(crate) fn says_nothing(url: &Url) -> bool {
     named(url, &X) || named(url, &REDDIT_SHORT) || reddit_share(url)
 }

@@ -20,7 +20,7 @@ const { QueryClientProvider } = await import('@tanstack/react-query')
 const { createElement, useLayoutEffect } = await import('react')
 const { createRoot } = await import('react-dom/client')
 
-type Stored = { id: number; text: string; card?: object; still?: object }
+type Stored = { id: number; text: string; card?: object; still?: object; links?: object[] }
 const CARD = { url: 'https://news.example.com/story', title: 'a story' }
 const STILL = { url: 'https://youtu.be/jNQXAC9IVRw', image: { id: '0c8f1b0e-1111-4222-8333-444455557777', width: 480, height: 360 } }
 const PAGE = 200
@@ -161,6 +161,59 @@ test('hiding takes the card off at once and a refusal puts it back', async () =>
   await assert.rejects(hideCard('tech', slug, at(id)!), /admins only/)
   await rest()
   assert.deepEqual(at(id)?.card, CARD)
+})
+
+const link = (at: number, over = {}) => ({ url: `https://youtu.be/abcdefghi0${at}`, title: `film ${at}`, image: { ...STILL.image, id: STILL.image.id.slice(0, -1) + at }, ...over })
+const places = (id: number) => at(id)?.links?.map((one) => `${one.at}${one.hidden ? ' hidden' : ` ${one.title}`}`)
+
+test('the links of a post stand in their order, a late one too', async () => {
+  const id = stored[1]!.id
+  tell(id, 'link', link(3), { at: 3, url: link(3).url })
+  tell(id, 'still', link(0), { at: 0, url: link(0).url })
+  tell(id, 'card', CARD, { at: 2, url: CARD.url })
+  tell(id, 'link', { url: 'javascript:alert(1)', title: 'no' }, { at: 4, url: 'javascript:alert(1)' })
+  tell(id, 'link', null, { at: 5, url: 'javascript:alert(1)' })
+  await rest()
+  assert.deepEqual(places(id), ['0 film 0', '2 a story', '3 film 3'])
+  assert.deepEqual([at(id)?.still, at(id)?.card], [link(0), CARD])
+  tell(id, 'link', link(1), { at: 1, url: link(1).url })
+  await rest()
+  assert.deepEqual(places(id), ['0 film 0', '1 film 1', '2 a story', '3 film 3'])
+  assert.deepEqual(at(id)?.links?.[1], { ...link(1), at: 1 })
+  assert.equal(at(stored[0]!.id)?.links, undefined)
+})
+
+test('a link that came while the thread was read joins the ones of the answer', async () => {
+  const id = stored[1]!.id
+  stored[1] = { ...stored[1]!, still: link(0), links: [{ ...link(0), at: 0 }, { at: 1, url: link(1).url, hidden: true }, { ...link(2), at: 'x' }, null as never] }
+  const go = held()
+  const again = queryClient.refetchQueries({ queryKey: ['board', 'tech'] })
+  await sleep(10)
+  tell(id, 'link', link(2), { at: 2, url: link(2).url })
+  go()
+  await again
+  await rest()
+  assert.deepEqual(places(id), ['0 film 0', '1 hidden', '2 film 2'])
+})
+
+test('hiding one link leaves the others, and a refusal puts it back in its place', async () => {
+  const id = stored[1]!.id
+  stored[1] = { ...stored[1]!, still: link(0), card: CARD, links: [{ ...link(0), at: 0 }, { ...CARD, at: 1 }, { ...link(2), at: 2 }] }
+  await queryClient.refetchQueries({ queryKey: ['board', 'tech'] })
+  await rest()
+  await hideCard('tech', slug, at(id)!, link(2).url)
+  await rest()
+  assert.deepEqual(places(id), ['0 film 0', '1 a story', '2 hidden'])
+  await hideCard('tech', slug, at(id)!, 'https://example.com/not-there')
+  await hideCard('tech', slug, at(id)!)
+  await rest()
+  assert.deepEqual([places(id), at(id)?.card], [['0 film 0', '1 hidden', '2 hidden'], null])
+  const post = `/api/boards/tech/threads/${slug}/posts/${id}`
+  assert.deepEqual(sent, [`${post}/links/hide`, `${post}/card/hide`])
+  refuse = true
+  await assert.rejects(hideCard('tech', slug, at(id)!, link(0).url), /admins only/)
+  await rest()
+  assert.deepEqual([places(id), at(id)?.still], [['0 film 0', '1 hidden', '2 hidden'], link(0)])
 })
 
 test('only a card that comes or goes on a shown post moves the page', () => {

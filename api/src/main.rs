@@ -109,6 +109,8 @@ mod slot_ctl;
 mod slots;
 mod socket;
 mod ssrf;
+#[cfg(test)]
+mod stand_in_sites;
 mod still;
 mod stats_follow;
 mod stats_sessions;

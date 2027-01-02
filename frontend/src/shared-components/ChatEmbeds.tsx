@@ -156,16 +156,16 @@ const LOOKS: Record<Provider, { name: string; bg: string; Icon: RemixiconCompone
 export function ChatEmbeds({ text, card }: { text: string; card?: LinkEmbed | null }) {
   const on = useAtomValue(showEmbedsAtom);
   const embeds = useMemo(() => (on && text ? embedsOf(codeFree(text)) : []), [on, text]);
-  return <EmbedTiles embeds={embeds} from={TALK_FROM} card={card} />;
+  return <EmbedTiles embeds={embeds} from={TALK_FROM} cards={[card]} />;
 }
 
-export function EmbedTiles({ embeds, from, card, className }: { embeds: Embed[]; from: string; card?: LinkEmbed | null; className?: string }) {
+export function EmbedTiles({ embeds, from, cards, className }: { embeds: Embed[]; from: string; cards: readonly (LinkEmbed | null | undefined)[]; className?: string }) {
   if (embeds.length === 0) return null;
-  const pictured = card?.image ? embedOf(card.url)?.player : null;
+  const pictures = new Map(cards.flatMap((card) => (card?.image ? [[embedOf(card.url)?.player, embedImageSrc(card.image)] as const] : [])));
   return (
     <span data-embeds="" className={cn('mt-1 flex max-w-full flex-col gap-1', className)}>
       {embeds.map((embed) => (
-        <EmbedCard key={embed.player ?? embed.href} embed={embed} from={from} picture={card?.image && embed.player && embed.player === pictured ? embedImageSrc(card.image) : null} />
+        <EmbedCard key={embed.player ?? embed.href} embed={embed} from={from} picture={(embed.player && pictures.get(embed.player)) || null} />
       ))}
     </span>
   );

@@ -287,6 +287,11 @@ pub(crate) fn mime_of(value: Option<&HeaderValue>) -> String {
 }
 
 pub(crate) async fn fetch(url: Url, want: &Want<'_>) -> Result<Fetched, Refused> {
+    #[cfg(test)]
+    if let Some(near) = crate::stand_in_sites::near(&url) {
+        let client = client_for(Guard::lab()).map_err(|e| Refused::Fetch(e.to_string()))?;
+        return fetch_with(&client, Guard::lab(), near, want).await;
+    }
     let client = strict_client().ok_or_else(|| Refused::Fetch("no client".into()))?;
     fetch_with(client, Guard::STRICT, url, want).await
 }

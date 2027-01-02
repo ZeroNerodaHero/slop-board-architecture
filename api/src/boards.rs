@@ -77,6 +77,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}", get(inspect_post).delete(delete_post))
         .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}/ask", post(ask))
         .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}/card/hide", post(hide_card))
+        .route("/api/boards/{slug}/threads/{thread}/posts/{post_id}/links/hide", post(hide_link))
         .route("/api/boards/{slug}/threads/{thread}/continuations/{to_id}", delete(unlink))
         .route("/api/board-files/{id}", get(board_files::show))
         .route("/api/feed", get(feed))
@@ -897,7 +898,8 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
     let has_after = after.is_some() && extra;
     let post_ids: Vec<Uuid> = rows.iter().map(|row| row.7).collect();
     let reply_ids: Vec<i64> = rows.iter().filter_map(|row| row.8).collect();
-    let cards = async { Ok(board_cards::on_posts(&s.db, &post_ids).await) };
+    let texts: Vec<(Uuid, &str)> = rows.iter().map(|row| (row.7, row.2.as_str())).collect();
+    let cards = async { Ok(board_cards::on_posts(&s.db, &texts).await) };
     let (pictures, voices, files, targets, cards) = tokio::try_join!(pictures_of(&s.db, &post_ids), voices_of(&s.db, &post_ids), files_of(&s.db, &post_ids), reply_targets(&s.db, &reply_ids), cards)?;
     let mut ids: Vec<Uuid> = rows.iter().filter(|row| row.5).filter_map(|row| row.6).collect();
     ids.extend(targets.values().filter(|target| target.show).filter_map(|target| target.author_id));
@@ -910,8 +912,8 @@ async fn page_posts(s: &AppState, thread: Uuid, after: Option<i64>, before: Opti
             let reply = row.8.and_then(|id| targets.get(&id).map(|target| reply_json(id, target, &authors)));
             let file = files.get(&row.7);
             let mut post = post_json(row.0, &row.1, &row.2, images, voices.get(&row.7), file.map(|f| &f.0), file.and_then(|f| f.1), row.8, reply.as_ref(), row.3, row.4, author.as_ref());
-            for (part, card) in cards.get(&row.7).into_iter().flatten() {
-                post[part.as_str()] = json!(card);
+            for (key, shown) in cards.get(&row.7).into_iter().flatten() {
+                post[key.as_str()] = shown.clone();
             }
             post
         })
@@ -2709,10 +2711,23 @@ async fn delete_post(State(s): State<AppState>, headers: HeaderMap, Path((slug, 
     Ok(private_json(StatusCode::NO_CONTENT, Value::Null, None))
 }
 
+#[derive(Deserialize)]
+struct LinkBody {
+    url: String,
+}
+
 async fn hide_card(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>) -> Result<Response, ApiError> {
+    hide_on(s, headers, (slug, thread, post_id), board_cards::Hide::Card).await
+}
+
+async fn hide_link(State(s): State<AppState>, headers: HeaderMap, Path((slug, thread, post_id)): Path<(String, String, i64)>, Json(body): Json<LinkBody>) -> Result<Response, ApiError> {
+    hide_on(s, headers, (slug, thread, post_id), board_cards::Hide::Link(&body.url)).await
+}
+
+async fn hide_on(s: AppState, headers: HeaderMap, (slug, thread, post_id): (String, String, i64), which: board_cards::Hide<'_>) -> Result<Response, ApiError> {
     let actor = actor(&s, &headers).await?;
     let found = find_thread(&s, &slug, &thread).await?;
-    if !board_cards::hide(&s, (&slug, &thread, found.id), post_id).await? {
+    if !board_cards::hide(&s, (&slug, &thread, found.id), post_id, which).await? {
         return Err(coded(StatusCode::NOT_FOUND, "no such post", "not_found"));
     }
     audit("card.hide", &actor, &format!("post={post_id}"));
@@ -8997,6 +9012,300 @@ mod tests {
         r.del::<_, ()>(all).await.unwrap();
         board_cards::tests::try_now(&at.s, other).await;
         assert_ne!(at.card("kept", other).await, Value::Null);
+        at.clear().await;
+    }
+
+    fn film(tag: &str, n: usize) -> String {
+        format!("https://youtu.be/{tag}{:0>width$}", n, width = 11 - tag.len())
+    }
+
+    fn page(tag: &str, n: usize) -> String {
+        format!("https://news.stand-in.example/{tag}/{n}")
+    }
+
+    async fn unfurl_minute_passes(s: &AppState) {
+        s.redis.clone().del::<_, ()>(&["rl:unfurl:boards", "rl:unfurl:boards:more"]).await.unwrap();
+    }
+
+    fn tag_of(kind: &str) -> String {
+        format!("{kind}{:04x}", rand::random::<u16>())
+    }
+
+    impl Carded {
+        async fn since(&self) -> String {
+            let newest: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut self.s.redis.clone(), crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            newest.ids.first().map_or_else(|| "0".into(), |e| e.id.clone())
+        }
+
+        async fn told(&self, since: &str) -> Vec<Value> {
+            let heard: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut self.s.redis.clone(), crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+            let field = |e: &redis::streams::StreamId, name: &str| e.get::<String>(name).unwrap_or_default();
+            heard.ids.iter().filter(|e| field(e, "type") == "board_post_card" && field(e, "board") == self.slug).map(|e| serde_json::from_str(&field(e, "data")).unwrap()).collect()
+        }
+
+        async fn links(&self, post: i64) -> Vec<Value> {
+            self.shown("kept", post).await["links"].as_array().cloned().unwrap_or_default()
+        }
+
+        async fn pictures(&self, post: i64) -> Vec<Uuid> {
+            self.links(post).await.iter().filter_map(|link| link["image"]["id"].as_str()?.parse().ok()).collect()
+        }
+
+        async fn thread(&self) -> Uuid {
+            card_thread(&self.s.db, self.board, "kept", false, false, 1.0).await
+        }
+    }
+
+    fn ats(links: &[Value]) -> Vec<u64> {
+        links.iter().map(|link| link["at"].as_u64().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_every_link_of_a_post_gets_its_own_picture_and_words() {
+        let at = Carded::new("cla").await;
+        let tid = at.thread().await;
+        for (n, turns) in [(1, 1), (2, 1), (16, 4), (20, 4)] {
+            unfurl_minute_passes(&at.s).await;
+            let tag = tag_of("a");
+            let all: Vec<String> = (0..n).map(|i| if i % 3 == 2 { page(&tag, i) } else { film(&tag, i) }).collect();
+            let post = at.say(tid, &tag, &format!("{} and once more {}", all.join(" "), all.join("\n"))).await;
+            let since = at.since().await;
+            assert_eq!(board_cards::tests::work_off(&at.s, post).await, turns, "{n} links");
+            let links = at.links(post).await;
+            let kept = n.min(16);
+            assert_eq!(links.iter().map(|link| link["url"].as_str().unwrap()).collect::<Vec<_>>(), all[..kept], "in the order of the post");
+            assert_eq!(ats(&links), (0..kept as u64).collect::<Vec<_>>());
+            for (i, link) in links.iter().enumerate() {
+                let words = if i % 3 == 2 { format!("page {tag}/{i}") } else { format!("film {}", &all[i][17..]) };
+                assert_eq!(link["title"], json!(words));
+                assert_eq!(crate::stand_in_sites::asked(if i % 3 == 2 { &all[i] } else { &all[i][17..] }), if i % 3 == 2 { 1 } else { 2 }, "each site is asked once");
+            }
+            let pictures: HashSet<Uuid> = at.pictures(post).await.into_iter().collect();
+            assert_eq!(pictures.len(), kept, "each has its own picture");
+            let shas: i64 = sqlx::query_scalar("SELECT count(DISTINCT sha256) FROM chat_images WHERE id = ANY($1)").bind(pictures.into_iter().collect::<Vec<_>>()).fetch_one(&at.s.db).await.unwrap();
+            assert_eq!(shas as usize, kept);
+            let shown = at.shown("kept", post).await;
+            assert_eq!(shown["still"]["url"], json!(all[0]));
+            assert_eq!(shown.get("card").map(|card| card["url"].clone()), all.get(2).map(|url| json!(url)));
+            let mut told = at.told(&since).await;
+            told.sort_by_key(|event| event["at"].as_u64());
+            assert_eq!(ats(&told), ats(&links));
+            for (event, link) in told.iter().zip(&links) {
+                let mut card = event["card"].clone();
+                card["at"] = event["at"].clone();
+                assert_eq!((&event["url"], &card), (&link["url"], link));
+                let part = match &link["url"] {
+                    url if *url == shown["still"]["url"] => "still",
+                    url if *url == shown["card"]["url"] => "card",
+                    _ => "link",
+                };
+                assert_eq!(event["part"], json!(part));
+            }
+            for url in &all[kept..] {
+                assert_eq!(crate::stand_in_sites::asked(&url[url.len() - 7..]), 0, "past 16 a link is only its words");
+            }
+        }
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_site_that_fails_or_is_slow_holds_no_other_link_back() {
+        let at = Carded::new("clf").await;
+        let tid = at.thread().await;
+        unfurl_minute_passes(&at.s).await;
+        let tag = tag_of("f");
+        let all = [film(&tag, 0), format!("https://news.stand-in.example/{tag}/slow"), film("down", rand::random::<u16>().into()), page(&tag, 3), page(&tag, 4), format!("https://news.stand-in.example/{tag}/plain"), film(&tag, 6)];
+        let post = at.say(tid, &tag, &all.join(" ")).await;
+        let worker = tokio::spawn({
+            let s = at.s.clone();
+            async move { board_cards::tests::work_off(&s, post).await }
+        });
+        while ats(&at.links(post).await) != [0, 3] {
+            assert!(!worker.is_finished(), "what is ready is stored before the slow one is done: {:?}", at.links(post).await);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(worker.await.unwrap(), 2);
+        assert_eq!(ats(&at.links(post).await), [0, 3, 4, 6], "a link without a card keeps its place free");
+        assert_eq!(at.card("kept", post).await, Value::Null, "the first page gave none");
+        assert!(board_cards::tests::tried_for(&at.s, post).await > 80_000);
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 0);
+        board_cards::tests::try_now(&at.s, post).await;
+        for quiet in [all[1].as_str(), &all[2][17..], all[5].as_str()] {
+            assert!(crate::stand_in_sites::asked(quiet) <= 2, "{quiet} is not asked again the same day");
+        }
+        assert_eq!(crate::stand_in_sites::asked(&all[1]), 1);
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_known_bad_picture_of_any_link_is_left_out() {
+        let at = Carded::new("clb").await;
+        let tid = at.thread().await;
+        unfurl_minute_passes(&at.s).await;
+        let tag = tag_of("b");
+        let all = [film(&tag, 0), film(&tag, 1), page(&tag, 2), page(&tag, 3)];
+        for name in [all[1][17..].to_owned(), format!("{tag}/3")] {
+            let sha = media::sha256_hex(&crate::unfurl::shrink(&crate::stand_in_sites::drawn(&name)).unwrap().bytes);
+            sqlx::query("INSERT INTO uploads (kind, uploader_name, sha256, bytes, mime, categories, status) VALUES ('board_card', $1, $2, 1, 'image/webp', '{\"sexual/minors\": true}', 'rejected')").bind(&tag).bind(sha).execute(&at.s.db).await.unwrap();
+        }
+        let post = at.say(tid, &tag, &all.join(" ")).await;
+        board_cards::tests::work_off(&at.s, post).await;
+        let links = at.links(post).await;
+        sqlx::query("DELETE FROM uploads WHERE uploader_name = $1").bind(&tag).execute(&at.s.db).await.unwrap();
+        assert_eq!(links.iter().map(|link| (link["at"].as_u64().unwrap(), link["image"].is_object())).collect::<Vec<_>>(), [(0, true), (2, true), (3, false)], "a video has no tile of its own then, a page keeps its words");
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_hiding_a_link_hides_that_one_for_good() {
+        let at = Carded::new("clh").await;
+        let tid = at.thread().await;
+        unfurl_minute_passes(&at.s).await;
+        let tag = tag_of("h");
+        let all = [film(&tag, 0), film(&tag, 1), page(&tag, 2), page(&tag, 3)];
+        let post = at.say(tid, &tag, &all.join(" ")).await;
+        board_cards::tests::work_off(&at.s, post).await;
+        let pictures = at.pictures(post).await;
+        let hide = |headers: HeaderMap, url: &str| hide_link(State(at.s.clone()), headers, at.place("kept", post), Json(LinkBody { url: url.into() }));
+        assert_eq!(hide(HeaderMap::new(), &all[1]).await.unwrap_err().status(), StatusCode::FORBIDDEN);
+        assert_eq!(hide(ops(), "https://example.com/elsewhere").await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        let hidden = |links: &[Value]| links.iter().map(|link| link["hidden"] == json!(true)).collect::<Vec<_>>();
+        for (i, url) in all.iter().enumerate() {
+            let since = at.since().await;
+            if i == 2 {
+                hide_card(State(at.s.clone()), ops(), at.place("kept", post)).await.unwrap();
+            } else {
+                hide(ops(), url).await.unwrap();
+            }
+            let links = at.links(post).await;
+            assert_eq!(hidden(&links), (0..4).map(|n| n <= i).collect::<Vec<_>>(), "only that one");
+            assert_eq!(links[i], json!({ "at": i, "url": url, "hidden": true }));
+            let told = at.told(&since).await;
+            assert_eq!((told.len(), &told[0]["at"], &told[0]["url"], &told[0]["card"]), (1, &json!(i), &json!(url), &Value::Null));
+            for (n, picture) in pictures.iter().enumerate() {
+                assert_eq!(at.left(*picture).await, n > i);
+            }
+            assert!(!board_cards::tests::put_link_late(&at.s, post, url).await, "a late job brings nothing back");
+        }
+        let shown = at.shown("kept", post).await;
+        assert_eq!((shown.get("card"), shown.get("still")), (None, None));
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 0);
+        hide(ops(), &all[1]).await.unwrap();
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_an_older_version_reads_and_deletes_a_post_with_many_links() {
+        let at = Carded::new("clo").await;
+        let tid = at.thread().await;
+        unfurl_minute_passes(&at.s).await;
+        let tag = tag_of("o");
+        let all: Vec<String> = (0..6).map(|i| if i % 3 == 2 { page(&tag, i) } else { film(&tag, i) }).collect();
+        let (here, there) = (at.say(tid, &tag, &all.join(" ")).await, at.say(tid, &tag, &all.join(" ")).await);
+        board_cards::tests::work_off(&at.s, here).await;
+        board_cards::tests::work_off(&at.s, there).await;
+        let pictures = (at.pictures(here).await, at.pictures(there).await);
+        assert_eq!((pictures.0.len(), pictures.1.len()), (6, 6));
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM board_posts WHERE public_id = $1").bind(there).fetch_one(&at.s.db).await.unwrap();
+        let old: Vec<(String, Value, Option<Uuid>)> = sqlx::query_as(
+            "SELECT c.part, c.card, i.id FROM board_post_cards c
+             LEFT JOIN chat_images i ON i.id = c.image_id AND i.posted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = i.id)
+             WHERE c.post_id = $1 AND NOT c.hidden AND c.card IS NOT NULL",
+        )
+        .bind(id)
+        .fetch_all(&at.s.db)
+        .await
+        .unwrap();
+        let own = at.shown("kept", there).await;
+        for (part, card, picture) in &old {
+            serde_json::from_value::<crate::unfurl::Embed>(card.clone()).unwrap();
+            if part == "card" || part == "still" {
+                assert_eq!((&own[part]["url"], &own[part]["image"]["id"]), (&card["url"], &json!(picture)), "the two it knows are the same as before");
+            } else {
+                assert!(part.starts_with("link:") && own.get(part).is_none(), "{part} is no field of a post");
+            }
+        }
+        assert_eq!(old.iter().filter(|(part, ..)| part == "card" || part == "still").count(), 2);
+
+        delete_post(State(at.s.clone()), ops(), at.place("kept", here)).await.unwrap();
+        sqlx::query("DELETE FROM board_posts WHERE public_id = $1").bind(there).execute(&at.s.db).await.unwrap();
+        board_cards::tests::sweep_now(&at.s).await;
+        for picture in pictures.0.iter().chain(&pictures.1) {
+            assert!(!at.left(*picture).await, "all pictures go with the post");
+        }
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM board_post_cards WHERE post_id = $1").bind(id).fetch_one(&at.s.db).await.unwrap();
+        assert_eq!(rows, 0);
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_many_links_take_nothing_from_the_first_ones_of_others() {
+        let mut at = Carded::new("clm").await;
+        let own = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        at.s.redis = crate::connect_redis(&format!("{}/13", own.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('/'))).await;
+        let mut r = at.s.redis.clone();
+        unfurl_minute_passes(&at.s).await;
+        let tid = at.thread().await;
+        let many = |tag: &str| (0..16).map(|i| if i == 5 { page(tag, i) } else { film(tag, i) }).collect::<Vec<_>>().join(" ");
+        let (one, two, who) = (tag_of("m"), tag_of("n"), tag_of("who"));
+        let first = at.say(tid, &who, &many(&one)).await;
+        let second = at.say(tid, &who, &many(&two)).await;
+        board_cards::tests::work_off(&at.s, first).await;
+        assert_eq!(at.links(first).await.len(), 16, "one post of 16 links fits in a minute");
+        board_cards::tests::work_off(&at.s, second).await;
+        assert_eq!(ats(&at.links(second).await), [0, 1, 2, 3, 4, 5, 6, 7], "the first two, then what is left of a poster's 20");
+        assert!((1..=60).contains(&board_cards::tests::tried_for(&at.s, second).await), "it may be tried again in a minute");
+        assert_eq!(r.get::<_, i64>("rl:unfurl:boards").await.unwrap(), 4, "everybody's minute has lost the first two of each post only");
+
+        r.set_ex::<_, _, ()>("rl:unfurl:boards:more", 60, 60).await.unwrap();
+        let (tag, other) = (tag_of("k"), tag_of("other"));
+        let post = at.say(tid, &other, &many(&tag)).await;
+        board_cards::tests::work_off(&at.s, post).await;
+        assert_eq!(ats(&at.links(post).await), [0, 5], "somebody else still gets a card and a still");
+        unfurl_minute_passes(&at.s).await;
+        board_cards::tests::minutes_pass(&at.s, post, 2).await;
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1);
+        board_cards::tests::work_off(&at.s, post).await;
+        assert_eq!(at.links(post).await.len(), 16, "the rest comes later");
+        assert_eq!(crate::stand_in_sites::asked(&page(&tag, 5)), 1);
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_older_posts_get_the_links_they_miss() {
+        let at = Carded::new("clp").await;
+        let tid = at.thread().await;
+        unfurl_minute_passes(&at.s).await;
+        let tag = tag_of("p");
+        let mut posts = Vec::new();
+        for n in 0..4 {
+            let (still, card) = (film(&tag, n * 10), page(&tag, n * 10 + 1));
+            let post = at.say(tid, &format!("{tag}{n}"), &format!("{still} {card} {} {}", film(&tag, n * 10 + 2), page(&tag, n * 10 + 3))).await;
+            for (part, url) in [("still", &still), ("card", &card)] {
+                sqlx::query("INSERT INTO board_post_cards (post_id, part, card) SELECT id, $2, $3 FROM board_posts WHERE public_id = $1").bind(post).bind(part).bind(json!({ "url": url, "title": "from before" })).execute(&at.s.db).await.unwrap();
+            }
+            at.s.redis.clone().set_ex::<_, _, ()>(format!("unfurl:post:{post}"), 1, 86_400).await.unwrap();
+            posts.push((post, still, card));
+        }
+        assert_eq!(board_cards::tests::read_at_once(&at.s, tid).await, 3);
+        assert_eq!(board_cards::tests::read_at_once(&at.s, tid).await, 0, "not again within seconds");
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1);
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 0);
+        for (post, still, card) in &posts {
+            board_cards::tests::queued(&at.s, *post).await;
+            board_cards::tests::work_off(&at.s, *post).await;
+            let links = at.links(*post).await;
+            assert_eq!(ats(&links), [0, 1, 2, 3]);
+            assert_eq!(links.iter().map(|link| link["title"] == json!("from before")).collect::<Vec<_>>(), [true, true, false, false]);
+            assert_eq!((crate::stand_in_sites::asked(&still[17..]), crate::stand_in_sites::asked(card)), (0, 0), "what is there is not asked for again");
+        }
         at.clear().await;
     }
 }

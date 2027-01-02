@@ -26,27 +26,43 @@ All text in a card is plain text: entities decoded, tags stripped, control and i
 
 ## cards in threads
 
-A board post, the first of a thread or a comment, gets the same card from the same worker code (`board_cards.rs`). It is made in two parts, each with its own row in `board_post_cards (post_id, part, card, image_id, hidden)`:
+A board post, the first of a thread or a comment, gets the same card from the same worker code (`board_cards.rs`). Each of the first 16 different links of a post gets its own, in a row of its own in `board_post_cards (post_id, part, card, image_id, hidden)`. A link that appears twice counts once, also when only the part after `#` differs. A link to a video file takes one of the 16 places and gets nothing. Past 16 a link is only its words. `part` is one of:
 
 - `card`: the first link of the post that has no player. Links are the plain addresses in the text, as the page draws them: `post_links.rs` is the rust side of `postLinks` in `post-format.ts`, and both are checked against `frontend/tests/post-link-cases.json`.
-- `still`: the picture of the first video link (`og::poster`, "a video's picture" above), and nothing else.
+- `still`: the first video link (`og::poster`, "a video's picture" above): its picture, and its title where the site gives it cheaply. Youtube is asked at its public oembed address (`oembed::of_a_video`, cached like a page), the other sites have the title on the page that is read for the picture anyway.
+- `link:<hash>`: every other link, a video as `still`, any other page as `card`. The hash is the first 32 hex letters of the sha256 of the address, so the row stays with its link.
+
+`card` and `still` are the first of their kind in the whole post, as they were when they were the only two, so a card past the 16th link is still made. An older page and an older api know only those two. The table is the same on purpose: an older api that deletes a post, sweeps (`board_cards::sweep`) or asks if a picture is in use looks at all rows of a post whatever their `part`, so it takes these pictures along and never lets one go too early. It answers a row it does not know as a field `link:<hash>` of the post, which no page reads.
 
 1. The post is stored and told as before. Then a job `{ post, at }` goes on the redis list `unfurl:post-jobs`, 300 at most. It names the post and nobody. The api that takes it reads the links from the post itself.
 2. The worker does two board jobs at once, beside the chat's four, so a busy board takes no place from chat.
 3. The page cache, the guard, the shrinking and the moderation are the chat's. The picture is checked as `board_card`, which names nobody, and one that is sexual, graphic, known as bad, or not checked while checks are on is left out: a card then stays without it, a still is not kept.
-4. The card goes out on the thread's own topic as `{ type: "board_post_card", board, slug, postId, part, card }`, and a thread page answers it as `card` and `still` on the post.
+4. A job takes one turn: 4 links side by side, `card` and `still` first, then the others in their order. Each is stored and told as soon as it is ready, so a slow site holds no other link back. When links are left the post goes to the end of the list for its next turn, with its own 30 seconds, and other posts come in between. 16 links are 4 turns.
+5. A card goes out on the thread's own topic as `{ type: "board_post_card", board, slug, postId, part, at, url, card }`. `part` is `card`, `still` or `link`, `url` the address of the link, `at` its place among the different links of the post, from 0 (null for a `card` past the 16th link). `card: null` means hidden.
 
-Limits, all a minute: 20 posts with a link per address (`rl:unfurl:board:ip:<address>`), 20 parts per poster (`rl:unfurl:board:who:<poster hash>`), 60 for all boards together (`rl:unfurl:boards`). Over the last two the post may be tried again a minute later.
+A thread page answers `card` and `still` on the post as before, and `links`, all that is there in the order of the post:
 
-Older posts: when somebody opens a thread (the view the page sends, never the read itself), up to 3 posts with a link that were never tried are queued, once in 10 seconds per thread, the oldest first. The posts are not changed.
+```json
+"links": [
+  { "at": 0, "url": "https://youtu.be/…", "title": "…", "image": { "id": "…", "width": 480, "height": 360 } },
+  { "at": 2, "url": "https://news.example.com/…", "site": "…", "title": "…", "description": "…", "image": { }, "color": "#rrggbb" },
+  { "at": 3, "url": "https://…", "hidden": true }
+]
+```
 
-`unfurl:post:<id>` is the mark that a post was tried. While its job waits and runs the mark lasts 5 minutes, longer than a job can live (2 minutes in the list, 30 seconds of work), so two apis never read the same link side by side. Once the card is stored or the site gave none, the mark lasts a day, so a page that gives nothing is asked once a day at most. A site that is still being read after 25 seconds counts as one that gave none. A job that is lost on the way (the database refused, the 30 seconds passed, the api stopped) leaves the short mark, and the post is tried again when its thread is next opened after that. `unfurl:post-asked:<id>` counts those tries: the fourth within a day sets the long mark at once, so a page that stops the api each time is not read every 5 minutes.
+A link that gave nothing, or whose card is not there yet, is left out and its `at` stays free, so a page can put a late one in its place. `card` and `still` are in `links` too.
+
+Limits, all a minute: 20 posts with a link per address (`rl:unfurl:board:ip:<address>`), 20 parts per poster (`rl:unfurl:board:who:<poster hash>`), 60 for all boards together (`rl:unfurl:boards`). Those two count `card` and `still`. The other links have a count of their own, 20 per poster (`rl:unfurl:board:more:<poster hash>`) and 60 for all boards (`rl:unfurl:boards:more`), so a post of 16 links costs everybody's minute 2 parts at most, and fits in its poster's minute. Over one of the last four the post keeps what it has and may be tried again a minute later, for what it misses.
+
+Older posts: when somebody opens a thread (the view the page sends, never the read itself), up to 3 posts that miss one of their links and were not tried in the last day are queued, once in 10 seconds per thread, the oldest first. The posts are not changed.
+
+`unfurl:post-links:<id>` is the mark that a post was tried (`unfurl:post:<id>` is the one of versions that made only `card` and `still`, so a post they tried gets its other links when its thread is next opened). `unfurl:post-links-none:<id>` holds the links that gave nothing, for a day, so a second turn or a second try asks only for the others, and never for a link that has its row. While its job waits and runs the mark lasts 5 minutes, set anew for each turn, longer than a job can live (2 minutes in the list, 30 seconds of work), so two apis never read the same link side by side. Once every link is stored or gave none, the mark lasts a day, so a page that gives nothing is asked once a day at most. A site that is still being read after 25 seconds counts as one that gave none. A job that is lost on the way (the database refused, the 30 seconds passed, the api stopped) leaves the short mark, and the post is tried again when its thread is next opened after that. `unfurl:post-asked:<id>` counts those tries: the fourth within a day sets the long mark at once, so a page that stops the api each time is not read every 5 minutes.
 
 An api that was told to stop takes no new job from either list. They wait for another api, or for the next one.
 
 The picture is public as long as its post is there. Deleting a post takes its rows and pictures along in one step and marks them `media_removed`. The table has no foreign key, so a version of the api that does not know it can still delete a post, and every api takes off what such a delete left every 10 minutes (`board_cards::sweep`), without the lease of the chat pictures' sweep, which an older version may hold. An older version also skips the event and never reads the list `unfurl:post-jobs`. Closed threads stay in the archive with their pictures and cards. A moderator who takes a picture down leaves the card without it.
 
-`POST /api/boards/{board}/threads/{thread}/posts/{id}/card/hide`: who may delete a post, a site admin. The row stays as `hidden` without its card, so a late job brings nothing back. The still stays. `GET .../mine` says in `hidesCards` if the page shows the `×`.
+`POST /api/boards/{board}/threads/{thread}/posts/{id}/card/hide`: who may delete a post, a site admin. It hides `card`. `POST .../posts/{id}/links/hide` with `{ "url": "…" }` hides the card of that link only, `card` and `still` too; an address that is not in the post is a 404. It is a path of its own, so an older api refuses it instead of hiding another card. The row stays as `hidden` without its card, so a late job brings nothing back. The other links stay. `GET .../mine` says in `hidesCards` if the page shows the `×`.
 
 ## sites without a card
 

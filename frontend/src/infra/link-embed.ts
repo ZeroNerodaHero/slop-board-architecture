@@ -15,6 +15,11 @@ export interface LinkEmbed {
   color?: string;
 }
 
+export interface PostLink extends LinkEmbed {
+  at: number;
+  hidden?: true;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COLOR = /^#[0-9a-f]{6}$/i;
 const MAX_SIDE = 10_000;
@@ -75,6 +80,23 @@ export function linkEmbedOf(raw: unknown): LinkEmbed | null {
     ...(image ? { image } : {}),
     ...(color ? { color } : {})
   };
+}
+
+export function postLinkOf(raw: unknown, place: unknown, address?: unknown): PostLink | null {
+  if (typeof place !== 'number' || !Number.isInteger(place) || place < 0) return null;
+  const card = linkEmbedOf(raw);
+  if (card) return { ...card, at: place };
+  const url = raw === null ? webUrl(address) : null;
+  return url ? { url, at: place, hidden: true } : null;
+}
+
+export function postLinksOf(raw: unknown): PostLink[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((link: { at?: unknown; url?: unknown; hidden?: unknown } | null) => postLinkOf(link?.hidden === true ? null : link, link?.at, link?.url) ?? []);
+}
+
+export function withLink(links: readonly PostLink[] | undefined, link: PostLink): PostLink[] {
+  return [...(links ?? []).filter((one) => one.at !== link.at), link].sort((a, b) => a.at - b.at);
 }
 
 export function namesUnplayedVideo(href: string): boolean {

@@ -17,6 +17,8 @@ const image = (n) => ({ id: picId(n), src: `/api/chat-images/${picId(n)}`, aspec
 const post = (id, text, pictures = [], over = {}) => ({ id, text, at: NOW - 9e6 + id * 60000, op: id === 1, images: pictures.map(image), audio: null, file: null, reply: null, ...over });
 const card = (n, over = {}) => ({ url: STORY, site: 'example news', title: 'a bridge opens over the river after nine years', description: 'more words', image: { id: picId(n), width: 864, height: 486 }, ...over });
 const STILL = { url: TUBE, image: { id: picId(90), width: 480, height: 360 } };
+const FILMS = [TUBE, 'https://youtu.be/aqz-KE-bpKQ', 'https://vimeo.com/76979871'];
+const film = (at, n = 90 + at) => ({ at, url: FILMS[at], title: `film ${at}`, image: { id: picId(n), width: 480, height: 360 } });
 const drawing = (n) => `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="100%" height="100%" fill="hsl(${(n * 47) % 360} 45% 35%)"/><circle cx="600" cy="200" r="90" fill="hsl(${(n * 47 + 40) % 360} 70% 65%)"/><path d="M0 600L300 260 520 480 680 340 900 600z" fill="hsl(${(n * 47 + 200) % 360} 35% 25%)"/></svg>`;
 const SHOWN = [
   post(1, `two pictures, words, a video ${TUBE} and a page ${STORY}`, [1, 2], { card: card(3), still: STILL }),
@@ -132,7 +134,7 @@ async function open(browser, { width, posts = [], refuse = false, hides = true, 
   for (let tries = 0; !state.live && tries < 200; tries += 1) await wait(50);
   expect(state.live, 'the thread never asked for its live news');
   await wait(300);
-  const send = (id, what, part = 'card') => state.push({ type: 'board_post_card', board: 'tech', slug: 'one', postId: id, part, card: what });
+  const send = (id, what, part = 'card', place = {}) => state.push({ type: 'board_post_card', board: 'tech', slug: 'one', postId: id, part, card: what, ...place });
   return { page, state, send };
 }
 
@@ -298,6 +300,31 @@ for (const width of [1440, 390]) {
     await page.locator('#p2').evaluate((el) => el.scrollIntoView({ block: 'start' }));
     await wait(500);
     await page.screenshot({ path: `${SHOTS}/cards-${width}-comments.png` });
+  };
+
+  TESTS[`${width} wide: each video tile has its own picture, also one that comes late`] = async (start) => {
+    const videos = (id, links) => post(id, FILMS.join('\n'), [], { still: STILL, links });
+    const { page, state, send } = await start({ width, posts: [videos(1, [film(0), film(1), film(2)]), videos(2, undefined), videos(3, [film(0), { at: 1, url: FILMS[1], hidden: true }])] });
+    const tiles = (id) =>
+      page.locator(`#p${id} [data-embed]`).evaluateAll((all) => all.map((el) => ({ picture: Number(el.querySelector('img')?.src.match(/(\d+)$/)?.[1]) || null, drawn: el.querySelector('img')?.naturalWidth > 0, site: el.querySelector('[data-site]').href, width: el.offsetWidth, height: el.offsetHeight })));
+    const shown = async (id) => (await tiles(id)).map((one) => one.picture).join();
+    await page.waitForFunction(() => [...document.querySelectorAll('#p1 [data-embed] img')].filter((el) => el.naturalWidth > 0).length === 2);
+    const whole = await tiles(1);
+    expect(whole.length === 2 && whole.every((one, i) => one.picture === 90 + i && one.drawn && one.site === FILMS[i]), `the two tiles: ${JSON.stringify(whole)}`);
+    const before = await tiles(2);
+    expect(before.map((one) => one.picture).join() === '90,', `a post of an older api: ${JSON.stringify(before)}`);
+    expect((await shown(3)) === '90,', 'a hidden link shows its picture');
+    expect(!state.pictures.includes(92), 'a picture was asked for that no tile shows');
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/films-${width}.png` });
+    send(2, { ...film(1, 95), at: undefined }, 'link', { at: 1, url: FILMS[1] });
+    await page.waitForFunction(() => document.querySelectorAll('#p2 [data-embed] img').length === 2);
+    const after = await tiles(2);
+    expect(after.map((one) => one.picture).join() === '90,95', `the late picture is in another tile: ${JSON.stringify(after)}`);
+    expect(after.every((one, i) => one.width === before[i].width && one.height === before[i].height), 'a picture changed the size of its tile');
+    send(1, null, 'link', { at: 1, url: FILMS[1] });
+    await page.waitForFunction(() => document.querySelectorAll('#p1 [data-embed] img').length === 1);
+    expect((await shown(1)) === '90,', 'hiding the second took the first picture');
+    expect((await page.locator('#p1 [data-link-embed]').count()) === 0 && state.asked.length === 0, 'something else is drawn or asked');
   };
 
   for (const where of ['thread', 'chat'])
