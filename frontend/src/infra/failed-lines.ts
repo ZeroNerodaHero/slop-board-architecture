@@ -53,6 +53,51 @@ let turns = 0;
 
 export const nextTurn = () => ++turns;
 
+interface Hold {
+  turn: number;
+  me?: () => string;
+}
+
+const holds = new Set<Hold>();
+let tidiedAt = 0;
+
+function ownRenames(): Set<Move> {
+  const own = new Set<Move>();
+  for (const { me } of holds) if (me) renames.reduceRight((name, one) => (one.to === name ? (own.add(one), one.from) : name), me());
+  return own;
+}
+
+function dropSpent() {
+  if ([...holds].some(({ turn }) => turn < tidiedAt)) return;
+  const oldest = Math.min(tidiedAt, ...[...store.get(failedLinesAtom), ...store.get(leftVoicesAtom)].map(({ turn }) => turn));
+  const own = ownRenames();
+  for (const log of [renames, moves]) log.splice(0, log.length, ...log.filter((one) => one.turn >= oldest || own.has(one)));
+}
+
+export function tidyNames() {
+  tidiedAt = nextTurn();
+  dropSpent();
+}
+
+function note(log: Move[], from: string, to: string) {
+  log.push({ from, to, turn: turns });
+  if (holds.size === 0) tidyNames();
+}
+
+function letGo(hold: Hold) {
+  if (holds.delete(hold)) dropSpent();
+}
+
+export function holdNames(me?: () => string): () => void {
+  const hold = { turn: turns, me };
+  holds.add(hold);
+  return () => letGo(hold);
+}
+
+export function holdingNames<T>(work: () => Promise<T>): Promise<T> {
+  return work().finally(holdNames());
+}
+
 export function stillHolds(now: string, words: string): boolean {
   const [has, said] = [now.trim(), words.trim()];
   return said !== '' && (has.startsWith(said) || has.endsWith(said));
@@ -109,7 +154,13 @@ export const nameNow = (name: string, turn: number): string => followed(name, tu
 export const placeNow = (place: string, turn: number): string => followed(place, turn, moves);
 export const firstName = (name: string): string => renames.reduceRight((now, one) => (one.to === now ? one.from : now), name);
 
-export const takeSeat = (who: string, place: string, uid?: string): Seat => ({ who, place, uid, turn: nextTurn() });
+export function takeSeat(who: string, place: string, uid?: string): Seat {
+  const seat = { who, place, uid, turn: nextTurn() };
+  holds.add(seat);
+  return seat;
+}
+
+export const leaveSeat = (seat: Seat) => letGo(seat);
 
 export const seatIs = (seat: Seat, who: string, place: string): boolean => followed(seat.who, seat.turn, renames) === who && followed(seat.place, seat.turn, moves) === place;
 
@@ -122,6 +173,7 @@ export function leaveVoice(seat: Seat): (clip: LeftVoice | null) => void {
       leftVoicesAtom,
       store.get(leftVoicesAtom).flatMap((one) => (one !== waiting ? [one] : voice ? [{ ...one, voice }] : []))
     );
+    if (!voice) dropSpent();
   };
 }
 
@@ -161,7 +213,7 @@ export function takeFailed(pick: (line: FailedLine) => boolean): FailedLine | nu
 
 export function moveFailed(from: string, to: string) {
   if (from === to) return;
-  moves.push({ from, to, turn: turns });
+  note(moves, from, to);
   lookAgain();
   const lines = store.get(failedLinesAtom);
   if (lines.some((line) => line.place === from))
@@ -187,7 +239,7 @@ export function placeKept(placeOf: (uid: string) => string | undefined) {
 
 export function renameFailed(from: string, to: string) {
   if (from === to) return;
-  renames.push({ from, to, turn: turns });
+  note(renames, from, to);
   lookAgain();
   store.set(
     failedLinesAtom,

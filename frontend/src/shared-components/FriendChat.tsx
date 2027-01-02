@@ -112,7 +112,7 @@ import { usePageTurns } from '@/infra/page-turns';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { beforeEmotesGo } from '@/infra/emotes';
 import { eventsPhaseAtom } from '@/infra/events';
-import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, markEdit, type Marked, nameNow, nextTurn, placeNow, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, holdingNames, holdNames, keepFailed, markEdit, type Marked, nameNow, nextTurn, placeNow, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
 import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -1295,11 +1295,13 @@ export function FriendChat() {
 
   useLayoutEffect(() => {
     const unsent = me ? { turn: nextTurn(), who: me } : undefined;
+    const letGo = me ? holdNames(() => store.get(meAtom) ?? '') : undefined;
     return () => {
       const { drafts, replies } = latest.current;
       const peers = new Set([...Object.keys(backs.current), ...Object.keys(drafts), ...Object.keys(replies), ...dmAttachPeers()]);
       for (const one of going.current) peers.add(one.peer);
       for (const peer of peers) setAside(peer, peer, unsent);
+      letGo?.();
     };
   }, [account, setAside]);
 
@@ -1741,7 +1743,9 @@ export function FriendChat() {
 
   const isGoing = (peer: string) => going.current.some((one) => one.peer === peer && !one.held);
 
-  async function sendBox(forThread: string, way?: Way, press = nextTurn()): Promise<boolean> {
+  const sendBox = (forThread: string, way?: Way, press = nextTurn()): Promise<boolean> => holdingNames(() => sendHeld(forThread, press, way));
+
+  async function sendHeld(forThread: string, press: number, way?: Way): Promise<boolean> {
     const into = dmAttach(forThread);
     const asked = Date.now();
     const now = boxOf(forThread);

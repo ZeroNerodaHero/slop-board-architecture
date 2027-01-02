@@ -1,5 +1,5 @@
 import type { Pressed } from '@/infra/in-turn';
-import { accountAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { leftOf, leftUnwritten, refusedForSure } from '@/infra/api';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
@@ -35,6 +35,7 @@ type Numbers = { pressed: Pressed; parts?: Record<string, Pressed>; cut?: AbortS
 
 const NOT_OVERTAKEN = new Error('not overtaken');
 const saves = new Map<string, Saves>();
+onAccountLeft(() => saves.clear());
 
 const keysOf = (at: string[]) => {
   const account = store.get(accountAtom);

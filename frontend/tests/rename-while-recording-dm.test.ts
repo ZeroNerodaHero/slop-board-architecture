@@ -269,7 +269,7 @@ const { createRoot } = await import('react-dom/client')
 const { MemoryRouter } = await import('react-router-dom')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const dms = await import('../src/infra/atoms/dm-atoms.ts')
-const { failedLinesAtom, keepFailed, leftVoicesAtom, nextTurn } = await import('../src/infra/failed-lines.ts')
+const { failedLinesAtom, keepFailed, leftVoicesAtom, nameNow, nextTurn, placeNow } = await import('../src/infra/failed-lines.ts')
 const { followLogin } = await import('../src/infra/atoms/profile-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { eventsPhaseAtom, startEvents } = await import('../src/infra/events.ts')
@@ -744,6 +744,67 @@ test('a voice message for a friend still uploading waits for its account after a
   await settle(150)
   assert.deepEqual(letters, [])
   assert.deepEqual(store.get(failedLinesAtom).map((line) => line.who), ['ann'])
+})
+
+const waiting = () => store.get(failedLinesAtom).map(({ who, place, text, voice }) => [who, place, text, voice?.audio?.id ?? null])
+const BENNY = 'dm:benny'
+async function bothRenamed() {
+  await friendRenamed()
+  await renameElsewhere()
+  await until(() => name() === 'anna' && friend() === 'benny')
+  await settle(150)
+}
+async function bobComes() {
+  cookie = 'bob'
+  await auth.reloadMe()
+  await until(() => name() === 'bob')
+  await settle(150)
+}
+
+async function nobodyWaits() {
+  store.set(failedLinesAtom, [])
+  cookie = null
+  await auth.reloadMe()
+  await until(() => name() === null)
+  await settle(150)
+  assert.deepEqual([nameNow('ann', 0), placeNow('dm:ben', 0)], ['ann', 'dm:ben'])
+}
+
+test('words in the box at a switch wait under both new names', async () => {
+  type('look')
+  await bothRenamed()
+  await bobComes()
+  assert.deepEqual(waiting(), [['anna', BENNY, 'look', null]])
+  await nobodyWaits()
+})
+
+test('a voice message still uploading at a switch waits under both new names', async () => {
+  holdUploads = true
+  await record()
+  press()
+  await until(() => uploads.length === 1)
+  await bothRenamed()
+  await bobComes()
+  uploads[0]!.finish()
+  await settle(150)
+  assert.deepEqual(letters, [])
+  assert.deepEqual(waiting(), [['anna', BENNY, '', 'voice-1']])
+  await nobodyWaits()
+})
+
+test('a message that failed after a rename keeps its key over a switch', async () => {
+  await renameElsewhere()
+  await until(() => name() === 'anna' && !!thread()?.loaded)
+  await settle(150)
+  posts = []
+  type('once')
+  press()
+  await until(() => posts!.length === 1)
+  Object.assign(posts[0]!, { fail: true }).answer()
+  posts = null
+  await settle(150)
+  await bobComes()
+  assert.deepEqual(store.get(failedLinesAtom).map(({ who, key }) => [who, key]), [['anna', letters[0]!.key]])
 })
 
 for (const [where, sees, go] of [
