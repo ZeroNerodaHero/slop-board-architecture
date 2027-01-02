@@ -917,9 +917,11 @@ export function rewrite(change: (html: string) => string) {
   past = past.map((step) => ({ ...step, was: change(step.was), now: change(step.now) }));
 }
 
-export function joinSteps() {
+export function joinSteps(after = 0) {
+  const kept = past.splice(past.length - after);
   const [first, last] = past.splice(-2);
   if (first && last) past.push({ ...last, was: first.was });
+  past.push(...kept);
 }
 
 export function nextFrame() {

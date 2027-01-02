@@ -48,7 +48,7 @@ function hiddenBox(): HTMLElement {
   return box;
 }
 
-export function ownSteps(root: HTMLElement, onStep: () => void) {
+export function ownSteps(root: HTMLElement, onStep: (back: boolean) => void) {
   let steps: { was: Shot; now: Shot }[] = [];
   let box: HTMLElement | null = null;
   let at = 0;
@@ -58,12 +58,13 @@ export function ownSteps(root: HTMLElement, onStep: () => void) {
     e.stopPropagation();
     const next = count();
     if (!(e instanceof InputEvent) || !e.inputType.startsWith('history') || next === at) return;
-    const shot = next < at ? steps[next]?.was : steps[next - 1]?.now;
+    const back = next < at;
+    const shot = back ? steps[next]?.was : steps[next - 1]?.now;
     at = next;
     if (!shot) return;
     root.focus({ preventScroll: true });
     show(shot);
-    onStep();
+    onStep(back);
   };
   const note = (now: Shot) => {
     const active = document.activeElement;
