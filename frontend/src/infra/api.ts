@@ -1183,7 +1183,7 @@ export const api = {
   createRole: (group: string, role: RoleBody) => request<GroupRole>('POST', `/api/groups/${encodeURIComponent(group)}/roles`, role),
   saveRole: (group: string, id: string, part: RolePart, whole: RoleBody, turn?: SaveTurn, parts?: Record<string, Pressed>) =>
     heardInTurn(orNoAnswer(savePart<SavedRole>(`/api/groups/${encodeURIComponent(group)}/roles/${id}`, { ...part, turn: inOrder(turn, parts) }, { ...whole, turn: inOrder(turn, parts) }, inItsTurn(turn))), turn),
-  deleteRole: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/roles/${id}`),
+  deleteRole: (group: string, id: string, pressed: Pressed) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/roles/${id}`, { turn: inOrder({ pressed, late: false }) }),
   giveRole: (group: string, id: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/roles/${id}/members`, { name }),
   takeRole: (group: string, id: string, name: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/roles/${id}/members/${encodeURIComponent(name)}`),
