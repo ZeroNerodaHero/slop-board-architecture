@@ -31,7 +31,7 @@ async function open(browser, screen, more = {}) {
   const context = await browser.newContext({ ...look, ...more, serviceWorkers: 'block', reducedMotion: 'reduce' });
   const host = new URL(BASE).host;
   const sent = [];
-  const api = { sent, uploads: 0, gate: null, refuse: null, save: null };
+  const api = { sent, uploads: 0, gate: null, refuse: null, save: null, instead: null };
   await context.route((url) => url.protocol.startsWith('http') && url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/\/api\//, async (route) => {
     const ask = route.request();
@@ -54,6 +54,7 @@ async function open(browser, screen, more = {}) {
     }
     if (path.startsWith('boards-admin/news')) {
       sent.push({ method: ask.method(), path, body: ask.postDataJSON() });
+      if (api.instead) return route.fulfill(api.instead);
       return api.save ? json({ error: api.save }, 409) : ask.method() === 'POST' ? json({ id: 'n3', slug: 'x' }, 201) : route.fulfill({ status: 204 });
     }
     return json({ rows: [], page: 0, more: false });
@@ -299,6 +300,32 @@ async function ordering(browser, at, screen, phone) {
   await page.context().close();
 }
 
+async function unstored(browser, at, screen) {
+  const answers = { 'a web page': { status: 200, contentType: 'text/html', body: '<!doctype html><title>wi-fi</title><h1>sign in</h1>' }, nothing: { status: 200, body: '' } };
+  for (const [from, press] of [['an edit', '#news-edit-n2'], ['a new news', '#news-new']]) {
+    for (const [what, instead] of Object.entries(answers)) {
+      const page = await open(browser, screen);
+      await page.click(press);
+      await page.fill('#news-title', 'words to keep');
+      const before = await look(page);
+      page.api.instead = instead;
+      await page.click('#news-form button[type="submit"]');
+      await page.waitForFunction(() => !document.querySelector('#news-form[open]') || document.querySelector('#news-error').innerText);
+      const stays = (await page.locator('#news-form[open]').count()) === 1;
+      check(`${at}: ${from} answered by ${what} keeps the window open`, stays && (await page.inputValue('#news-title')) === 'words to keep', 'the window closed as saved');
+      if (stays) {
+        const told = await when(page, (now) => now.ready);
+        check(`${at}: ${from} answered by ${what} says so, nothing moves`, told.error === 'admin is not answering' && JSON.stringify([told.modal, told.save]) === JSON.stringify([before.modal, before.save]), say(told));
+        page.api.instead = null;
+        await page.click('#news-form button[type="submit"]');
+        await page.waitForSelector('#news-form', { state: 'detached' });
+      }
+      check(`${at}: no fault after ${from} answered by ${what}`, page.faults.length === 0, page.faults.join());
+      await page.context().close();
+    }
+  }
+}
+
 async function low(browser, at) {
   const page = await open(browser, { viewport: { width: 1440, height: 520 } });
   await page.click('#news-edit-n1');
@@ -336,6 +363,7 @@ async function before(browser, at, screen) {
       await adding(browser, at, screen);
       await ordering(browser, at, screen, phone);
       if (!phone) await dropping(browser, at, screen);
+      await unstored(browser, at, screen);
     }
     if (!OLD) await low(browser, engine);
     await browser.close();

@@ -5392,7 +5392,8 @@
       "pr": 620,
       "how": [
         "The side bar has overview, users, groups, blog, boards, news, bans, uploads and accounts.",
-        "It has its own sign-in, and people can be allowed to only look, or to edit too."
+        "It has its own sign-in, and people can be allowed to only look, or to edit too.",
+        "When a change could not be stored, it says so."
       ],
       "also": [
         "admin.nodentity.xyz",

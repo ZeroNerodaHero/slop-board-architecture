@@ -25,6 +25,7 @@ const ODD = {
 };
 const FIRST = many(36, (i) => upload(i + 1, ODD[i + 1]));
 const SECOND = many(5, (i) => upload(i + 41));
+const WEB_PAGE = { status: 200, contentType: 'text/html', body: '<!doctype html><title>wi-fi</title><h1>sign in</h1>' };
 const TALL = { text: 'a few made-up words in a post' };
 const post = (id) => ({ id, anon: 'a1', text: TALL.text, author: null, at: NOW - id * MINUTE, images: id % 9 ? [] : [uuid(id)], audio: false, file: null });
 const POSTS = [many(100, (i) => post(i + 120)), many(90, (i) => post(i + 220))];
@@ -69,7 +70,7 @@ async function open(browser, site, { width = 1440, state = {}, theme = 'dark' } 
     const url = new URL(route.request().url());
     const method = route.request().method();
     state.asked.push(`${method} ${url.pathname.replace('/api/boards-admin/', '')}${url.search}`);
-    if (method === 'POST') return route.fulfill({ status: 204 });
+    if (method === 'POST') return route.fulfill(state.posted ?? { status: 204 });
     if (url.pathname.endsWith('/board-uploads')) {
       if (state.hold) await state.hold;
       if (state.broken) return json(route, 500, { error: 'storage is away' });
@@ -175,6 +176,32 @@ const TESTS = {
       await page.locator('#uploads-more').click();
       await card(page, 41).waitFor();
       expect(await card(page, 3).getByText('taken down').count() === 1, 'more cards bring it back');
+    }
+  },
+  'a take down answered by a web page or by nothing is not done': async (open) => {
+    for (const width of [1440, 390]) {
+      for (const posted of [WEB_PAGE, { status: 200, body: '' }]) {
+        const state = { posted };
+        const page = await open({ width, state });
+        await drawn(page);
+        const tile = () =>
+          card(page, 3).evaluate((li) => {
+            const copy = li.cloneNode(true);
+            copy.querySelectorAll('[role=tooltip]').forEach((tip) => tip.remove());
+            return copy.outerHTML;
+          });
+        const before = await tile();
+        await page.locator(`#upload-take-down-${uuid(3)}`).click();
+        await page.locator('#upload-ask-yes').click();
+        await page.waitForFunction((id) => document.querySelector('#upload-ask').innerText.includes('admin is not answering') || document.querySelector(`#upload-${id} [data-removed-tile]`), uuid(3));
+        expect(!(await card(page, 3).locator('[data-removed-tile]').count()), `${width}: the tile says taken down`);
+        expect(await page.locator('#upload-ask').getByText('admin is not answering').isVisible(), `${width}: nothing is told`);
+        expect((await tile()) === before, `${width}: the tile changed`);
+        await shot(page, `take-down-unanswered-${width}`);
+        state.posted = undefined;
+        await page.locator('#upload-ask-yes').click();
+        await card(page, 3).getByText('taken down').waitFor();
+      }
     }
   },
   'go to and the picture land on the post': async (open) => {

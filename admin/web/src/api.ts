@@ -266,6 +266,7 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(body?.error ?? fallbackError(res.status), res.status, body?.need ?? null);
+  if (body === null) throw new ApiError(fallbackError(502), res.status, null);
   return body as T;
 }
 

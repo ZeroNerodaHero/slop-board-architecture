@@ -110,7 +110,7 @@ Object.assign(globalThis, {
 });
 
 type Post = { id: string; slug: string; title: string; description: string; body_md: string; tags: string[]; published_at: string | null; updated_at: string; author: string };
-type Asked = { what: string; body: Record<string, string>; keepalive: boolean; who: string; answer: (works?: boolean, status?: number) => Promise<void> };
+type Asked = { what: string; body: Record<string, string>; keepalive: boolean; who: string; answer: (works?: boolean, status?: number) => Promise<void>; answerWith: (said: string) => Promise<void> };
 
 let posts: Record<string, Post> = {};
 let user: string | null = null;
@@ -171,6 +171,11 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
       answer: async (works = true, status = 500) => {
         held = held.filter((asked) => asked !== mine);
         done(works ? serve(what, body, who) : reply({ error: 'server is down' }, status));
+        await settle();
+      },
+      answerWith: async (said) => {
+        held = held.filter((asked) => asked !== mine);
+        done(new Response(said, { status: 200, headers: { 'content-type': 'text/html' } }));
         await settle();
       }
     };
@@ -315,6 +320,27 @@ test('a failed save says so and keeps the text', async () => {
   await puts()[0]!.answer(false);
   assert.deepEqual([seen['blog-note']!.open, seen['blog-note']!.text, saveMark(), shown()], [true, 'server is down', 'save failed', 'one']);
 });
+
+for (const [what, said] of [['a web page', '<!doctype html><h1>sign in</h1>'], ['nothing', '']] as const) {
+  test(`a save answered by ${what} is a failed save and keeps the text`, async () => {
+    type('one');
+    await later(1500);
+    await puts()[0]!.answerWith(said);
+    assert.deepEqual([seen['blog-note']!.open, seen['blog-note']!.text, saveMark(), shown()], [true, 'admin is not answering', 'save failed', 'one']);
+    await press('save');
+    await answerAll();
+    assert.equal(posts.a!.body_md, 'one');
+  });
+
+  test(`a delete answered by ${what} keeps the post`, async () => {
+    holding = /^DELETE/;
+    await press('delete');
+    flushSync(() => seen['blog-drop']!.onYes());
+    await settle();
+    await held[0]!.answerWith(said);
+    assert.deepEqual([seen['blog-note']!.open, seen['blog-note']!.text, shown()], [true, 'admin is not answering', 'first']);
+  });
+}
 
 test('text typed during a save is kept when another post is opened', async () => {
   type('one');
