@@ -961,7 +961,8 @@ to the role stay as they are: `channels` in the body is accepted and not read
 (`set_channel_roles` is the way to change them). The answer's `channels` are read after the save
 (`kept_and_seen`), and the `role` fact says `channels_changed` false.
 
-`async fn delete_role`: `DELETE /api/groups/:group/roles/:id`: the same reach as making it. 403 and nothing
+`async fn delete_role`: `DELETE /api/groups/:group/roles/:id`: the same reach as making it. No refusal depends on
+the body: who may not delete the role is refused the same with any body. 403 and nothing
 changed when the role alone keeps a channel the asker does not see (`alone_keeps_unseen`). A channel
 no other role keeps is hidden first (`hide_what_it_alone_keeps`: `channels.hidden`), so it does not
 open. The channels are locked by uid before that, as a rename locks them, and the names are read
@@ -1577,7 +1578,7 @@ The order of the saves of a group's settings. See docs/groups.md, *the order of 
 
 `struct Book`: One row's `save_turns`: the counter and, for each field, the counter at its last change (what was forgotten, when it has not changed since it came in), the page noted for it (which made that change, or asked for exactly what is stored while nobody was noted), and the newest press of each page. Who sees a channel also keeps who made its changes: the last one of each page (`made`) and the highest that may be somebody else's (`rest`). `gone` is the highest counter of what was forgotten. It is read and written under that row's lock. One that cannot be read is an empty one.
 
-`fn seers_changed`: Who sees the channel was changed by a role that was made or deleted. It is not asked whether it may be written: it has been. The page's press number goes into a field of its own (`seers_by_role`), where it tells a press named in `after` from a later one and holds no save back.
+`fn seers_changed`: Who sees the channel was changed by a role that was made or deleted. It puts the channel's own counter up by one: once for each channel a deleted role hides, and once for each channel a role is made with. A delete that leaves another role on the channel does not count. It is not asked whether it may be written: it has been. The page's press number goes into a field of its own (`seers_by_role`), where it tells a press named in `after` from a later one and holds no save back.
 
 `fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction.
 
