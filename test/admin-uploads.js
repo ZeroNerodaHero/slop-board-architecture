@@ -262,7 +262,8 @@ const TESTS = {
       await shot(page, `posts-nsfw-${width}`);
       await page.locator('#post-297').getByRole('button', { name: 'show nsfw picture' }).click();
       await page.locator('#post-297 img[src$="?show=1"]').waitFor();
-      expect(asked(inPost).length > 0, `the press did nothing at ${width}`);
+      for (const end = Date.now() + 8000; !asked(inPost).length && Date.now() < end; ) await wait(50);
+      expect(asked(inPost).length > 0 && asked(inPost).every((one) => one.endsWith('?show=1')), `the press did nothing at ${width}`);
     }
   },
   'a phone names the place and has room for a finger': async (open) => {
