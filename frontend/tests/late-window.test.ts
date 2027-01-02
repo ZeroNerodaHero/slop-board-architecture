@@ -18198,7 +18198,10 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
     ['a second role picked while the save is out', { meanwhile: pressing('role-green'), stored: { roles: ['blue'] } }, [false, false, true, true], [{ add: ['green'], remove: [] }]],
     ['a second role picked while the save is out and the change is heard', { news: { roles: ['blue'] }, meanwhile: pressing('role-green'), stored: { roles: ['blue'] } }, [false, false, true, true], [{ add: ['green'], remove: [] }]],
     ['a role pressed on and off before the group is read', { stored: { roles: ['blue'] }, gap: beforeTheRead('role-red', 'role-red') }, [false, false, true, false], []],
-    ['a role picked again before the group is read, where another one was swapped', { start: { roles: ['green'] }, stored: { roles: ['blue'] }, gap: beforeTheRead('role-red') }, [false, true, true, false], [{ add: ['red'], remove: [] }]]
+    ['a role picked again before the group is read, where another one was swapped', { start: { roles: ['green'] }, stored: { roles: ['blue'] }, gap: beforeTheRead('role-red') }, [false, true, true, false], [{ add: ['red'], remove: [] }]],
+    ['a heard role pressed off and a second one picked while the save is out', { news: { roles: ['blue'] }, meanwhile: pressing('role-blue', 'role-green'), stored: { roles: ['blue'] } }, [false, false, false, true], [{ add: ['green'], remove: ['blue'] }]],
+    ['a heard role pressed off while the save is out, and a third one given beside it', { news: { roles: ['blue'] }, meanwhile: pressing('role-blue'), stored: { roles: ['blue', 'green'] } }, [false, false, false, true], [{ add: [], remove: ['blue'] }]],
+    ['a heard role that is taken off again while the save is out', { news: { roles: ['blue'] }, stored: { roles: [] } }, [true, false, false, false], []]
   ] as [string, LeftWaiting, boolean[], unknown[]][])
     test(`settings: a role that waited and was changed somewhere else leaves the form on what is stored beside her picks: ${what}, saved by ${by}`, async () => {
       await leftWhileWaiting(order)
@@ -18211,6 +18214,95 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       assert.deepEqual([parts, puts.at(-1), puts.length, rolePuts().length, inWindow()], [sent, 'one "solo"', sent.length + 1, sent.length, ''])
       assert.equal(has('channel-name'), by === 'the keys')
     })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  test(`settings: the one role that is left after changed somewhere else, pressed off while the save was out, asks who sees the channel, saved by ${by}`, async () => {
+    await leftWhileWaiting({ start: { roles: ['blue', 'green'] }, meanwhile: pressing('role-blue'), stored: { roles: ['blue'] } })
+    assert.deepEqual([litAll(), inWindow(), keys.save!.dirty], [[false, false, false, false], LEFT_LINE, true])
+    puts.length = 0
+    await save()
+    await pass(600)
+    assert.deepEqual([puts, litAll(), inWindow()], [[], [false, false, false, false], 'channel visibility not saved: pick everyone or a role'])
+    await press('channel-role-green')
+    parts.length = 0
+    await save()
+    await pass(600)
+    assert.deepEqual([parts, inWindow()], [[{ add: ['green'], remove: ['blue'] }], ''])
+  })
+
+test('settings: a role picked after changed somewhere else and before the group is read stays beside what another owner changes later', async () => {
+  await leftWhileWaiting({ stored: { roles: ['blue'] }, gap: beforeTheRead('role-green') })
+  assert.deepEqual(litAll(), [false, false, true, true])
+  await elsewhere({ roles: ['red'] })
+  assert.deepEqual([litAll(), keys.save!.dirty], [[false, true, false, true], true])
+  parts.length = 0
+  await saveKey()
+  await pass(600)
+  assert.deepEqual(parts, [{ add: ['green'], remove: [] }])
+})
+
+const savedBeforeTheRead = (id: string, back: string[], ends: ByOther) => async () => {
+  const read = waits.splice(0)
+  assert.ok(read.some(({ ask }) => GROUP_READ.test(ask)), 'the group is not read yet')
+  await press(`channel-${id}`)
+  slow = ROLES_PUT
+  await saveKey()
+  await pass(300)
+  const mine = waits.splice(0)
+  assert.equal(mine.length, 1)
+  await pressing(...back)()
+  slow = null
+  await goAll(read)
+  byOther(ends)
+  await goAll(mine)
+  await pass(300)
+}
+for (const [what, start, pick, ends, shown] of [
+  ['a second role', {}, 'role-green', ['blue', 'green'], [false, false, true, true]],
+  ['the same role again in a channel kept to another one', { roles: ['green'] }, 'role-red', ['blue', 'red'], [false, true, true, false]]
+] as [string, ByOther, string, string[], boolean[]][])
+  test(`settings: ${what} saved after changed somewhere else and stored after the group is read leaves nothing to save, and the button closes the form`, async () => {
+    storing = true
+    await leftWhileWaiting({ start, stored: { roles: ['blue'] }, gap: savedBeforeTheRead(pick, [], { roles: ends }) })
+    assert.deepEqual([litAll(), keys.save!.dirty, inWindow()], [shown, false, ''])
+    puts.length = 0
+    await submit('channel-name')
+    await pass(600)
+    assert.deepEqual([puts, has('channel-name'), stage.shown, inWindow()], [[], false, [], ''])
+  })
+
+test('settings: a second save of a role taken back while it is out stays taken back when the group is read late', async () => {
+  storing = true
+  await leftWhileWaiting({ stored: { roles: ['blue'] }, gap: savedBeforeTheRead('role-red', ['role-red'], { roles: ['blue', 'red'] }) })
+  assert.deepEqual([litAll(), keys.save!.dirty, inWindow()], [[false, false, true, false], true, ''])
+  parts.length = 0
+  await saveKey()
+  await pass(600)
+  assert.deepEqual(parts, [{ add: [], remove: ['red'] }])
+})
+
+test('settings: a second save of a cooldown taken back while it is out stays taken back when the group is read late', async () => {
+  const read = await overtakenBy('channel-cooldown-30', { cooldown: 60 }, COOLDOWN_PUT)
+  const held = waits.splice(0)
+  await press('channel-cooldown-30')
+  slow = COOLDOWN_PUT
+  await saveKey()
+  await pass(300)
+  const mine = waits.splice(0)
+  assert.equal(mine.length, 1)
+  await press('channel-cooldown-0')
+  waits.push(...held)
+  await read()
+  assert.deepEqual(lit('cooldown-0', 'cooldown-30', 'cooldown-60'), [true, false, false])
+  byOther({ cooldown: 30 })
+  await goAll(mine)
+  await pass(300)
+  assert.deepEqual([lit('cooldown-0', 'cooldown-30', 'cooldown-60'), keys.save!.dirty], [[true, false, false], true])
+  puts.length = 0
+  await saveKey()
+  await pass(300)
+  assert.deepEqual(puts, ['one/cooldown 0'])
+})
 
 for (const ends of ['a save of that channel', 'the roles tab is opened'])
   test(`settings: the line of a role that waited and was changed somewhere else stands at the top after cancel until ${ends}`, async () => {
