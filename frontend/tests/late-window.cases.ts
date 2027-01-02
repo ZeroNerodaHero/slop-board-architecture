@@ -30556,3 +30556,60 @@ test('settings: another owner who keeps the channel to a role over a saved every
   await pass(1000)
   assert.deepEqual([puts, inWindow(), stage.shown], [['one "news"'], '', []])
 })
+const redWaitsInOpened = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await elsewhere({ roles: [], hidden: false })
+  await press('channel-open-one')
+}
+const everyoneOverRed = async () => {
+  await redWaitsInOpened()
+  await press('channel-role-blue')
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+}
+const sentAtTheClose = async () => {
+  const before = waits.length
+  globalThis.dispatchEvent(new Event('pagehide'))
+  await pass(300)
+  const sent = waits.splice(before)
+  waits = []
+  puts.length = 0
+  await goAll(sent)
+  slow = null
+  return [...puts]
+}
+test('settings: a page closed after another owner hid the channel over her saved everyone sends nothing for who sees it', async () => {
+  await everyoneOverRed()
+  await elsewhere({ roles: [], hidden: true })
+  assert.deepEqual(await sentAtTheClose(), [])
+})
+test('settings: everyone that is out and has no answer yet is sent once more when the page is closed', async () => {
+  await everyoneOverRed()
+  fuFails(ROLES_PUT, NOT_SURE)
+  await fuGo()
+  assert.deepEqual([waits.length, rolePuts().length], [1, 1])
+  assert.deepEqual(await sentAtTheClose(), ['one/roles []'])
+})
+for (const [what, saves, sent] of [
+  ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/cooldown 15'],
+  ['name', () => nameAndSave('news'), 'one "news"']
+] as const)
+  test(`settings: everyone saved in the form before goes out when the page is closed after a third form saved only a ${what}`, async () => {
+    await everyoneOverRed()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await saves()
+    assert.deepEqual(await sentAtTheClose(), ['one/roles []', sent])
+  })
+test('settings: a role pressed on and off in the form opened again sends nothing for who sees the channel when the page is closed', async () => {
+  await redWaitsInOpened()
+  await press('channel-role-blue')
+  await press('channel-role-blue')
+  await submit('channel-name')
+  assert.deepEqual(await sentAtTheClose(), [])
+})
