@@ -18605,6 +18605,24 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
     assert.deepEqual([parts, inWindow()], [[{ add: ['green'], remove: ['blue'] }], ''])
   })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const [what, order] of [
+    ['a heard role pressed off while the save was out', { news: { roles: ['blue'] }, meanwhile: pressing('role-blue'), stored: { roles: ['blue'] } }],
+    ['the one role that is left pressed off while the save was out, and the other one heard taken off after it', { start: { roles: ['blue', 'green'] }, meanwhile: async () => {
+      await pressing('role-blue')()
+      await elsewhere({ roles: ['blue'] })
+    }, stored: { roles: ['blue'] } }],
+    ['a heard role and her own one both pressed off while the save was out', { news: { roles: ['blue'] }, meanwhile: pressing('role-blue', 'role-red'), stored: { roles: ['blue'] } }]
+  ] as [string, LeftWaiting][])
+    test(`settings: a role that waited and was changed somewhere else leaves nobody lit, and the save asks who sees the channel: ${what}, saved by ${by}`, async () => {
+      await leftWhileWaiting(order)
+      assert.deepEqual([litAll(), inWindow(), keys.save!.dirty], [[false, false, false, false], LEFT_LINE, true])
+      puts.length = 0
+      await save()
+      await pass(600)
+      assert.deepEqual([puts, litAll(), inWindow(), has('channel-name')], [[], [false, false, false, false], 'channel visibility not saved: pick everyone or a role', true])
+    })
+
 test('settings: a role picked after changed somewhere else and before the group is read stays beside what another owner changes later', async () => {
   await leftWhileWaiting({ stored: { roles: ['blue'] }, gap: beforeTheRead('role-green') })
   assert.deepEqual(litAll(), [false, false, true, true])
@@ -18616,12 +18634,12 @@ test('settings: a role picked after changed somewhere else and before the group 
   assert.deepEqual(parts, [{ add: ['green'], remove: [] }])
 })
 
-const savedBeforeTheRead = (id: string, back: string[], ends: ByOther) => async () => {
+const savedBeforeTheRead = (id: string, back: string[], ends: ByOther, save = saveKey) => async () => {
   const read = waits.splice(0)
   assert.ok(read.some(({ ask }) => GROUP_READ.test(ask)), 'the group is not read yet')
   await press(`channel-${id}`)
   slow = ROLES_PUT
-  await saveKey()
+  await save()
   await pass(300)
   const mine = waits.splice(0)
   assert.equal(mine.length, 1)
@@ -18645,6 +18663,12 @@ for (const [what, start, pick, ends, shown] of [
     await pass(600)
     assert.deepEqual([puts, has('channel-name'), stage.shown, inWindow()], [[], false, [], ''])
   })
+
+test('settings: a second role saved by the button after changed somewhere else closes the form once it is stored after the group is read', async () => {
+  storing = true
+  await leftWhileWaiting({ stored: { roles: ['blue'] }, gap: savedBeforeTheRead('role-green', [], { roles: ['blue', 'green'] }, () => submit('channel-name')) })
+  assert.deepEqual([has('channel-name'), stage.shown, inWindow()], [false, [], ''])
+})
 
 test('settings: a second save of a role taken back while it is out stays taken back when the group is read late', async () => {
   storing = true

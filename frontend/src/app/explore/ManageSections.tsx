@@ -2314,13 +2314,19 @@ function followed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
   return item ? hiddenSince(renewed(nothingLeft(keptOverOwn(everyoneHeard(draft, room, item), room, item), room, item), room), room, item) : draft;
 }
 
+function besideHers({ beside }: ChannelDraft, press: ChannelDraft): ChannelDraft {
+  const { roles, was, picked } = press;
+  if (!beside || picked?.seers !== true || roles.length === 0) return press;
+  return { ...press, roles: [...new Set([...beside.filter((id) => !was.roles.includes(id)), ...roles])] };
+}
+
 function isSettled(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): boolean {
   const seen = followed({ ...now, saved: false }, room);
   const isAsked = seen.picked?.seers === true && seersPicked(seen) === 'hidden' && (seen.hidSince === true || seen.tried.seers.length > 0) && !(press.picked?.seers && seersPicked(press) === 'hidden');
   const item = channelOf(room.channels, now);
   const isSend = item !== undefined && seersOwed(now, room, item) === 'send';
   if (isAsked) return false;
-  return (!isSend && alikeChannel(now, press)) || alikeChannel(seen, followed({ ...press, saved: false }, room));
+  return (!isSend && (alikeChannel(now, press) || (!seersChanged(now) && alikeChannel(now, besideHers(now, press))))) || alikeChannel(seen, followed({ ...press, saved: false }, room));
 }
 
 const isAsking = (press: ChannelDraft): boolean => press.aside === true || (press.picked?.seers === true && seersPicked(press) === 'hidden');
@@ -2419,7 +2425,7 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
     if (shows) next.picked = { ...next.picked, seers: undefined };
     if (isHers && !isAgain) next.roles = withPicks(beneath, { add, remove });
     if (isHers && !isAgain && !first) Object.assign(next, { beside: stored.roles, readIn: out && { by: out.roles, roles: beneath } });
-    const isNoneLeft = isHers && !isAgain && now.roles.length > 0 && next.roles.length === 0;
+    const isNoneLeft = isHers && !isAgain && now.roles.length + stored.roles.length > 0 && next.roles.length === 0;
     Object.assign(next, { closed }, shows && { ...UNPRESSED, cleared: undefined, roles: stored.roles, forAll: false, opened: closed && !stored.hidden && stored.roles.length === 0 });
     if (shows || (isHers && !isAgain) || first || !seersChanged(now) || seersPicked(now) === 'hidden') Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden, theirs: closed && !shows });
     if (isNoneLeft) Object.assign(next, { asksWho: true, closed: true, opened: false, forAll: false, unhides: false, cleared: undefined, was: { ...next.was, theirs: false } });
