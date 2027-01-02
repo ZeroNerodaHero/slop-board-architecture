@@ -75,7 +75,7 @@ export function allHeld<P>(key: string, untold = false): { held: P; n: number }[
 const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: (err, field) => sentOnceMore(line, press, { err, field }), unheard: () => keptBeside(line, press), pressed: press.pressed, late: waited });
 
 function keptBeside(line: Line, press: Press): boolean {
-  if (line.untold.length === 0 || line.waiting.length === 0) return false;
+  if (line.waiting.length === 0) return false;
   line.untold = [...line.untold.filter((one) => one !== press), press];
   return true;
 }
