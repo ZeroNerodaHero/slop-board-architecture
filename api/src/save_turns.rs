@@ -12,6 +12,7 @@ pub(crate) const LEFT: &str = "changed somewhere else";
 pub(crate) const LEFT_CODE: &str = "save_left";
 const KEPT_SECS: i64 = 3600;
 const NAME: &str = "name";
+const SEERS: &str = "seers";
 const FIELDS_KEPT: usize = 256;
 pub(crate) const NAME_SEQ_SQL: &str = "COALESCE(NULLIF((c.save_turns#>>'{fields,name,at}')::bigint, 0), (c.save_turns->>'name_gone')::bigint, (c.save_turns->>'gone')::bigint, 0)";
 const PRESSES_PER_ACCOUNT: usize = 64;
@@ -19,6 +20,7 @@ const ACCOUNT_CHARS: usize = 16;
 const PAGE_CHARS: usize = 16;
 const PAGE_BYTES_READ: usize = 64;
 const PAGES_BEFORE: usize = 8;
+const MAKERS_KEPT: usize = PAGES_BEFORE + 1;
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Press {
@@ -91,6 +93,36 @@ struct Field {
     by: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pages: BTreeMap<String, (i64, i64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rest: Option<i64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    made: BTreeMap<String, i64>,
+}
+
+impl Field {
+    fn makers(&self, changed_at: i64) -> (i64, BTreeMap<String, i64>) {
+        match (self.rest, &self.by) {
+            (Some(rest), _) => (rest, self.made.clone()),
+            (None, Some(by)) => (if self.at == 0 { 0 } else { self.at - 1 }, BTreeMap::from([(by.clone(), changed_at)])),
+            _ => (changed_at, BTreeMap::new()),
+        }
+    }
+
+    fn made_by(&mut self, page: Option<&String>, before: i64, at: i64) {
+        let (mut rest, mut made) = self.makers(before);
+        match page {
+            Some(page) => _ = made.insert(page.clone(), at),
+            None => rest = at,
+        }
+        while made.len() > MAKERS_KEPT {
+            if let Some((page, at)) = made.iter().min_by_key(|(_, at)| **at).map(|(page, at)| (page.clone(), *at)) {
+                rest = rest.max(at);
+                made.remove(&page);
+            }
+        }
+        made.retain(|_, at| *at > rest);
+        (self.rest, self.made) = (Some(rest), made);
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -139,9 +171,15 @@ impl Book {
         let changed_at = kept.map(|kept| kept.at).filter(|at| *at > 0).unwrap_or_else(|| self.gone_of(field));
         let lost = by.zip(mine.as_ref()).is_some_and(|((who, _), (page, press))| {
             let newest = |page: &str| kept.and_then(|kept| kept.pages.get(page)).map(|(n, _)| *n);
-            let pressed_before = |by: &String| by == page || press.after.iter().take(PAGES_BEFORE).any(|(old, n)| page_key(who, old) == *by && newest(by).is_some_and(|newest| newest <= *n));
+            let mine = |by: &String| by == page || press.after.iter().take(PAGES_BEFORE).any(|(old, n)| page_key(who, old) == *by && newest(by).is_some_and(|newest| newest <= *n));
             let spent = newest(page).is_some_and(|n| n >= press.n);
-            let moved = press.seen.is_some_and(|seen| changed_at > seen) && !kept.and_then(|kept| kept.by.as_ref()).is_some_and(pressed_before);
+            let moved = press.seen.is_some_and(|seen| match kept {
+                Some(kept) if field == SEERS => {
+                    let (rest, made) = kept.makers(changed_at);
+                    rest > seen || made.iter().any(|(by, at)| *at > seen && !mine(by))
+                }
+                _ => changed_at > seen && !kept.and_then(|kept| kept.by.as_ref()).is_some_and(mine),
+            });
             spent || moved
         });
         let changes = !lost && now == Now::Other;
@@ -151,10 +189,17 @@ impl Book {
             kept.secs = secs;
             if changes {
                 self.seq += 1;
+                if field == SEERS {
+                    kept.made_by(mine.as_ref().map(|(page, _)| page), changed_at, self.seq);
+                }
                 kept.at = self.seq;
             }
-            if changes || (!lost && now == Now::Same && kept.by.is_none()) {
+            let first_noted = !changes && !lost && now == Now::Same && kept.by.is_none();
+            if changes || first_noted {
                 kept.by = mine.as_ref().map(|(page, _)| page.clone());
+            }
+            if first_noted && field == SEERS && kept.at > 0 {
+                (kept.rest, kept.made) = (Some(0), kept.by.iter().map(|page| (page.clone(), kept.at)).collect());
             }
             if let Some((page, press)) = mine {
                 let spent = kept.pages.get(&page).map_or(press.n, |(n, _)| press.n.max(*n));
@@ -422,6 +467,126 @@ mod tests {
             if want == Way::Left {
                 assert_eq!(book.asks("about", Some((who, &late("q", seen))), Now::Other), want, "a save that was left does not open it");
             }
+        }
+    }
+
+    fn says(page: &str, n: i64, seen: i64, after: Value) -> Turn {
+        serde_json::from_value(json!({ "page": page, "n": n, "seen": seen, "after": after })).unwrap()
+    }
+
+    fn as_an_older_api_writes_it(book: &mut Book) -> Book {
+        let mut stored = book.changed().unwrap();
+        for field in stored["fields"].as_object_mut().unwrap().values_mut() {
+            field.as_object_mut().unwrap().retain(|key, _| ["at", "secs", "by", "pages"].contains(&key.as_str()));
+        }
+        Book::of(stored)
+    }
+
+    #[test]
+    fn a_late_first_save_does_not_hide_what_somebody_else_changed_before_it() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let theirs = turn("q", 1);
+        for by in [Some((moss, &theirs)), None] {
+            let mut book = Book::default();
+            book.asks("seers", by, Now::Other);
+            assert_eq!(book.asks("seers", Some((ann, &turn("p", 1))), Now::Other), Way::Write, "a first save is written whenever it comes");
+            let mut book = Book::of(book.changed().unwrap());
+            assert_eq!(book.asks("seers", Some((ann, &says("p", 2, 0, json!([])))), Now::Other), Way::Left);
+            assert_eq!(book.asks("seers", Some((ann, &says("new", 1, 0, json!([["p", 2]])))), Now::Other), Way::Left, "after a reload too");
+            assert_eq!(book.asks("seers", Some((ann, &says("p", 3, 1, json!([])))), Now::Other), Way::Write, "who had seen that change is not held back by her own");
+        }
+    }
+
+    #[test]
+    fn saves_of_one_person_in_a_row_are_all_written() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut book = Book::default();
+        book.asks("seers", Some((moss, &turn("q", 1))), Now::Other);
+        assert_eq!(book.asks("seers", Some((ann, &turn("p", 1))), Now::Other), Way::Write);
+        for n in 2..5 {
+            book = Book::of(book.changed().unwrap());
+            assert_eq!(book.asks("seers", Some((ann, &says("p", n, 1, json!([])))), Now::Other), Way::Write, "press {n}");
+        }
+        let after = json!([["p", 4]]);
+        for n in 1..4 {
+            book = Book::of(book.changed().unwrap());
+            assert_eq!(book.asks("seers", Some((ann, &says("new", n, 1, after.clone()))), Now::Other), Way::Write, "press {n} after a reload");
+        }
+        assert_eq!(book.asks("seers", Some((ann, &says("tab", 1, 1, json!([])))), Now::Other), Way::Left, "a page that names none before it");
+    }
+
+    #[test]
+    fn a_row_of_reloads_is_still_one_person() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        for theirs in [false, true] {
+            let mut book = Book::default();
+            if theirs {
+                book.asks("seers", Some((moss, &turn("q", 1))), Now::Other);
+            }
+            let pages: Vec<Value> = (0..PAGES_BEFORE).map(|i| json!([format!("page {i}"), 1])).collect();
+            for i in 0..PAGES_BEFORE {
+                assert_eq!(book.asks("seers", Some((ann, &turn(&format!("page {i}"), 1))), Now::Other), Way::Write);
+            }
+            let want = if theirs { Way::Left } else { Way::Write };
+            assert_eq!(book.asks("seers", Some((ann, &says("new", 1, 0, json!(pages)))), Now::Other), want);
+            for i in 0..50 {
+                book.asks("seers", Some((ann, &turn(&format!("other {i}"), 1))), Now::Other);
+            }
+            assert!(book.fields["seers"].made.len() <= MAKERS_KEPT);
+        }
+    }
+
+    #[test]
+    fn a_book_an_older_api_wrote_excuses_nobody_it_cannot_name() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let late = |n: i64, seen: i64| says("p", n, seen, json!([]));
+        for older in 0..3 {
+            let mut book = Book::default();
+            book.asks("seers", Some((moss, &turn("q", 1))), Now::Other);
+            if older == 0 {
+                book = as_an_older_api_writes_it(&mut book);
+            }
+            book.asks("seers", Some((ann, &turn("p", 1))), Now::Other);
+            if older == 1 {
+                book = as_an_older_api_writes_it(&mut book);
+            }
+            if older == 2 {
+                book.asks("cooldown", Some((moss, &turn("q", 2))), Now::Other);
+                book = as_an_older_api_writes_it(&mut book);
+            }
+            assert_eq!(book.asks("seers", Some((ann, &turn("p", 2))), Now::Same), Way::Write);
+            assert_eq!(book.asks("seers", Some((ann, &late(3, 0))), Now::Other), Way::Left, "{older}: his change is not forgotten");
+            let seen = book.seq();
+            assert_eq!(book.asks("seers", Some((ann, &turn("p", 4))), Now::Other), Way::Write, "{older}");
+            assert_eq!(book.asks("seers", Some((ann, &late(5, seen))), Now::Other), Way::Write, "{older}: from the next change on it is known again");
+        }
+    }
+
+    #[test]
+    fn two_saves_in_a_row_are_written_when_an_older_api_wrote_the_first() {
+        let ann = Uuid::from_u128(1);
+        for between in [false, true] {
+            let mut book = Book::default();
+            book.asks("cooldown", None, Now::Other);
+            let seen = book.seq();
+            book.asks("seers", Some((ann, &turn("p", 1))), Now::Other);
+            if between {
+                book.asks("cooldown", None, Now::Other);
+            }
+            book = as_an_older_api_writes_it(&mut book);
+            assert_eq!(book.asks("seers", Some((ann, &says("p", 2, seen, json!([])))), Now::Other), Way::Write);
+        }
+    }
+
+    #[test]
+    fn only_who_sees_a_channel_keeps_who_made_its_changes() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        for (field, want) in [("seers", Way::Left), ("cooldown", Way::Write), ("name", Way::Write), ("about", Way::Write)] {
+            let mut book = Book::default();
+            book.asks(field, Some((moss, &turn("q", 1))), Now::Other);
+            book.asks(field, Some((ann, &turn("p", 1))), Now::Other);
+            let keeps = book.fields[field].rest.is_some() || !book.fields[field].made.is_empty();
+            assert_eq!((keeps, book.asks(field, Some((ann, &says("p", 2, 0, json!([])))), Now::Other)), (want == Way::Left, want), "{field}");
         }
     }
 

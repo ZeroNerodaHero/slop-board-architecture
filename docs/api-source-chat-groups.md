@@ -1572,7 +1572,7 @@ The order of the saves of a group's settings. See docs/groups.md, *the order of 
 
 `struct Turn`: What a page sends with a save: its word, the number of the press, and what it had seen. `after` names the pages the tab showed before it.
 
-`struct Book`: One row's `save_turns`: the counter and, for each field, the counter at its last change (what was forgotten, when it has not changed since it came in), the page noted for it (which made that change, or asked for exactly what is stored while nobody was noted), and the newest press of each page. `gone` is the highest counter of what was forgotten. It is read and written under that row's lock. One that cannot be read is an empty one.
+`struct Book`: One row's `save_turns`: the counter and, for each field, the counter at its last change (what was forgotten, when it has not changed since it came in), the page noted for it (which made that change, or asked for exactly what is stored while nobody was noted), and the newest press of each page. Who sees a channel also keeps who made its changes: the last one of each page (`made`) and the highest that may be somebody else's (`rest`). `gone` is the highest counter of what was forgotten. It is read and written under that row's lock. One that cannot be read is an empty one.
 
 `fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction.
 
