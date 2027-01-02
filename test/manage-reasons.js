@@ -133,10 +133,13 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
       const sheet = document.getElementById('group-manage').getBoundingClientRect();
       return one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 3 && left >= sheet.left && right <= sheet.right && top >= sheet.top && bottom <= sheet.bottom;
     });
+  const hears = (news) => {
+    for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', ...news }));
+  };
   const changesRole = (now) => {
     const role = Object.assign(at.answers['/api/groups/garden'].roles[0], now);
     const { id, name, color, perms, cooldown } = role;
-    for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what: 'role', role: { id, name, color, perms, cooldown }, channels_changed: false }));
+    hears({ what: 'role', role: { id, name, color, perms, cooldown }, channels_changed: false });
   };
   const gains = (ban = true) => changesRole({ perms: { ...at.answers['/api/groups/garden'].roles[0].perms, ban } });
   const tabsTo = async (id) => {
@@ -151,7 +154,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
   const go = async (steps) => {
     for (const step of steps) await (step === GAINS_BAN ? gainsBan() : press(step));
   };
-  return { at, context, page, touch, press, pressOff, words, until, places, whole, go, gains, changesRole, tabsTo };
+  return { at, context, page, touch, press, pressOff, words, until, places, whole, go, gains, changesRole, hears, tabsTo };
 }
 
 const STRONGER = ['#manage-tab-roles', '#role-row-r1', GAINS_BAN];
@@ -2065,6 +2068,19 @@ for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]]) {
     same([await notices(it), await it.page.evaluate(() => window.mostOpen), it.at.sent.length], [[], 1, LIFTS.length], 'nothing is told again, the most notices open at once, and what was sent');
   });
 }
+for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]])
+  add(`timeout notices in turn: ${size}, somebody else lifts the first timeout, its notice closes by itself and the second comes up`, { ...how, owner: true }, async (it) => {
+    await liftsFail(it);
+    const [[first], [second]] = LIFTS;
+    const all = it.at.answers[TIMEOUTS];
+    it.at.answers[TIMEOUTS] = { ...all, items: all.items.filter((one) => one.name !== first), total: 1 };
+    it.hears({ what: 'timeout', who: first, until: null });
+    await it.until(() => notices(it), [LIFT_NOTICES[1]], 'the notices after the first timeout was lifted');
+    await wait(500);
+    same([await notices(it), await it.page.locator(`#timeouts-lift-${first}`).count(), await it.page.locator(`#timeouts-lift-${second}`).count()], [[LIFT_NOTICES[1]], 0, 1], 'the notice that stays, and the two rows');
+    await it.press(`#${NOT_LIFTED}-ok`);
+    await it.until(() => notices(it), [], 'the notices after ok');
+  });
 add('timeout notices in turn: a phone, a second tap on ok leaves the second notice open', { owner: true }, async (it) => {
   await liftsFail(it);
   await wait(NEXT_TAP_MS);

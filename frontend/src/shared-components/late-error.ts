@@ -14,7 +14,7 @@ export interface Own {
   isTried?: boolean;
   isPress?: boolean;
   returns?: number;
-  about?: Partial<Omit<About, 'member'>> & { member?: string };
+  about?: Partial<Omit<About, 'member' | 'unlisted'>> & { member?: string; until?: number };
 }
 
 export type Run = (work: (() => Promise<unknown>) | null, doing?: string, what?: string, afterClose?: (err: unknown) => Unsaved, own?: Own) => Promise<void>;

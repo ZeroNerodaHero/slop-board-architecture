@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { type GroupMember, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
-import type { Mark } from '@/infra/room-changes';
+import type { Mark, Power, Unlisted } from '@/infra/room-changes';
 import { store } from '@/infra/store';
 import { isSaid, lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
 
@@ -15,6 +15,9 @@ export interface About {
   unban?: string;
   mark?: Mark;
   isBan?: boolean;
+  power?: Power;
+  inRow?: boolean;
+  unlisted?: Unlisted;
 }
 
 export interface PressError {
