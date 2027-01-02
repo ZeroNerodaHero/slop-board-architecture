@@ -13,9 +13,9 @@ import type { GetAsksResponse } from '@/contracts/ask'
 import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import { getFeed, type GetFeedResponse, getGallery, type GetGalleryResponse } from '@/contracts/get-feed'
-import { getMine, getThread, type GetThreadResponse, hidePostCard, viewThread } from '@/contracts/get-thread'
+import { getMine, getThread, type GetThreadResponse, hidePostCard, hidePostLink, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
-import type { Board, BoardCounts, BoardPostRemoved, CardPart, FeedPost, Post, ThreadCard } from '@/contracts/model'
+import type { Board, BoardCounts, BoardPostCard, BoardPostRemoved, CardPart, FeedPost, Post, ThreadCard } from '@/contracts/model'
 import { ApiError, type RequestOptions } from '@/infra/api'
 import { NoAnswer } from '@/infra/ask-beside'
 import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
@@ -23,7 +23,7 @@ import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
 import { loadOptions, askNow, comesBack, heldFailure, quietAgain, useFirstLoad, useHeldFailures } from '@/infra/first-load'
 import type { ServerFrame } from '@/infra/frames'
 import { forgetPicture } from '@/infra/kept-pictures'
-import { linkEmbedOf, type LinkEmbed } from '@/infra/link-embed'
+import { linkEmbedOf, type LinkEmbed, type PostLink, postLinkOf, withLink } from '@/infra/link-embed'
 import { dropOnSignChange } from '@/infra/private-read'
 import { queryClient, TAB_LONG } from '@/infra/query-client'
 import { takeRemoved } from '@/infra/removed-pictures'
@@ -416,34 +416,53 @@ export function useArchive(board: string, on: boolean) {
 const ahead = new Map<string, Post[]>()
 const forgotten = new Map<string, number>()
 const arrivals = new Map<number, number>()
-const cardsTold = new Map<number, Partial<Record<CardPart, { card: LinkEmbed | null; at: number }>>>()
+interface CardNews {
+  part: CardPart
+  card: LinkEmbed | null
+  link: PostLink | null
+}
+
+const cardsTold = new Map<number, Map<string, CardNews & { heard: number }>>()
 let frames = 0
 
 function withTold(post: Post, since = 0): Post {
   const told = cardsTold.get(post.id)
   if (!told) return post
   const next = { ...post }
-  for (const part of ['card', 'still'] as const) {
-    const now = told[part]
-    if (now && now.at >= since) next[part] = now.card
+  for (const { part, card, link, heard } of told.values()) {
+    if (heard < since) continue
+    if (part !== 'link') next[part] = card
+    if (link) next.links = withLink(next.links, link)
   }
   return next
 }
 
-function tellCard(board: string, slug: string, postId: number, part: CardPart, card: LinkEmbed | null): number {
-  const at = ++frames
-  cardsTold.set(postId, { ...cardsTold.get(postId), [part]: { card, at } })
-  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => putCard(data, postId, withTold))
-  return at
+function newsKey({ part, link }: CardNews): string {
+  return part === 'link' ? `link ${link?.at}` : part
 }
 
-export async function hideCard(board: string, slug: string, post: Post): Promise<void> {
-  if (!post.card) return
-  const at = tellCard(board, slug, post.id, 'card', null)
+function newsOf(frame: BoardPostCard): CardNews {
+  return { part: frame.part, card: linkEmbedOf(frame.card), link: postLinkOf(frame.card, frame.at, frame.url) }
+}
+
+function tellCard(board: string, slug: string, postId: number, news: CardNews): number {
+  const heard = ++frames
+  cardsTold.set(postId, new Map(cardsTold.get(postId)).set(newsKey(news), { ...news, heard }))
+  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => putCard(data, postId, withTold))
+  return heard
+}
+
+export async function hideCard(board: string, slug: string, post: Post, url = post.card?.url): Promise<void> {
+  const link = post.links?.find((one) => one.url === url && !one.hidden) ?? null
+  const part = (['card', 'still'] as const).find((one) => post[one]?.url === url) ?? 'link'
+  const card = part === 'link' ? link : (post[part] ?? null)
+  if (!url || !card) return
+  const was: CardNews = { part, card, link }
+  const heard = tellCard(board, slug, post.id, { part, card: null, link: link && { url, at: link.at, hidden: true } })
   try {
-    await hidePostCard(board, slug, post.id)
+    await (part === 'card' ? hidePostCard(board, slug, post.id) : hidePostLink(board, slug, post.id, url))
   } catch (err) {
-    if (cardsTold.get(post.id)?.card?.at === at) tellCard(board, slug, post.id, 'card', post.card)
+    if (cardsTold.get(post.id)?.get(newsKey(was))?.heard === heard) tellCard(board, slug, post.id, was)
     throw err
   }
 }
@@ -704,7 +723,7 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
     takePost(board, slug, frame.post)
     queryClient.setQueryData<ThreadPages>(key, (data) => markThread(data, { closed: frame.closed }))
   }
-  if (frame.type === 'board_post_card') tellCard(board, slug, frame.postId, frame.part, linkEmbedOf(frame.card))
+  if (frame.type === 'board_post_card') tellCard(board, slug, frame.postId, newsOf(frame))
   if (frame.type === 'board_post_removed') {
     cardsTold.delete(frame.postId)
     dropAhead(board, slug, frame.postId)

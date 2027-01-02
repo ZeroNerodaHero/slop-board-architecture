@@ -249,7 +249,7 @@ const PostLine = memo(function PostLine({
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
-          <PostEmbeds text={post.text} still={post.still} card={post.card} onHide={onHideCard && (() => onHideCard(post))} />
+          <PostEmbeds text={post.text} still={post.still} card={post.card} links={post.links} onHide={onHideCard && (() => onHideCard(post))} />
       </div>
     </article>
   )

@@ -118,6 +118,7 @@ load, per action), not a measurement.
 | ✅ | (no endpoint: the unfurl worker) | Fetch a linked page or a video's picture for a board post | none | **20 / IP** (`rl:unfurl:board:ip:<address>`, per new post with a link), **20 / poster** (`rl:unfurl:board:who:<hash>`), **60 for all boards** (`rl:unfurl:boards`); over it the post gets no card for now | IP; poster; all | 1 min | low (one per post with a link) |
 | ✅ | `POST /api/groups/{group}/channels/{channel}/messages/{id}/embed/hide`, `POST /api/dm/{name}/embed/hide` | Hide a line's link preview | none | moderation tier (group) / write tier (dm) | account | 10 min; 1 min | rare |
 | ✅ | `POST /api/boards/{slug}/threads/{thread}/posts/{post_id}/card/hide` | Hide a post's link card (site admins) | none | as deleting a post | admin | 1 min | rare |
+| ✅ | `POST /api/boards/{slug}/threads/{thread}/posts/{post_id}/links/hide` | Hide the card of one link of a post (site admins) | none | as deleting a post | admin | 1 min | rare |
 | ✅ | `POST /api/chat-videos` | Upload a chat video (10 MB, 30 s) | 5 / account | same (Retry-After) **+ 12** (video-upload) | account | 10 min; 1 h | low (per video) |
 | ✅ | `GET /api/chat-videos/{id}` | Play a chat video (Range, 206) | none | **600** | account / IP | 1 min | medium (one request per seek or buffer) |
 | ✅ | `GET /api/notifications` | Inbox | none | **600** | account | 1 min | medium (per open) |

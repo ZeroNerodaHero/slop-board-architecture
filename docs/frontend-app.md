@@ -362,14 +362,18 @@ links come from `postLinks` (`post-format.ts`): every address of the post that p
 order. `show embeds` turns them off here too. Quotes, search results,
 strips and the catalog have no players. Browser check: `test/thread-embeds.js`.
 
-`post.still` is our own copy of the picture of the first video, shown in its tile before the press, and
-`post.card` is the card of the first link without a player (`LinkCard` in `LinkEmbed.tsx`, chat's card),
-under the players (`link-previews.md` "cards in threads"). Neither is in the gallery, the quotes, the
+`post.links` has what we hold of each of the first 16 links, in their order, with the place (`at`) and the
+address of each. A tile shows the picture of its own video from there before the press. The cards of the other
+links are there and not drawn yet. `post.still`, the first video's picture, fills in when an older api answers
+without `links`. `post.card` is the card of the first link without a player (`LinkCard` in `LinkEmbed.tsx`,
+chat's card), under the players (`link-previews.md` "cards in threads"). None of them is in the gallery, the quotes, the
 catalog, the strips or the new thread preview. `onHide` draws the `×` for a site admin (`hidesCards` of
 `useMine`): the card goes at once (`hideCard` in `data.ts`) and comes back with the api's words if it says no.
 
-Both arrive live as `board_post_card`. `data.ts` keeps what it was told (`cardsTold`), so a read of the
-thread that began before it does not lose it, and a post that is not loaded yet has it once it is.
+All arrive live as `board_post_card`, and a late link goes to its place by its `at`. `hideCard` takes the
+address of any link of the post; without one it means `post.card`. `data.ts` keeps what it was told
+(`cardsTold`), so a read of the thread that began before it does not lose it, and a post that is not loaded
+yet has it once it is.
 
 ## `frontend/src/app/board/keep-cards.ts`
 

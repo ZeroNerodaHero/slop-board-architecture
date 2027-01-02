@@ -225,7 +225,7 @@ export const PhonePost = memo(function PhonePost({
           <PostText text={post.text} known={known} onJump={onJump} />
         </div>
       )}
-      <PostEmbeds text={post.text} still={post.still} card={post.card} onHide={onHideCard && (() => onHideCard(post))} />
+      <PostEmbeds text={post.text} still={post.still} card={post.card} links={post.links} onHide={onHideCard && (() => onHideCard(post))} />
     </article>
   )
 })

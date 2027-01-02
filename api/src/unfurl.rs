@@ -290,6 +290,20 @@ pub(crate) async fn page_counted(s: &AppState, url: &Url) -> Option<Page> {
     }
 }
 
+pub(crate) async fn video_title(s: &AppState, url: &Url) -> Option<String> {
+    let mut r = s.redis.clone();
+    let key = page_key(url);
+    let page = match cached::<Page>(&mut r, &key).await {
+        Some(hit) => hit,
+        None => {
+            let page = json_page(oembed::of_a_video(url)?, oembed::parse).await;
+            remember(&mut r, &key, page.as_ref()).await;
+            page
+        }
+    };
+    page?.title
+}
+
 #[cfg(test)]
 pub(crate) async fn pretend_page(s: &AppState, url: &str, title: Option<&str>) {
     let page = title.map(|title| Page { title: Some(title.to_owned()), ..Page::default() });
