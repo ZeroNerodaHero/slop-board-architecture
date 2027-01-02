@@ -29,7 +29,7 @@ permissions:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       owner: ${{ steps.meta.outputs.owner }}
@@ -129,7 +129,7 @@ jobs:
         if: steps.meta.outputs.cargo == 'true'
         run: |
           set -euo pipefail
-          nohup docker pull -q rust:1-bookworm > "$RUNNER_TEMP/pull.log" 2>&1 < /dev/null &
+          nohup bash -c 'for wait in 2 0; do timeout -k 5 90 docker pull -q rust:1-bookworm && break; sleep "$wait"; done > "$1/pull.log" 2>&1; echo done > "$1/pull.done"' _ "$RUNNER_TEMP" > /dev/null 2>&1 < /dev/null &
           nohup bash -c '{ for wait in 2 4 0; do timeout -k 5 60 docker pull -q moby/buildkit:buildx-stable-1 && break; sleep "$wait"; done; docker buildx create --name ci --driver docker-container --bootstrap; } > "$1/buildx.log" 2>&1; echo $? > "$1/buildx.rc"' _ "$RUNNER_TEMP" > /dev/null 2>&1 < /dev/null &
 
       - if: steps.meta.outputs.cargo == 'true'
@@ -159,8 +159,9 @@ jobs:
           [ "$VOICE" = true ] && pkgs+=(voice)
           mkdir -p ~/.cargo-ci target
           if [ "$(du -sm target | cut -f1)" -gt 6000 ]; then rm -rf target; mkdir target; fi
+          for _ in $(seq 200); do [ -e "$RUNNER_TEMP/pull.done" ] && break; sleep 1; done
           for pkg in "${pkgs[@]}"; do
-            docker run --rm -v "$PWD:/src" -v "$HOME/.cargo-ci:/usr/local/cargo/registry" -w /src \
+            timeout -k 5 "$((SECONDS < 600 ? 600 - SECONDS : 1))" docker run --rm --init -v "$PWD:/src" -v "$HOME/.cargo-ci:/usr/local/cargo/registry" -w /src \
               -e CARGO_INCREMENTAL=1 -e CARGO_TERM_COLOR=never \
               rust:1-bookworm cargo build --release --locked -p "$pkg"
           done
@@ -201,7 +202,12 @@ jobs:
               --label "org.opencontainers.image.revision=$GITHUB_SHA"
               --cache-from "type=gha,scope=$scope" "$@")
             local image="type=image,name=$IMAGE-$name,push-by-digest=true,name-canonical=true" wait
-            docker buildx build "${args[@]}" --output "$image,push=false" . > "$RUNNER_TEMP/$name.log" 2>&1 || return 1
+            for wait in 2 0; do
+              if timeout -k 5 240 docker buildx build "${args[@]}" --output "$image,push=false" . >> "$RUNNER_TEMP/$name.log" 2>&1; then break; fi
+              echo "the $name build did not finish" >> "$RUNNER_TEMP/$name.log"
+              [ "$wait" != 0 ] || return 1
+              sleep "$wait"
+            done
             for wait in 2 4 0; do
               if timeout -k 5 150 docker buildx build "${args[@]}" --output "$image,push=true" \
                 --metadata-file "$RUNNER_TEMP/$name.part" . >> "$RUNNER_TEMP/$name.log" 2>&1 \
@@ -242,7 +248,7 @@ jobs:
         if: steps.meta.outputs.cargo == 'true'
         run: |
           set -euo pipefail
-          for _ in $(seq 900); do [ -e "$RUNNER_TEMP/images.rc" ] && break; sleep 1; done
+          for _ in $(seq 1280); do [ -e "$RUNNER_TEMP/images.rc" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/images.out"
           for name in api slots-runner voice; do
             [ -e "$RUNNER_TEMP/$name.log" ] || continue
@@ -259,7 +265,7 @@ jobs:
 
   pages:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 27
     outputs:
       built: ${{ steps.meta.outputs.pages }}
       base: ${{ steps.meta.outputs.base }}
@@ -282,32 +288,35 @@ jobs:
       - if: steps.meta.outputs.pages == 'true'
         uses: docker/setup-buildx-action@v3
 
-      - name: build the pages
-        if: steps.meta.outputs.pages == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: frontend
-          file: frontend/Dockerfile
-          platforms: linux/amd64
-          provenance: false
-          outputs: type=image,name=ghcr.io/${{ steps.meta.outputs.owner }}/nodentity-pages,push-by-digest=true,name-canonical=true,push=false
-          build-args: BUILD=${{ steps.meta.outputs.tag }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=pages
-
       - if: steps.meta.outputs.pages == 'true'
         continue-on-error: true
         uses: crazy-max/ghaction-github-runtime@v3
 
-      - id: pages
-        name: push the pages
+      - name: build the pages
         if: steps.meta.outputs.pages == 'true'
-        env:
+        env: &pages_env
           TAG: ${{ steps.meta.outputs.tag }}
           IMAGE: ghcr.io/${{ steps.meta.outputs.owner }}/nodentity-pages
           SOURCE: https://github.com/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for wait in 2 0; do
+            if timeout -k 5 300 docker buildx build --platform linux/amd64 --provenance=false \
+              --file frontend/Dockerfile --build-arg "BUILD=$TAG" \
+              --label "org.opencontainers.image.source=$SOURCE" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --cache-from type=gha,scope=pages \
+              --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=false" frontend; then exit 0; fi
+            echo "the pages build did not finish"
+            sleep "$wait"
+          done
+          echo "::error::the pages were not built in 2 tries"
+          exit 1
+
+      - id: pages
+        name: push the pages
+        if: steps.meta.outputs.pages == 'true'
+        env: *pages_env
         run: |
           set -euo pipefail
           for wait in 2 4 0; do

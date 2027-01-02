@@ -27,8 +27,9 @@ ruby -ryaml -e '
     step = flow.dig("jobs", job, "steps").find { |s| s["id"] == "meta" } or abort "no meta step in #{job}"
     File.write("#{ARGV[1]}/#{job}.sh", step["run"])
   end
-  build = flow.dig("jobs", "pages", "steps").find { |s| s["uses"].to_s.start_with?("docker/build-push-action@") } or abort "no pages build"
-  File.write("#{ARGV[1]}/context", build["with"].values_at("context", "file").join(" "))
+  build = flow.dig("jobs", "pages", "steps").find { |s| s["name"] == "build the pages" } or abort "no pages build"
+  line = build["run"].to_s.gsub(/\\\n/, " ").lines.grep(/docker buildx build /).first.to_s
+  File.write("#{ARGV[1]}/context", [line[/ ([^ ;]+)(?:; then .*)?\n?\z/, 1], line[/--file (\S+)/, 1]].join(" "))
 ' "$FLOW" "$D"
 
 starts() {
