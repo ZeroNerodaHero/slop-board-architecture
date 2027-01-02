@@ -20,6 +20,12 @@ export interface Unsaved {
   isRange?: true;
   late?: Late;
   kept?: true;
+  beside?: Beside;
+}
+
+interface Beside {
+  fields: Unsaved;
+  after: number;
 }
 
 interface Late {
@@ -44,6 +50,7 @@ export interface Undone {
   tries?: string;
   named?: boolean;
   said?: string;
+  apart?: true;
 }
 
 export type Tell = (unsaved: Unsaved | null, by?: Record<string, number>) => void;
@@ -318,13 +325,57 @@ export function undone(doing: string, what: string | undefined, err: unknown, as
   return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named: true, why: why.slice(says.length) }), ...(sent && { sent }) }], ...of };
 }
 
-export const saidAs = (unsaved: Unsaved, said: string, why: string): Unsaved => ({ ...unsaved, undone: unsaved.undone?.map((one) => ({ ...one, said: said.replaceAll(': ', ':\u00a0'), why })) });
+const ownLead = (title: string): string => title.replaceAll(': ', ':\u00a0');
 
-export const isSaid = ({ undone: presses = [] }: Unsaved): boolean => presses.length > 0 && presses.every(({ said }) => said);
+export const apartAs = (unsaved: Unsaved, why: string, said?: string): Unsaved => ({ ...unsaved, undone: unsaved.undone?.map((one) => ({ ...one, apart: true, ...(said !== undefined && { said: ownLead(said) }), why })) });
+
+export const hasApart = ({ undone: presses = [], beside }: Unsaved): boolean => beside !== undefined || presses.some(({ apart }) => apart);
+
+export const goesBeside = (unsaved: Unsaved): boolean => unsaved.undone !== undefined || ownersIn(unsaved).every(({ of = {} }) => Object.keys(of).length > 0);
+
+const pressesIn = (unsaved: Unsaved): Unsaved | null => (unsaved.undone ? { ...unsaved, beside: undefined } : null);
+
+const fieldsIn = (unsaved: Unsaved): Beside | null => unsaved.beside ?? (unsaved.undone ? null : { fields: unsaved, after: 0 });
+
+export function withBeside(now: Unsaved, next: Unsaved): Unsaved {
+  const [before, after] = [pressesIn(now), pressesIn(next)];
+  const [was, more] = [fieldsIn(now), fieldsIn(next)];
+  const presses = after ? withMore(before, after) : before;
+  const fields = more ? withMore(was?.fields ?? null, more.fields) : was?.fields;
+  const place = was?.after ?? (before?.undone?.length ?? 0) + (more?.after ?? 0);
+  return { ...(presses ?? { whats: [], whys: [], alone: false }), ...(fields && { beside: { fields, after: place } }) };
+}
+
+const isSave = ({ named, apart, asks, tries }: Undone): boolean => named === true && !apart && (asks ?? tries) === undefined;
+
+function pressUnits({ undone: presses = [], whys, of }: Unsaved): Unsaved[] {
+  const units: Unsaved[] = [];
+  for (const press of presses) {
+    const one: Unsaved = { whats: [], whys: press.why === undefined ? whys : [press.why], alone: false, undone: [{ ...press, apart: undefined }], ...(of && { of }) };
+    const isOfSame = ({ undone: [other] = [] }: Unsaved) => other !== undefined && isSave(other) && other.doing === press.doing && channelIn(other.what ?? '') === channelIn(press.what ?? '');
+    const at = isSave(press) ? units.findIndex(isOfSame) : -1;
+    const same = units[at];
+    if (same) units[at] = withMore(same, one);
+    else units.push(one);
+  }
+  return units;
+}
+
+function unitText(unit: Unsaved): string {
+  const [press] = unit.undone ?? [];
+  const { text, what, lead } = refusalWords(unit, !press?.asks);
+  const at = text.indexOf(': ');
+  const title = press?.said ?? lead ?? (what ? `${what} not saved` : at < 0 ? text : text.slice(0, at));
+  return at < 0 ? title : `${ownLead(title)}${text.slice(at)}`;
+}
 
 function saidApart(unsaved: Unsaved): string | null {
-  const apart = together((unsaved.undone ?? []).map(({ said, why }) => `${said}: ${why}`), []);
-  return isSaid(unsaved) && apart.length > 1 ? apart.join('; ') : null;
+  if (!hasApart(unsaved)) return null;
+  const { beside } = unsaved;
+  const presses = pressUnits(unsaved);
+  const units = beside ? [...presses.slice(0, beside.after), ...ownersIn(beside.fields), ...presses.slice(beside.after)] : presses;
+  const texts = together(units.map(unitText), []);
+  return texts.length > 1 ? texts.join('; ') : null;
 }
 
 const isNamedSave = ({ undone: presses = [] }: Unsaved): boolean => presses.every(({ named, asks, tries }) => named && !(asks ?? tries));
@@ -350,8 +401,10 @@ export function refusalWords(told: Unsaved, away: boolean): { text: string; what
     );
   const whys = whysText(inOrder);
   const notSaved = whys ? `not saved: ${whys}` : 'not saved';
-  const apart = saidApart(unsaved);
+  const apart = saidApart(told);
   if (apart) return { text: apart };
+  const [only] = presses;
+  if (only?.tries && only.said && only.said !== only.tries) return { text: `${only.tries}: ${whys}`, lead: only.said };
   if (presses.length === 0) return partsTold(inOrder) ?? { text: notSaved, what: fieldsOf(unsaved) };
   if (told.owners && isNamedSave(told)) return { text: `${words(false).join(' and ')}: ${whys}`, lead: listed(told.owners.flatMap(titlesOfOwner)) };
   const many = `${words(true).length} changes`;

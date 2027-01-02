@@ -1469,7 +1469,7 @@ ENDLESS.push(
   ...Object.entries(BLIND).map(([what, words]) => [`${what}: no answer and the group cannot be read: what was tried is told, without a verdict`, { crowd: 'public', waits: GIVEN_UP_MS, set: ({ room }) => (room.roles[1].name = LONG_ROLE) }, async (it, phone) => {
     await presses(it, ASKS[what], 'answer');
     it.at.readsFail = true;
-    await within(() => tells(it), `${words} no answer`, 'what is told');
+    await within(() => tells(it), `${words}${phone && what === 'give a role' ? ' to pal1' : ''} no answer`, 'what is told');
     same(await insideItsBox(it), true, 'the words stay inside');
     if (phone) await warns(it, 'group-manage-error');
     same(it.at.asked.length, 1, 'what was sent');

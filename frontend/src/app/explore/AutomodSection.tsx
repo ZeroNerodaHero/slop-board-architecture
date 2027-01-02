@@ -10,6 +10,7 @@ import { meAtom, sameAccount, untilViewerSure, viewerSure } from '@/infra/atoms/
 import { presses } from '@/infra/atoms/group-presses';
 import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
 import { inTurn, type Pressed, pressedNow, type Turn } from '@/infra/in-turn';
+import { Unknown } from '@/infra/press';
 import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -126,6 +127,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   const [settings, setSettings] = useState<GroupAutomodSettings | null>(null);
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState('');
+  const [tried, setTried] = useState<string>();
   const [already, setAlready] = useState('');
   const [full, setFull] = useState(false);
   const [draft, draftNow, setDraft] = useBox('');
@@ -237,7 +239,10 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
       words.put((list) => list.filter((w) => w.normalized !== item.normalized));
       setDropped({ page: words.last, key: item.normalized });
     } catch (err) {
-      if (!toldLate(err)) setError(messageOf(err));
+      if (!toldLate(err)) {
+        setError(messageOf(err));
+        setTried(err instanceof Unknown ? `remove filter word ${item.word}` : undefined);
+      }
     } finally {
       setBusy(false);
       setRemoving((now) => (now?.normalized === item.normalized ? null : now));
@@ -450,7 +455,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
           onClose={() => setFull(false)}
         />
       )}
-      <TextNotice id="automod-error-dialog" text={error} onClose={() => setError('')} />
+      <TextNotice id="automod-error-dialog" text={error} lead={tried} onClose={() => (setError(''), setTried(undefined))} />
     </div>
   );
 }

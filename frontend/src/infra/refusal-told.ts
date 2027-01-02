@@ -5,7 +5,7 @@ import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import type { Mark } from '@/infra/room-changes';
 import { store } from '@/infra/store';
-import { isSaid, lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
+import { goesBeside, hasApart, lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withBeside, withMore, withoutPart } from '@/infra/unsaved';
 
 export interface About {
   role?: string;
@@ -123,7 +123,7 @@ const withTitle = (error: PressError, title: string): PressError => {
 
 const toldInForm = (error: PressError, inForm: boolean): PressError => (error.title === undefined ? error : { ...error, inForm });
 
-export const errorLead = (error: PressError | null, isNamed = false): string | undefined => (isNamed && error?.named ? error.named : error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
+export const errorLead = (error: PressError | null, isNamed = false): string | undefined => ((isNamed || error?.what === null) && error?.named ? error.named : error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
 
 export const byChannel = (error: PressError): PressError => (error.title === undefined ? error : { ...error, why: deleteText(error) });
 
@@ -519,6 +519,7 @@ export const NO_NAMES: Titles = {};
 
 export function namesUp(kept: Titles, drawn: Unsaved | null, titles: Titles): Titles {
   if (!drawn) return NO_NAMES;
+  if (drawn.beside) return namesUp(namesUp(kept, { ...drawn, beside: undefined }, titles), drawn.beside.fields, titles);
   const { of = {}, named: whole = [], undone: presses = [] } = named(drawn);
   const parts = [...Object.keys(of), ...whole, ...presses.map(({ what = '' }) => what)];
   const news = parts.filter((part) => Object.hasOwn(of, channelOf(part)) && !Object.hasOwn(kept, part));
@@ -526,7 +527,8 @@ export function namesUp(kept: Titles, drawn: Unsaved | null, titles: Titles): Ti
 }
 
 export function withNames(drawn: Unsaved, kept: Titles): Unsaved {
-  const { of: told, named, undone: presses, owners } = drawn;
+  const { of: told, named, undone: presses, owners, beside } = drawn;
+  if (beside) return { ...withNames({ ...drawn, beside: undefined }, kept), beside: { ...beside, fields: withNames(beside.fields, kept) } };
   if (!told) return drawn;
   const of: Titles = Object.fromEntries(Object.entries(told).map(([channel, title]) => [channel, kept[channel] ?? title]));
   const own = (part: string): string => {
@@ -672,7 +674,14 @@ function gathered(id: number): void {
 export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
   change((now) => {
     const up = store.get(frontAtom);
-    const was = now.filter(isRefusal).find((one) => one !== up && one.group === group && (endingOf(one) === endingOf({ unsaved }) || (isSaid(one.unsaved) && isSaid(unsaved))));
+    const waiting = now.filter(isRefusal).filter((one) => one !== up && one.group === group);
+    const apart = goesBeside(unsaved) ? waiting.filter((one) => goesBeside(one.unsaved) && (hasApart(unsaved) || hasApart(one.unsaved))) : [];
+    const [first, ...others] = apart;
+    if (first) {
+      const all = [...others.map((one) => one.unsaved), unsaved].reduce(withBeside, first.unsaved);
+      return replaced(now, first, { ...first, unsaved: all }).filter((one) => !others.some((other) => other === one));
+    }
+    const was = waiting.find((one) => endingOf(one) === endingOf({ unsaved }));
     const title = store.get(pageUpAtom) === group ? null : titleOf(group);
     if (was) return replaced(now, was, { ...was, unsaved: withMore(was.unsaved, unsaved) });
     const id = ++notices;

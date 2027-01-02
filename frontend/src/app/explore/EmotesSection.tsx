@@ -115,6 +115,8 @@ function AddWhy({ words, row, rows, column }: { words: string; row: number; rows
 
 const plain = (about: string, words: string): Fault => ({ about, line: words, notice: words, unseen: false });
 
+const goneEmotes = new Set<string>();
+
 export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const late = useLateError(run);
   const [emotes, setEmotes] = useState<GroupEmote[] | null>(null);
@@ -211,11 +213,13 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   }, []);
 
   function rowGone(emote: string) {
-    void run(null, undefined, undefined, undefined, { press: `saved ${emote}` });
+    goneEmotes.add(emote);
+    for (const doing of ['saved', 'deleted']) void run(null, undefined, undefined, undefined, { press: `${doing} ${emote}` });
   }
 
   useEffect(() => {
     for (const { id } of listed.current) if (!emotes?.some((emote) => emote.id === id)) rowGone(id);
+    for (const { id } of emotes ?? []) goneEmotes.delete(id);
     listed.current = emotes ?? [];
   }, [emotes]);
 
@@ -227,7 +231,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       if (doing === 'deleted') rowGone(emote);
       await Promise.all([load(), loadMyEmotes()]);
     } catch (err) {
-      if (toldLate(err)) return;
+      if (goneEmotes.has(emote) || toldLate(err)) return;
       const line = messageOf(err);
       fails({ about: emote, line, notice: `${tries}: ${whyAlone(err)}`, unseen: plusHidden() });
     }
