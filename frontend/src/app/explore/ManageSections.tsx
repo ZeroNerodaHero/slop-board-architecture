@@ -3262,7 +3262,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       else leftAsks.current.delete(key);
       const doubt = next?.whats.includes(SEERS_PART) ? doubtOf(held) : undefined;
       if (doubt !== undefined && next?.whys.includes(messageOf(doubt))) leftDoubts.current.set(key, { isOut: () => isOlderOut(wantedOf.current.get(held.opening) ?? held) && !hasWholeLanded(held), why: messageOf(doubt), of, closes: stay ? null : () => closeUnlessNews(held) });
-      else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(whyLost(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held) && !hasWholeLanded(held), why: messageOf(whyLost(key)), of, closes: null });
+      else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(whyLost(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held) && !hasWholeLanded(held), why: messageOf(whyLost(key)), of, closes: stay ? null : () => closeUnlessNews(held) });
       else leftDoubts.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
