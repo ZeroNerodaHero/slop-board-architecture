@@ -16,6 +16,7 @@ export interface LivePost {
 export type GalleryPages = InfiniteData<GalleryPage, number | null>
 
 const KEPT_MS = 600_000
+export const RETURN_ASKS = 20
 
 export const hasMedia = (post: FeedPost): boolean => post.images.length > 0 || post.file?.kind === 'video'
 
@@ -29,6 +30,8 @@ export function addLive(live: readonly LivePost[], posts: readonly FeedPost[], f
   return fresh.length > 0 ? [...fresh.map((post) => ({ post, round })), ...stays] : live
 }
 
+export const dropLive = (live: readonly LivePost[], postId: number): readonly LivePost[] => (live.some(({ post }) => post.postId === postId) ? live.filter(({ post }) => post.postId !== postId) : live)
+
 function joinPage(held: GalleryPage, answer: GetGalleryResponse, now: number): Omit<GalleryPage, 'round'> | null {
   const { posts, next } = answer
   if (next === null || newestPost(held.posts) < next) return null
@@ -38,16 +41,20 @@ function joinPage(held: GalleryPage, answer: GetGalleryResponse, now: number): O
 
 const endOf = ({ posts, next }: GalleryPage): number => next ?? Math.min(...posts.map((post) => post.postId))
 
-export async function readGalleryPage(data: GalleryPages | undefined, before: number | null, round: number, ask: (before: number | null) => Promise<GetGalleryResponse>): Promise<GalleryPage> {
+export async function readGalleryPage(data: GalleryPages | undefined, before: number | null, round: number, ask: (before: number | null) => Promise<GetGalleryResponse>, budget = { left: RETURN_ASKS }): Promise<GalleryPage | null> {
   const now = Date.now()
   const held = data?.pages[data.pageParams.indexOf(before)]
   const fresh = !!held && now - held.readAt < KEPT_MS
   if (fresh && before !== null) return held
+  if (held && budget.left <= 0) return null
+  budget.left -= 1
   let answer = await ask(before)
   while (held && answer.next !== null) {
     const joined = fresh ? joinPage(held, answer, now) : null
     if (joined) return { ...joined, round }
     if (answer.next <= endOf(held)) break
+    if (budget.left <= 0) return null
+    budget.left -= 1
     const more = await ask(answer.next)
     answer = { posts: [...answer.posts, ...more.posts], next: more.next }
   }

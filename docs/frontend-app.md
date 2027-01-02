@@ -555,7 +555,8 @@ around the home page holds the chosen tab. A visit starts on "new posts", back a
 - A further page that fails is asked for again only on "try again"; pressed by key, the focus goes on at the first new tile. The button stands in a slot under the last row that is there from the start of a
   list with more than one page. When hidden words or boards left no tile, the whole box says "media did not load" instead.
 - A return after a minute reads the newest page again and joins it to the pages already held (`readGalleryPage` in `board/gallery-pages.ts`). Held pages
-  are read again only once they are 10 minutes old, each down to its own end, so the oldest tiles stay however many came.
+  are read again only once they are 10 minutes old, each down to its own end, so the oldest tiles stay.
+  A return that needs more than 20 requests stops there and starts the list anew with the newest page at the top: `/api/feed` takes 60 a minute.
 - There is no live line of its own: what the line puts into new posts joins at the front (`galleryPosts`) and stays after
   the feed has moved on (`keepInGallery` in `board/data.ts`), a removed post goes. While somebody has
   scrolled down or the feed is held, newer ones wait, so nothing slides away under the reader.

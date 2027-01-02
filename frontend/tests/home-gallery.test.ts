@@ -6,7 +6,7 @@ import type { FeedPost } from '../src/contracts/model.ts'
 
 await import('./alias.ts')
 
-const { addLive, readGalleryPage } = await import('../src/app/board/gallery-pages.ts')
+const { addLive, dropLive, readGalleryPage, RETURN_ASKS } = await import('../src/app/board/gallery-pages.ts')
 const { galleryItems, galleryPosts } = await import('../src/app/home/gallery-rows.ts')
 
 const clip = (name: string | null) => ({ kind: 'video' as const, name: 'clip', size: 5_000_000, src: '/v', ...(name && { poster: name }) })
@@ -65,7 +65,7 @@ async function readAll(data: GalleryPages | undefined, most: number, ask: Return
   const read: GalleryPages = { pages: [], pageParams: [] }
   for (let before: number | null = null; read.pages.length < most; before = read.pages.at(-1)!.next) {
     if (read.pages.length > 0 && before === null) break
-    read.pages.push(await readGalleryPage(data, before, 1, ask))
+    read.pages.push((await readGalleryPage(data, before, 1, ask))!)
     read.pageParams.push(before)
   }
   return read
@@ -107,4 +107,28 @@ test('pages held for long are read again down to the oldest one, however many ca
 test('a short list that is answered whole is taken as it is', async () => {
   const held = await readAll(undefined, 3, server(6).ask)
   assert.deepEqual((await readAll(held, 3, server(6, [1, 2, 3]).ask)).pages.flatMap(ids), [6, 5, 4])
+})
+
+test('a return stops at 20 requests in all, over every page of the list', async () => {
+  const held = await readAll(undefined, 3, server(20).ask)
+  const old = { ...held, pages: held.pages.map((page) => ({ ...page, readAt: 0 })) }
+  for (const data of [held, old]) {
+    const { asked, ask } = server(400)
+    assert.equal(await readGalleryPage(data, null, 2, ask), null)
+    assert.equal(asked.length, RETURN_ASKS)
+    assert.equal(RETURN_ASKS, 20)
+  }
+  const { asked, ask } = server(20)
+  const budget = { left: 2 }
+  assert.ok(await readGalleryPage(old, null, 2, ask, budget))
+  assert.ok(await readGalleryPage(old, old.pageParams[1]!, 2, ask, budget))
+  assert.equal(await readGalleryPage(old, old.pageParams[2]!, 2, ask, budget), null)
+  assert.equal(asked.length, 2)
+  assert.ok(await readGalleryPage(old, held.pages[2]!.next, 2, ask, budget), 'the next page on scrolling is no return')
+})
+
+test('a removed post that is not among the live ones leaves the same list', () => {
+  const live = [{ post: post(23, ['new']), round: 1 }, { post: post(21, ['x']), round: 1 }]
+  assert.equal(dropLive(live, 22), live)
+  assert.deepEqual(dropLive(live, 23).map((one) => one.post.postId), [21])
 })
