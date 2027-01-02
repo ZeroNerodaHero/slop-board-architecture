@@ -657,7 +657,7 @@ const CASES = {
       signed(await stripOf(page), 'not published');
     }
   },
-  'strip: an empty square right under it still adds a block': {
+  'strip: an empty square right under it lets go of the block at a tap and adds one at a hold': {
     views: PHONES,
     how: { changed: true, blocks: [{ ...WORDS, row: 4 }] },
     async run(at) {
@@ -672,11 +672,21 @@ const CASES = {
       for (const tap of taps) {
         await wait(650);
         await tap();
-        await page.locator('[aria-label="add block"]').waitFor();
+        await page.locator('#about-resize-h').waitFor({ state: 'detached' });
         await reasonShut(page, 'a tap on an empty square');
-        await page.keyboard.press('Escape');
-        await page.locator('[aria-label="add block"]').waitFor({ state: 'detached' });
+        same(await page.locator('[aria-label="add block"]').count(), 0, 'pickers after a tap on an empty square');
       }
+      const [x, y] = outer(around.square)[0];
+      const finger = (type) =>
+        page.evaluate(([name, clientX, clientY]) => {
+          const el = (window.finger = name === 'pointerdown' ? document.elementFromPoint(clientX, clientY) : window.finger);
+          el.dispatchEvent(new PointerEvent(name, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX, clientY, bubbles: true, cancelable: true }));
+        }, [type, x, y]);
+      await finger('pointerdown');
+      await wait(600);
+      await finger('pointerup');
+      await page.locator('[aria-label="add block"]').waitFor();
+      await reasonShut(page, 'a hold on an empty square');
     }
   },
   'strip: not saved has the sign too, too long has none': {

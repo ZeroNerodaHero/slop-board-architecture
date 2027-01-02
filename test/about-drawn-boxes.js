@@ -217,6 +217,16 @@ const sameFromEveryWindow = (at, what, saved) => {
   expect(now === first, `small saves ${now} from this window and ${first} from another`);
 };
 
+const holdAt = async (page, x, y) => {
+  const tell = (type) =>
+    page.evaluate(([name, clientX, clientY]) => {
+      const el = (window.finger = name === 'pointerdown' ? document.elementFromPoint(clientX, clientY) : window.finger);
+      el.dispatchEvent(new PointerEvent(name, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX, clientY, bubbles: true, cancelable: true }));
+    }, [type, x, y]);
+  await tell('pointerdown');
+  await wait(600);
+  await tell('pointerup');
+};
 async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest = false, lateFonts = false, cols = COLS, textSize = 100 }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
   const context = await browser.newContext({ ...(phone ? device : { viewport: { width, height: 1000 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -434,6 +444,7 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
   };
   at.unlit = async (when) => expect(await page.locator('#about-undo').isDisabled(), `${when}: undo is lit with nothing changed`);
   at.press = async (x, y) => (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  at.add = (x, y) => (phone ? holdAt(page, x, y) : page.mouse.click(x, y));
   at.taller = async (...names) => {
     await until(async () => (await Promise.all(names.map(at.one))).every((b) => b && b.h > SAVED_H), `${names.join(' and ')} drawn taller than saved`);
     await at.whole('before anything is pressed');
@@ -541,7 +552,7 @@ const CASES = {
       await at.taller('tall', 'side');
       const tall = await at.one('tall');
       await at.show(tall.h);
-      await at.press(...(await at.cell(8, tall.h)));
+      await at.add(...(await at.cell(8, tall.h)));
       await at.page.locator('#about-cell-picker #about-pick-text').click();
       await until(async () => (await at.look()).length === PAGE.length + 1, 'a press on a free cell and on text adds a block');
       await at.whole('after adding at a cell');
@@ -574,9 +585,9 @@ const CASES = {
     run: async (at) => {
       await at.taller('tall', 'side');
       const end = Math.max(...(await at.look()).map((b) => b.row + b.h));
-      await at.page.touchscreen.tap(...(await at.cell(2, end)));
+      await holdAt(at.page, ...(await at.cell(2, end)));
       await at.page.locator('#about-cell-picker #about-pick-text').click();
-      await until(async () => (await at.look()).length === 3, 'a tap under the words and on text put a block on the page');
+      await until(async () => (await at.look()).length === 3, 'a hold under the words and a press on text put a block on the page');
       await at.whole('after adding under the words');
       const [added] = await at.saved('after adding under the words');
       expect(added.row === end, `the new block is at row ${added.row}, not right under the words at ${end}`);

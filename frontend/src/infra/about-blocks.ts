@@ -462,6 +462,32 @@ export function fitsIn(o: Occupancy, r: Rect, skip?: string): boolean {
   return true;
 }
 
+export function freeAreas(o: Occupancy, rows: number): Rect[] {
+  const all: Rect[] = [];
+  let above = new Map<string, Rect>();
+  for (let row = 1; row <= Math.min(rows, o.rows); row += 1) {
+    const here = new Map<string, Rect>();
+    for (let col = 1; col <= o.cols; col += 1) {
+      if (occupant(o, col, row) !== null) continue;
+      const from = col;
+      while (col < o.cols && occupant(o, col + 1, row) === null) col += 1;
+      const run = `${from}:${col}`;
+      const grows = above.get(run);
+      const area = grows ?? { col: from, row, w: col - from + 1, h: 0 };
+      if (!grows) all.push(area);
+      area.h += 1;
+      here.set(run, area);
+    }
+    above = here;
+  }
+  return all;
+}
+
+export function spanned(from: { col: number; row: number }, to: { col: number; row: number }, maxH: number): Rect {
+  const end = Math.max(from.row - maxH + 1, Math.min(from.row + maxH - 1, to.row));
+  return { col: Math.min(from.col, to.col), row: Math.min(from.row, end), w: Math.abs(to.col - from.col) + 1, h: Math.abs(end - from.row) + 1 };
+}
+
 export function firstEmpty(o: Occupancy, rows: number, skip?: string): { col: number; row: number } | null {
   for (let row = 1; row <= Math.min(rows, o.rows); row += 1) for (let col = 1; col <= o.cols; col += 1) if (occupant(o, col, row, skip) === null) return { col, row };
   return null;

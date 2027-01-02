@@ -1137,13 +1137,23 @@ const refusedOver = (sheet) => async (at) => {
   await okay(page);
   same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: 'not published', bar: 'not published' }, 1], 'after ok');
 };
+const holdAt = async (page, x, y) => {
+  const tell = (type) =>
+    page.evaluate(([name, clientX, clientY]) => {
+      const el = (window.finger = name === 'pointerdown' ? document.elementFromPoint(clientX, clientY) : window.finger);
+      el.dispatchEvent(new PointerEvent(name, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX, clientY, bubbles: true, cancelable: true }));
+    }, [type, x, y]);
+  await tell('pointerdown');
+  await wait(600);
+  await tell('pointerup');
+};
 const fullPage = failedPress(async ({ api, page, cut }) => {
   await cut(false);
   await until(async () => (await told(page)).strip === 'not published', 'the strip');
   const block = await page.locator('#about-editor [data-block]').first().boundingBox();
   const add = async () => {
     await wait(300);
-    await page.touchscreen.tap(block.x + 60, block.y + block.height + 60);
+    await holdAt(page, block.x + 60, block.y + block.height + 60);
     await until(async () => (await told(page)).sheet === '60 blocks at most ok', 'the notice of a full page');
     await wait(700);
   };

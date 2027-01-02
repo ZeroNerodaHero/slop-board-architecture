@@ -17,6 +17,7 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 
 import {
+  ADD_KINDS,
   type AboutBlock,
   type AboutPage,
   BLOCKS_MAX,
@@ -35,6 +36,7 @@ import {
   firstEmpty,
   fits,
   fitsIn,
+  freeAreas,
   freeRun,
   freeSpot,
   fileSrc,
@@ -56,6 +58,7 @@ import {
   rowWithin,
   sideOf,
   solidRows,
+  spanned,
   wireBlock,
   without
 } from '@/infra/about-blocks';
@@ -107,7 +110,8 @@ import { markLines } from './link-lines';
 import { settleWords } from './narrow-words.ts';
 import { tapOpens, whileHeld } from './gesture';
 import { SplitPublish, splitSide } from './PresetParts';
-import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, MarkerLayer } from './GridParts';
+import { keepFingers } from './two-fingers';
+import { buzz, CellCursor, CellPicker, Dots, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, MarkerLayer } from './GridParts';
 
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
@@ -117,7 +121,11 @@ type Paint = { rect: Rect; bad: boolean };
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
-const DRAW_HOLD = 150;
+const FREE_HOLD = 400;
+const SHAKE = 8;
+const FIRST_KIND = ADD_KINDS[0] ?? 'text';
+const EDGE_WAIT = 200;
+const EDGE_STEP = 18;
 const CROP_LONG = 1600;
 const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
@@ -311,6 +319,7 @@ export function AboutEditor({
   const [pickKind, setPickKind] = useState<BlockKind | null>(null);
   const [paint, setPaint] = useState<Paint | null>(null);
   const painting = useRef<(() => void) | null>(null);
+  const tookPress = useRef(false);
   useLayoutEffect(() => () => painting.current?.(), [keepNotice]);
   const [turned, setTurned] = useState(keepNotice);
   if (turned !== keepNotice) {
@@ -935,6 +944,7 @@ export function AboutEditor({
   const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
   const skip = moving && !moving.keys ? moving.id : undefined;
   const occ = useMemo(() => occupancy(blocks, cols), [blocks, cols]);
+  const areas = useMemo(() => (scaled ? freeAreas(occ, rows) : []), [occ, rows, scaled]);
   const limits = useMemo(() => editorLimits(blocks, cols, scaled), [blocks, cols, scaled]);
   useLayoutEffect(() => {
     occCache.current = { list: blocks, cols, occ };
@@ -999,33 +1009,10 @@ export function AboutEditor({
     if (press.current || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const pointer = e.pointerId;
     const touchy = e.pointerType === 'touch';
-    const drawy = touchy && scaled;
-    const x0 = e.clientX;
-    const y0 = e.clientY;
-    const t0 = e.timeStamp;
     let rect: Rect = { col, row, w: 1, h: 1 };
     let painted = false;
-    let drawing = false;
-    let gone = false;
-    const held = (at: number) => at - t0 >= DRAW_HOLD;
-    const startDraw = () => {
-      if (drawing || gone) return;
-      drawing = true;
-      setPaint({ rect, bad: !fitsIn(occOf(), rect) });
-      buzz();
-    };
-    const hold = drawy ? window.setTimeout(startDraw, DRAW_HOLD) : null;
     const onMove = (ev: globalThis.PointerEvent) => {
-      if (ev.pointerId !== pointer) return;
-      if (touchy && !drawy) return;
-      if (drawy && !drawing) {
-        if (gone) return;
-        if (!held(ev.timeStamp)) {
-          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) gone = true;
-          return;
-        }
-        startDraw();
-      }
+      if (ev.pointerId !== pointer || touchy) return;
       const at = cellAt(ev.clientX, ev.clientY);
       if (!at || (!painted && at.col === col && at.row === row)) return;
       const now = latestCols.current;
@@ -1033,32 +1020,19 @@ export function AboutEditor({
       if (painted && next.col === rect.col && next.row === rect.row && next.w === rect.w && next.h === rect.h) return;
       painted = true;
       rect = next;
-      if (drawy) buzz();
       setPaint({ rect, bad: !fitsIn(occOf(), rect) });
-    };
-    const onTouch = (ev: TouchEvent) => {
-      if (ev.touches.length > 1) {
-        gone = true;
-        drawing = false;
-        painted = false;
-        setPaint(null);
-        return;
-      }
-      if (!gone && (drawing || held(ev.timeStamp))) ev.preventDefault();
     };
     const off = () => {
       painting.current = null;
-      if (hold !== null) window.clearTimeout(hold);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', done);
       window.removeEventListener('pointercancel', done);
-      window.removeEventListener('touchmove', onTouch);
       setPaint(null);
     };
     const done = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointer) return;
       off();
-      if (ev.type !== 'pointerup' || gone) return;
+      if (ev.type !== 'pointerup') return;
       if (!painted) openPick(col, row, null);
       else if (fitsIn(occOf(), rect)) openPick(rect.col, rect.row, rect);
     };
@@ -1066,7 +1040,117 @@ export function AboutEditor({
     window.addEventListener('pointerup', done);
     window.addEventListener('pointercancel', done);
     painting.current = off;
-    if (drawy) window.addEventListener('touchmove', onTouch, { passive: false });
+  };
+  const pageScroll = () => {
+    const fit = gridRef.current?.closest<HTMLElement>('#about-fit') ?? null;
+    const page = fit && scrollerOf(fit);
+    const box = page?.getBoundingClientRect();
+    return {
+      at: () => page?.scrollTop ?? window.scrollY,
+      top: Math.max(0, box?.top ?? 0),
+      bottom: Math.min(window.innerHeight, box?.bottom ?? window.innerHeight),
+      by: (dx: number, dy: number) => {
+        if (dx !== 0) fit?.scrollBy({ left: dx, behavior: 'instant' });
+        if (dy !== 0) (page ?? window).scrollBy({ top: dy, behavior: 'instant' });
+      }
+    };
+  };
+  const onDotDown = (e: PointerEvent<HTMLElement>, col: number, row: number) => {
+    if (press.current || !e.isPrimary) return;
+    painting.current?.();
+    tookPress.current = false;
+    const pointer = e.pointerId;
+    const from = { x: e.clientX, y: e.clientY };
+    const pressedAt = e.timeStamp;
+    let at = from;
+    let rect: Rect | null = null;
+    let frame = 0;
+    const reach = () => {
+      const to = cellAt(at.x, at.y);
+      if (!to) return;
+      const next = spanned({ col, row }, to, hMax(latestCols.current));
+      if (rect && next.col === rect.col && next.row === rect.row && next.w === rect.w && next.h === rect.h) return;
+      rect = next;
+      buzz();
+      setPaint({ rect, bad: !fitsIn(occOf(), rect) });
+    };
+    const followEdge = () => {
+      const page = pageScroll();
+      const outward = (speed: number, moved: number) => (speed * moved > 0 && Math.abs(moved) > SHAKE ? speed * EDGE_STEP : 0);
+      let since: number | null = null;
+      const tick = (now: number) => {
+        frame = window.requestAnimationFrame(tick);
+        const dy = outward(edgeSpeed(at.y, page.top, page.bottom), at.y - from.y);
+        const dx = zoom ? outward(edgeSpeed(at.x, 0, window.innerWidth), at.x - from.x) : 0;
+        if (dx === 0 && dy === 0) {
+          since = null;
+          return;
+        }
+        since ??= now;
+        if (now - since < EDGE_WAIT) return;
+        page.by(dx, dy);
+        reach();
+      };
+      frame = window.requestAnimationFrame(tick);
+    };
+    const moveTo = (ev: globalThis.PointerEvent) => {
+      at = { x: ev.clientX, y: ev.clientY };
+      if (!rect && Math.hypot(at.x - from.x, at.y - from.y) <= SHAKE) return;
+      window.clearTimeout(hold);
+      reach();
+    };
+    const light = () => {
+      const run = freeRun(drawn(), col, row, latestCols.current, startRows(FIRST_KIND, latestCols.current));
+      if (!run) return;
+      setPaint({ rect: run, bad: false });
+      buzz();
+    };
+    const hold = window.setTimeout(light, FREE_HOLD);
+    const onMove = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      moveTo(ev);
+      if (rect && frame === 0) followEdge();
+    };
+    const onTouch = (ev: TouchEvent) => {
+      if (ev.touches.length === 1 && ev.cancelable) ev.preventDefault();
+    };
+    const noMenu = (ev: Event) => ev.preventDefault();
+    const off = () => {
+      painting.current = null;
+      tookPress.current = true;
+      window.clearTimeout(hold);
+      window.cancelAnimationFrame(frame);
+      letsGo();
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('pointercancel', done);
+      window.removeEventListener('touchmove', onTouch);
+      window.removeEventListener('contextmenu', noMenu);
+      setPaint(null);
+    };
+    const done = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      if (ev.type === 'pointerup') moveTo(ev);
+      off();
+      stray.current = ev.timeStamp;
+      if (ev.type !== 'pointerup') return;
+      if (rect) {
+        if (fitsIn(occOf(), rect)) openPick(rect.col, rect.row, rect);
+      } else if (ev.timeStamp - pressedAt >= FREE_HOLD) {
+        openPick(col, row, null);
+        setPickKind(FIRST_KIND);
+      } else {
+        tookPress.current = false;
+        setSel(null);
+      }
+    };
+    const letsGo = whileHeld(pointer, off);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', done);
+    window.addEventListener('pointercancel', done);
+    window.addEventListener('touchmove', onTouch, { passive: false });
+    window.addEventListener('contextmenu', noMenu);
+    painting.current = off;
   };
   const onCellKey = (e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => {
     if (stepFrom({ col, row, w: 1, h: 1 }, e.key)) {
@@ -1134,9 +1218,10 @@ export function AboutEditor({
     return at && at.row <= rowsRef.current && occupant(occOf(), at.col, at.row) === null ? at : null;
   };
   const strayAt = (e: PointerEvent<HTMLElement>) => (scaled && e.pointerType === 'touch' ? freeAt(e.clientX, e.clientY) : null);
-  const tapAt = (x: number, y: number) => {
-    const at = scaled ? freeAt(x, y) : null;
-    if (at) openPick(at.col, at.row, null);
+  const tapAt = (x: number, y: number, at: number) => {
+    if (!scaled || !freeAt(x, y)) return;
+    stray.current = at;
+    setSel(null);
   };
   const onGridDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.target instanceof Element && e.target.closest('#about-cell-actions')) return;
@@ -1151,8 +1236,25 @@ export function AboutEditor({
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== e.currentTarget && e.currentTarget.contains(active)) active.blur();
     }
-    onCellDown(e, at.col, at.row);
+    if (scaled && e.pointerType === 'touch') onDotDown(e, at.col, at.row);
+    else onCellDown(e, at.col, at.row);
   };
+  const byHand = useRef({ page: pageScroll, zoomed: zoom });
+  useLayoutEffect(() => {
+    byHand.current = { page: pageScroll, zoomed: zoom };
+  });
+  const holdDots = useCallback(
+    (el: HTMLElement | null) =>
+      el
+        ? keepFingers(el, {
+            scroll: (dx, dy) => byHand.current.page().by(dx, dy),
+            top: () => byHand.current.page().at(),
+            zoomed: () => byHand.current.zoomed,
+            endsPress: () => tookPress.current
+          })
+        : undefined,
+    []
+  );
   useEffect(
     () => () => {
       if (hoverFrame.current) window.cancelAnimationFrame(hoverFrame.current);
@@ -1319,8 +1421,8 @@ export function AboutEditor({
         const box = scroller?.getBoundingClientRect();
         const speed = edgeSpeed(liftAt.current.y, Math.max(0, box?.top ?? 0), Math.min(window.innerHeight, box?.bottom ?? window.innerHeight));
         if (speed !== 0) {
-          if (scroller) scroller.scrollBy(0, speed * 18);
-          else window.scrollBy(0, speed * 18);
+          if (scroller) scroller.scrollBy(0, speed * EDGE_STEP);
+          else window.scrollBy(0, speed * EDGE_STEP);
           follow();
         }
         frame = window.requestAnimationFrame(tick);
@@ -1722,6 +1824,7 @@ export function AboutEditor({
         svgRef={svgRef}
       />
       <HoverMark g={geo} markRef={hoverRef} />
+      {scaled && <Dots g={geo} areas={areas} hold={holdDots} />}
     </>
   );
   const cursor = homeAt && (
@@ -1729,7 +1832,9 @@ export function AboutEditor({
       col={homeAt.col}
       row={homeAt.row}
       quiet={quietCells}
+      docked={scaled}
       cursorRef={cursorRef}
+      onPress={() => openPick(homeAt.col, homeAt.row, null)}
       onKeyDown={(e) => onCellKey(e, homeAt.col, homeAt.row)}
       onFocus={() => {
         setHome(`${homeAt.col}:${homeAt.row}`);
@@ -1794,7 +1899,7 @@ export function AboutEditor({
       )}
       {scaled && blocks.length === 0 && !foot && (
         <p id="about-first-tap" style={{ height: hintHeight }} className="pointer-events-none absolute inset-x-0 top-0 flex max-h-full items-center justify-center">
-          <span className="rounded-control bg-background px-2 py-1.5 text-[13px] text-textSecondary">{shape === 'bubble' ? 'tap a dot to add' : 'tap a square to add'}</span>
+          <span className="rounded-control bg-background px-2 py-1.5 text-[13px] text-textSecondary">drag or hold to add</span>
         </p>
       )}
       <span role="status" aria-live="polite" className="sr-only">
@@ -2075,7 +2180,7 @@ export function AboutEditor({
         return;
       }
       if (freeAt(x, y)) {
-        tapAt(x, y);
+        tapAt(x, y, e.timeStamp);
         return;
       }
     }

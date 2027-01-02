@@ -311,11 +311,34 @@ export function HoverMark({ g, markRef }: { g: Geo; markRef: Ref<HTMLDivElement>
   );
 }
 
+const ONE_FINGER = 'touch-pinch-zoom select-none [-webkit-touch-callout:none]';
+
+type DotProps = { g: Geo; areas: readonly Rect[]; hold: (el: HTMLElement | null) => (() => void) | undefined };
+
+function sameDots(a: DotProps, b: DotProps): boolean {
+  return a.areas === b.areas && a.hold === b.hold && a.g.pitch === b.g.pitch && a.g.cols === b.g.cols && a.g.rows === b.g.rows;
+}
+
+export const Dots = memo(function Dots({ g, areas, hold }: DotProps) {
+  return (
+    <div ref={hold} id="about-dots" aria-hidden className="absolute left-0 top-0 size-0">
+      {areas.map((r) => {
+        const { x, y, width, height } = box(r, g);
+        const right = r.col + r.w <= g.cols ? g.gap : 0;
+        const under = r.row + r.h <= g.rows ? g.gap : 0;
+        return <div key={`${r.col}:${r.row}`} style={{ left: x, top: y, width: width + right, height: height + under }} className={cn('absolute', ONE_FINGER)} />;
+      })}
+    </div>
+  );
+}, sameDots);
+
 export function CellCursor({
   col,
   row,
   quiet,
+  docked,
   cursorRef,
+  onPress,
   onKeyDown,
   onFocus,
   onBlur
@@ -323,7 +346,9 @@ export function CellCursor({
   col: number;
   row: number;
   quiet: boolean;
+  docked: boolean;
   cursorRef: Ref<HTMLButtonElement>;
+  onPress: () => void;
   onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
   onFocus: () => void;
   onBlur: (e: FocusEvent<HTMLButtonElement>) => void;
@@ -336,12 +361,16 @@ export function CellCursor({
       data-cell={`${col}:${row}`}
       tabIndex={0}
       aria-label={`add block, column ${col} row ${row}`}
+      onClick={(e) => {
+        if (e.detail === 0) onPress();
+      }}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
       onBlur={onBlur}
       style={{ gridColumn: col, gridRow: row }}
       className={cn(
         'group pointer-events-none relative min-w-0 rounded-cell border border-transparent opacity-0 focus:pointer-events-auto focus-visible:outline-none',
+        docked && ONE_FINGER,
         !quiet && 'focus-visible:opacity-100'
       )}
     >
@@ -349,7 +378,7 @@ export function CellCursor({
         <>
           <span
             aria-hidden
-            className="absolute inset-0 rounded-cell border border-transparent group-focus-visible:border-primaryBlue group-focus-visible:bg-primaryBlue/10"
+            className="pointer-events-none absolute inset-0 rounded-cell border border-transparent group-focus-visible:border-primaryBlue group-focus-visible:bg-primaryBlue/10"
           />
           <RiAddLine size={18} aria-hidden className="pointer-events-none absolute inset-0 m-auto size-[min(18px,60%)] text-primaryBlue" />
         </>
@@ -377,6 +406,7 @@ export function CellPicker({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const latest = useRef({ onClose, anchor, frame });
+  const pressed = useRef(false);
   const [host] = useState<HTMLElement>(() => anchor()?.closest<HTMLElement>('dialog:modal') ?? document.body);
   useLayoutEffect(() => {
     latest.current = { onClose, anchor, frame };
@@ -441,6 +471,9 @@ export function CellPicker({
       role="dialog"
       aria-label="add block"
       data-tool-pop=""
+      onPointerDownCapture={() => {
+        pressed.current = true;
+      }}
       onKeyDown={onKeyDown}
       onPointerLeave={() => onHover(null)}
       className={cn(
@@ -456,7 +489,9 @@ export function CellPicker({
             aria-label={kindWord(kind)}
             onPointerEnter={() => onHover(kind)}
             onFocus={() => onHover(kind)}
-            onClick={() => onPick(kind)}
+            onClick={(e) => {
+              if (e.detail === 0 || pressed.current) onPick(kind);
+            }}
             className="flex size-8 items-center justify-center rounded-control border border-primaryStroke bg-background transition-colors hover:border-primaryBlue hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100"
           >
             {KIND_ICON[kind]}
@@ -531,7 +566,7 @@ export function Resizer({
   onSize: (r: Rect) => void;
   onPreview: (r: Rect) => void;
   onHeld: (stop: (() => void) | null) => void;
-  onTap: (x: number, y: number) => void;
+  onTap: (x: number, y: number, at: number) => void;
   big?: boolean;
 }) {
   const grab = useRef<{ x: number; y: number; pitch: number; from: Rect; shown: Rect; button: HTMLButtonElement; off: () => void } | null>(null);
@@ -575,7 +610,7 @@ export function Resizer({
   const onPointerUp = (e: PointerEvent<HTMLButtonElement>) => {
     const g = grab.current;
     end(true);
-    if (g && e.pointerType === 'touch' && same(g.shown, g.from) && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= 8) onTap(g.x, g.y);
+    if (g && e.pointerType === 'touch' && same(g.shown, g.from) && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= 8) onTap(g.x, g.y, e.timeStamp);
   };
   const ending = useRef(end);
   useLayoutEffect(() => {

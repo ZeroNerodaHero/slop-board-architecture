@@ -26,7 +26,7 @@ export type CellHandlers = {
   sizeTo: (id: string, r: Rect) => void;
   sizeFits: (id: string, r: Rect) => boolean;
   sizeHeld: (id: string, stop: (() => void) | null) => void;
-  tapAt: (x: number, y: number) => void;
+  tapAt: (x: number, y: number, at: number) => void;
 };
 
 const NO_PATCH = () => undefined;
