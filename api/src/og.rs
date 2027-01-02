@@ -410,19 +410,21 @@ pub(crate) fn first_link(text: &str) -> Option<String> {
 }
 
 fn trim_link(raw: &str) -> &str {
+    let mut extra = [None; BRACKETS.len()];
     let mut link = raw;
-    loop {
-        let before = link;
-        link = link.trim_end_matches(|c| TRAIL.contains(c));
-        for (open, close) in BRACKETS {
-            if link.ends_with(close) && link.matches(open).count() < link.matches(close).count() {
-                link = &link[..link.len() - close.len_utf8()];
+    while let Some(last) = link.chars().next_back() {
+        if !TRAIL.contains(last) {
+            let Some(kind) = BRACKETS.iter().position(|(_, close)| *close == last) else { break };
+            let (open, close) = BRACKETS[kind];
+            let left = extra[kind].get_or_insert_with(|| link.matches(close).count().saturating_sub(link.matches(open).count()));
+            if *left == 0 {
+                break;
             }
+            *left -= 1;
         }
-        if link == before {
-            return link;
-        }
+        link = &link[..link.len() - last.len_utf8()];
     }
+    link
 }
 
 fn site_host(url: &Url) -> String {
@@ -650,6 +652,37 @@ mod tests {
         assert_eq!(first_link("https:// nothing"), None);
         assert_eq!(first_link("\u{3010}https://example.jp/\u{3011}").as_deref(), Some("https://example.jp/"));
         assert_eq!(first_link("no links here"), None);
+    }
+
+    #[test]
+    fn the_end_of_a_link_keeps_the_brackets_it_opened() {
+        for (text, link) in [
+            ("https://example.com/a_(b)", "https://example.com/a_(b)"),
+            ("https://example.com/a_(b))", "https://example.com/a_(b)"),
+            ("https://example.com/a_(b).),", "https://example.com/a_(b)"),
+            ("https://example.com/(a)(b))))", "https://example.com/(a)(b)"),
+            ("https://example.com/a)b)", "https://example.com/a)b"),
+            ("https://example.com/a)b(c)", "https://example.com/a)b(c"),
+            ("https://example.com/[a]{b}<c>)]}>", "https://example.com/[a]{b}<c>"),
+            ("https://example.com/a>}]),.!", "https://example.com/a"),
+            ("https://example.com/a(.,", "https://example.com/a("),
+            ("https://example.com/a(]),)", "https://example.com/a(])"),
+            ("https://example.com/a)\u{bb}]\u{2019}", "https://example.com/a"),
+        ] {
+            assert_eq!(first_link(text).as_deref(), Some(link), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_line_gives_its_first_link() {
+        let text = format!("{}{} https://example.com/a", "http://<".repeat(60), ">".repeat(990));
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            assert_eq!(first_link(&text).as_deref(), Some("https://example.com/a"));
+            best = best.min(start.elapsed());
+        }
+        assert!(best < std::time::Duration::from_millis(100), "{best:?}");
     }
 
     #[test]
