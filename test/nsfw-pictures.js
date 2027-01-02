@@ -377,7 +377,7 @@ const TESTS = {
   },
   'a hovered row shows the cover in its card': async (open) => {
     const state = {};
-    const page = await open({ path: '/', state });
+    const page = await open({ path: '/', state, known: true });
     for (const row of ['#home-recent-list a', '#home-feed a']) {
       await page.locator(row).first().hover();
       const read = () => page.evaluate(() => [...document.querySelectorAll('[data-preview] [data-nsfw-cover]')].map((one) => one.getBoundingClientRect().width));
@@ -402,7 +402,7 @@ const TESTS = {
   'search results are covered': async (open) => {
     for (const width of [1440, 390]) {
       const state = {};
-      const page = await open({ width, path: '/', state });
+      const page = await open({ width, path: width < 768 ? '/' : '/board', state, known: true });
       if (width < 768) await page.locator('#home-search-open').click();
       await page.locator(width < 768 ? '#home-search' : '#desk-search').fill('harbour');
       await until(async () => (await covers(page)).length && state.searched, (now) => now, `the results at ${width}`);
