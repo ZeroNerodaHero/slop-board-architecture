@@ -1537,6 +1537,11 @@ impl Ctl {
     }
 
     #[cfg(test)]
+    pub(crate) fn replacing_for_test(&self, from: chrono::DateTime<chrono::Utc>, to: chrono::DateTime<chrono::Utc>) {
+        self.marks.lock().unwrap().replacing = Some((from, Some(to)));
+    }
+
+    #[cfg(test)]
     pub(crate) fn put_failed_for_test(&self, slot: &str, version: &str) {
         let _held = self.hold();
         let mut disk = self.read_disk();

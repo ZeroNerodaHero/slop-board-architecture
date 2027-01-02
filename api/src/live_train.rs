@@ -253,6 +253,7 @@ impl Look<'_> {
         match (ready, trial, held) {
             (Some(v), _, held) => wait(&v, held.map_or_else(|| format!("leaves at {at} with {v}"), |h| format!("leaves at {at} with {v}, {h}")), Some(self.next)),
             (None, _, Some(held)) => wait("", held, None),
+            (None, Some((_, 0)), None) => wait("", "waits for beta's container list".into(), Some(self.now)),
             (None, Some((v, left)), None) => {
                 let mins = left.div_euclid(60) + 1;
                 let passes = self.now + TimeDelta::seconds(left);
@@ -338,6 +339,7 @@ mod tests {
         assert_eq!(Look { due: true, long: v("v902"), short: v("v903"), ..look("v901") }.decide(), Next::Leave { version: "v902".into(), kind: TRAIN });
         assert_eq!(Look { trial: Some(("v902".into(), 700)), ..look("v901") }.decide(), wait("", "leaves at 2:00 pm, v902 needs 12m more on beta", "2027-01-01T20:00:00Z"));
         assert_eq!(Look { due: true, trial: Some(("v902".into(), 700)), ..look("v901") }.decide(), wait("", "late, v902 needs 12m more on beta", "2027-01-01T19:11:40Z"));
+        assert_eq!(Look { due: true, trial: Some(("v902".into(), 0)), ..look("v901") }.decide(), wait("", "waits for beta's container list", "2027-01-01T19:00:00Z"));
         assert_eq!(Look { due: true, released: v("v902"), ..look("v901") }.decide(), wait("", "late, v902 is not on beta yet", ""));
         assert_eq!(Look { due: true, healthy: false, long: v("v902"), ..look("v901") }.decide(), wait("", "waits for a healthy beta", ""));
     }

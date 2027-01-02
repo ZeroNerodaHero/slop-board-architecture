@@ -16,6 +16,7 @@ pub(crate) struct Watch {
     kept: Vec<(String, DateTime<Utc>)>,
     trouble: Vec<(DateTime<Utc>, DateTime<Utc>)>,
     bad_since: Option<DateTime<Utc>>,
+    unlisted: bool,
     last: Option<DateTime<Utc>>,
     started: Option<DateTime<Utc>>,
     pub(crate) restarts: u64,
@@ -31,6 +32,7 @@ pub(crate) struct Beta {
     pub(crate) trouble: Option<String>,
     pub(crate) restarts: u64,
     pub(crate) started: Option<DateTime<Utc>>,
+    pub(crate) listed: Option<DateTime<Utc>>,
     pub(crate) replacing: bool,
 }
 
@@ -67,7 +69,10 @@ impl Watch {
             self.kept.clone_from(&self.arrivals);
         }
         let more = beta.restarts > self.restarts;
-        let restarted = more || if beta.replacing { self.unsettled(now) > 0 } else { beta.started > self.started };
+        let restarted = more || if beta.replacing { self.unsettled(now) > 0 || self.waits_for_list(now) } else { beta.started > self.started };
+        if self.trouble.last().is_some_and(|(_, end)| beta.listed >= Some(*end)) {
+            self.unlisted = false;
+        }
         if let Some(why) = trouble {
             let replacing = beta.replacing && !gap;
             if !replacing {
@@ -84,6 +89,7 @@ impl Watch {
         }
         if let Some(since) = self.bad_since.take() {
             self.trouble.push((since, now));
+            self.unlisted = beta.listed.is_some();
         }
         self.weigh(restarted, now);
         self.saw(beta);
@@ -151,6 +157,14 @@ impl Watch {
         self.trouble.last().map_or(0, |(_, end)| SETTLE_SECS - (now - *end).num_seconds())
     }
 
+    fn waits_for_list(&self, now: DateTime<Utc>) -> bool {
+        self.unlisted && self.trouble.last().is_some_and(|(_, end)| (now - *end).num_seconds() < self.keep())
+    }
+
+    fn ready(&self, landed: DateTime<Utc>, now: DateTime<Utc>, secs: i64) -> bool {
+        self.left(landed, now, secs) <= 0 && (secs <= WINDOW_SECS || !self.waits_for_list(now))
+    }
+
     fn left(&self, landed: DateTime<Utc>, now: DateTime<Utc>, secs: i64) -> i64 {
         let left = secs - (now - landed).num_seconds();
         if secs > WINDOW_SECS {
@@ -161,11 +175,11 @@ impl Watch {
     }
 
     pub(crate) fn passed(&self, now: DateTime<Utc>, secs: i64) -> Option<String> {
-        self.builds(secs).iter().rfind(|(_, t)| self.left(*t, now, secs) <= 0).map(|(v, _)| v.clone())
+        self.builds(secs).iter().rfind(|(_, t)| self.ready(*t, now, secs)).map(|(v, _)| v.clone())
     }
 
     pub(crate) fn on_trial(&self, now: DateTime<Utc>, secs: i64, floor: &str) -> Option<(String, i64)> {
-        self.builds(secs).iter().map(|(v, t)| (v, self.left(*t, now, secs))).find(|(v, left)| newer(v, floor) && *left > 0).map(|(v, left)| (v.clone(), left))
+        self.builds(secs).iter().find(|(v, t)| newer(v, floor) && !self.ready(*t, now, secs)).map(|(v, t)| (v.clone(), self.left(*t, now, secs).max(0)))
     }
 
     pub(crate) fn newest(&self) -> Option<String> {
@@ -357,7 +371,7 @@ mod tests {
     }
 
     fn healthy(v: &str) -> Beta {
-        Beta { version: Some(v.into()), trouble: None, restarts: 0, started: None, replacing: false }
+        Beta { version: Some(v.into()), trouble: None, restarts: 0, started: None, listed: None, replacing: false }
     }
 
     fn waiting(on: &str, pending: &[(&str, i64)]) -> Step {
@@ -682,6 +696,48 @@ mod tests {
         let mut w = Watch { keep_secs: 1200, ..serde_json::from_value(old).unwrap() };
         w.step(&healthy("v903"), at(1810));
         assert_eq!(w.kept, vec![("v902".to_owned(), at(0)), ("v903".to_owned(), at(1810))]);
+    }
+
+    #[test]
+    fn after_trouble_the_long_clock_waits_for_a_list_from_after_it() {
+        let listed = |t: i64| Beta { listed: Some(at(t)), ..healthy("v902") };
+        let blip = || {
+            let mut w = long_clock(30);
+            w.step(&down(), at(1800));
+            w.step(&listed(1795), at(1810));
+            w
+        };
+        let until = |w: &mut Watch, from: i64, to: i64, beta: &Beta| (from..=to).step_by(10).for_each(|t| drop(w.step(beta, at(t))));
+        let mut w = blip();
+        until(&mut w, 1820, 2000, &listed(1809));
+        assert_eq!((train(&w, 2000), w.on_trial(at(2000), 1200, "v901")), (None, Some(("v902".to_owned(), 0))));
+        assert_eq!(w.passed(at(2000), WINDOW_SECS).as_deref(), Some("v902"), "the hotfix minute waits for no list");
+        w.step(&listed(1810), at(2010));
+        assert_eq!(train(&w, 2010).as_deref(), Some("v902"));
+        w.step(&listed(0), at(2020));
+        assert_eq!(train(&w, 2020).as_deref(), Some("v902"), "a list heard once is enough");
+        let mut w = blip();
+        until(&mut w, 1820, 3000, &healthy("v902"));
+        assert_eq!(train(&w, 3000), None, "the containers left the lists");
+        w.step(&healthy("v902"), at(3010));
+        assert_eq!(train(&w, 3010).as_deref(), Some("v902"), "twenty minutes at most");
+    }
+
+    #[test]
+    fn a_swap_of_stats_keeps_the_wait_for_a_list_and_an_older_stats_does_not_know_it() {
+        let listed = |t: i64| Beta { listed: Some(at(t)), ..healthy("v902") };
+        let mut w = long_clock(30);
+        w.step(&down(), at(1800));
+        w.step(&listed(1795), at(1810));
+        let mut kept = serde_json::to_value(&w).unwrap();
+        let mut same = Watch { keep_secs: 1200, ..serde_json::from_value(kept.clone()).unwrap() };
+        same.step(&listed(1795), at(1860));
+        assert_eq!(train(&same, 1860), None);
+        kept.as_object_mut().unwrap().remove("unlisted");
+        let mut old = Watch { keep_secs: 1200, ..serde_json::from_value(kept).unwrap() };
+        old.step(&Beta { replacing: true, ..listed(0) }, at(1860));
+        old.step(&Beta { replacing: true, ..listed(0) }, at(1870));
+        assert_eq!(train(&old, 1870).as_deref(), Some("v902"), "a state from before the rule costs no train");
     }
 
     #[test]

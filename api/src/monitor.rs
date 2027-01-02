@@ -69,6 +69,7 @@ const PUSH_MAX_BYTES: usize = 8 << 20;
 const PUSH_KEEP: usize = 240;
 const SEEN_KEEP: usize = 2 * PUSH_KEEP;
 const CLOCK_AHEAD_MAX: TimeDelta = TimeDelta::minutes(5);
+const LIST_LAG: TimeDelta = TimeDelta::seconds(30);
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -282,6 +283,10 @@ struct History {
     #[serde(skip)]
     heard: Option<Heard>,
     #[serde(skip)]
+    list_lag: Option<TimeDelta>,
+    #[serde(skip)]
+    beta_list: Option<DateTime<Utc>>,
+    #[serde(skip)]
     seen: VecDeque<DateTime<Utc>>,
 }
 
@@ -457,8 +462,31 @@ impl History {
         let extra = self.seen.len().saturating_sub(SEEN_KEEP);
         self.seen.drain(..extra);
         if !resent && !late {
+            self.beta_list = self.beta_told(&newest);
             self.heard = Some(newest);
         }
+    }
+
+    fn beta_told(&mut self, list: &Heard) -> Option<DateTime<Utc>> {
+        let lag = list.received - list.at;
+        let least = self.list_lag.replace(lag).unwrap_or(LIST_LAG).min(lag);
+        let taken = list.at + (least - least.clamp(TimeDelta::zero(), LIST_LAG));
+        let mut beta = beta_of(&list.containers).peekable();
+        if beta.peek().is_none() && !list.containers.is_empty() {
+            return None;
+        }
+        let shown = beta.peek().is_some();
+        if shown && beta.all(|c| c.restarts.is_some()) {
+            return Some(taken);
+        }
+        self.beta_listed().or(shown.then_some(DateTime::UNIX_EPOCH))
+    }
+
+    fn beta_listed(&self) -> Option<DateTime<Utc>> {
+        if self.heard.is_some() {
+            return self.beta_list;
+        }
+        beta_of(self.containers_now()).next().map(|_| DateTime::UNIX_EPOCH)
     }
 
     fn containers_now(&self) -> &[Container] {
@@ -2997,15 +3025,17 @@ fn health_version(h: &Value) -> Option<String> {
     ["build_version", "pages_version", "version"].iter().find_map(|k| h[*k].as_str().filter(|v| crate::live_follow::vnum(v).is_some()).map(str::to_owned))
 }
 
-async fn beta_containers(app: &App) -> (Option<String>, Option<u64>, Option<DateTime<Utc>>) {
+fn beta_of(containers: &[Container]) -> impl Iterator<Item = &Container> {
+    containers.iter().filter(|c| c.name.starts_with("slot-beta-") && !(c.state == "exited" && c.exit_code == Some(0)))
+}
+
+async fn beta_containers(app: &App) -> (Option<String>, Option<u64>, Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
     let m = app.metrics.lock().await;
+    let listed = m.values().filter_map(History::beta_listed).min();
     let mut trouble = None;
     let mut restarts = None;
     let mut started = None;
-    for c in m.values().flat_map(|h| h.containers_now()).filter(|c| c.name.starts_with("slot-beta-")) {
-        if c.state == "exited" && c.exit_code == Some(0) {
-            continue;
-        }
+    for c in m.values().flat_map(|h| beta_of(h.containers_now())) {
         *restarts.get_or_insert(0) += c.restarts.unwrap_or(0);
         started = started.max(c.up_since);
         if trouble.is_none() && c.state != "running" {
@@ -3015,7 +3045,7 @@ async fn beta_containers(app: &App) -> (Option<String>, Option<u64>, Option<Date
             trouble = Some(format!("{} is unhealthy", c.name));
         }
     }
-    (trouble, restarts, started)
+    (trouble, restarts, started, listed)
 }
 
 async fn live_version(app: &App) -> Option<String> {
@@ -3289,8 +3319,9 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         },
         Err(e) => Beta { trouble: Some(format!("beta health {e}")), ..Beta::default() },
     };
-    let (trouble, restarts, started) = beta_containers(app).await;
+    let (trouble, restarts, started, listed) = beta_containers(app).await;
     beta.started = started;
+    beta.listed = listed;
     beta.restarts = restarts.unwrap_or(watch.restarts);
     watch.keep_secs = app.cfg.live.trains.map_or(0, |t| t.min_beta_secs());
     beta.replacing = app.slots.beta_replacing(now, crate::live_follow::REPLACE_GRACE_SECS);
@@ -6991,6 +7022,122 @@ mod tests {
             }
             r.run(2).await;
             assert_eq!(r.runs(), 1, "counted {counted}, told after {told_after}");
+        }
+    }
+
+    async fn beta_list(r: &Rail, at: DateTime<Utc>, restarts: u64) {
+        let up_since = Some(if restarts > 0 { "2027-01-01T19:59:15Z" } else { "2027-01-01T18:00:00Z" }.parse().unwrap());
+        let c = Container { name: "slot-beta-backend".into(), state: "running".into(), health: Some("healthy".into()), restarts: Some(restarts), up_since, ..Default::default() };
+        r.app.metrics.lock().await.entry("node".into()).or_default().hear(Some(Answer { taken: vec![at], newest: Heard { at, received: r.now, containers: vec![c] } }));
+    }
+
+    const TROUBLE_OVER: &str = "2027-01-01T19:59:30Z";
+
+    fn since_trouble(r: &Rail) -> i64 {
+        (r.now - TROUBLE_OVER.parse::<DateTime<Utc>>().unwrap()).num_seconds()
+    }
+
+    async fn blip_before_the_hour(name: &str, every: i64, lists: impl Fn(i64) -> Option<u64>) -> (Rail, Vec<(i64, String)>) {
+        let mut r = Rail::new(name).await;
+        r.merge("v902", 12).await;
+        let mut said = vec![];
+        while r.runs() == 0 && since_trouble(&r) < 2400 {
+            let next = since_trouble(&r) + 10;
+            if let Some(restarts) = lists(next).filter(|_| next % every == 0) {
+                beta_list(&r, r.now, restarts).await;
+            }
+            r.fake.lock().unwrap().beta_down = next == -10;
+            said.push((next, r.tick(10).await));
+        }
+        assert_eq!(r.runs(), 1);
+        (r, said)
+    }
+
+    #[tokio::test]
+    async fn a_crash_that_a_late_container_list_tells_costs_the_twenty_minutes() {
+        for still in [60, 90, 300] {
+            let (r, said) = blip_before_the_hour(&format!("rail-still-{still}"), 10, |t| if t < 0 { Some(0) } else { (t >= still).then_some(1) }).await;
+            assert_eq!(since_trouble(&r), still + 10 + 1200, "list after {still}s: {:?}", said.last());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_container_list_that_never_comes_costs_twenty_minutes_and_no_more() {
+        let (r, said) = blip_before_the_hour("rail-still-ever", 10, |t| (t < 0).then_some(0)).await;
+        assert_eq!(since_trouble(&r), 1200, "{:?}", said.last());
+        for (t, status) in said.iter().filter(|(t, _)| (0..1200).contains(t)) {
+            assert_eq!(status, if *t < 30 { "leaves at 2:00 pm, v902 needs 1m more on beta" } else if *t < 40 { "late, v902 needs 1m more on beta" } else { "waits for beta's container list" }, "{t}s");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_container_list_without_a_restart_lets_the_train_leave_at_once() {
+        for still in [60, 90, 300] {
+            let (r, _) = blip_before_the_hour(&format!("rail-still-fine-{still}"), 10, |t| (t < 0 || t >= still).then_some(0)).await;
+            assert_eq!(since_trouble(&r), still);
+        }
+    }
+
+    #[tokio::test]
+    async fn with_lists_on_time_or_no_beta_containers_a_train_leaves_forty_seconds_after_trouble() {
+        for every in [10, 20, 30] {
+            let (r, _) = blip_before_the_hour(&format!("rail-on-time-{every}"), every, |_| Some(0)).await;
+            assert_eq!(since_trouble(&r), 40, "a list every {every}s");
+        }
+        let (r, _) = blip_before_the_hour("rail-no-list", 10, |_| None).await;
+        assert_eq!(since_trouble(&r), 40);
+    }
+
+    #[tokio::test]
+    async fn a_deploy_while_the_container_list_stands_still_starts_the_twenty_minutes_again() {
+        for (still, left) in [(true, 1200), (false, 570)] {
+            let mut r = Rail::new(&format!("rail-still-deploy-{still}")).await;
+            r.merge("v902", 12).await;
+            let over: DateTime<Utc> = "2027-01-01T19:50:30Z".parse().unwrap();
+            while r.runs() == 0 && r.now < over + TimeDelta::seconds(2400) {
+                let next = (r.now - over).num_seconds() + 10;
+                if next < 0 || next >= 100 || !still {
+                    beta_list(&r, r.now, 0).await;
+                }
+                r.fake.lock().unwrap().beta_down = next == -10;
+                if next == 60 {
+                    r.app.slots.replacing_for_test(r.now, r.now + TimeDelta::seconds(30));
+                    r.merge("v903", 13).await;
+                }
+                r.tick(10).await;
+            }
+            assert_eq!(((r.now - over).num_seconds(), r.live()), (left, "v902".to_owned()), "stands still: {still}");
+        }
+    }
+
+    #[tokio::test]
+    async fn stats_started_again_still_waits_for_a_list_from_after_the_trouble() {
+        for metrics_kept in [true, false] {
+            let mut r = Rail::new(&format!("rail-still-restart-{metrics_kept}")).await;
+            r.merge("v902", 12).await;
+            let mut old = r.now;
+            while r.runs() == 0 && since_trouble(&r) < 2400 {
+                let next = since_trouble(&r) + 10;
+                if next < 0 {
+                    old = r.now;
+                    beta_list(&r, old, 0).await;
+                }
+                if next == 20 || next == 70 {
+                    r.restart();
+                    let c = Container { name: "slot-beta-backend".into(), state: "running".into(), restarts: Some(0), ..Default::default() };
+                    let kept = metrics_kept.then(|| Sample { at: old, containers: vec![c], ..Default::default() });
+                    r.app.metrics.lock().await.insert("node".into(), History { latest: kept, ..Default::default() });
+                }
+                if next == 90 {
+                    beta_list(&r, old, 0).await;
+                }
+                if next == 120 {
+                    beta_list(&r, r.now, 1).await;
+                }
+                r.fake.lock().unwrap().beta_down = next == -10;
+                r.tick(10).await;
+            }
+            assert_eq!(since_trouble(&r), 120 + 10 + 1200, "metrics kept: {metrics_kept}");
         }
     }
 
@@ -11117,6 +11264,37 @@ mod tests {
         h.hear(answer_of(&[one(now + TimeDelta::days(1), "wrong clock")]));
         assert_eq!(h.containers_now()[0].name, "on");
         assert!(h.seen.len() <= SEEN_KEEP);
+    }
+
+    #[test]
+    fn a_beta_list_counts_from_when_it_was_taken_by_this_clock() {
+        let now = Utc::now();
+        let secs = TimeDelta::seconds;
+        let beta = |restarts: Option<u64>| vec![Container { name: "slot-beta-backend".into(), state: "running".into(), restarts, ..Default::default() }];
+        let hear = |h: &mut History, at: i64, received: i64, containers: Vec<Container>| {
+            let at = now + secs(at);
+            h.hear(Some(Answer { taken: vec![at], newest: Heard { at, received: now + secs(received), containers } }));
+            h.beta_listed().map(|t| if t == DateTime::UNIX_EPOCH { -1 } else { (t - now).num_seconds() })
+        };
+        for (off, taken) in [(0, 15), (-20, -5), (20, 20), (-600, -10), (600, 20)] {
+            let mut h = History::default();
+            hear(&mut h, off, 5, beta(Some(0)));
+            assert_eq!(hear(&mut h, 15 + off, 20, beta(Some(0))), Some(taken), "a clock {off}s off");
+        }
+        let mut h = History::default();
+        assert_eq!(hear(&mut h, 0, 100, beta(Some(0))), Some(0), "the first list may be an old one");
+        let mut h = History::default();
+        assert_eq!(hear(&mut h, 0, 1, beta(None)), Some(-1), "docker did not say the restarts");
+        assert_eq!(hear(&mut h, 15, 16, beta(Some(2))), Some(15));
+        assert_eq!(hear(&mut h, 30, 31, vec![]), Some(15), "docker did not answer");
+        assert_eq!(hear(&mut h, 45, 46, beta(None)), Some(15));
+        assert_eq!(hear(&mut h, 15, 50, beta(Some(2))), Some(15), "sent again");
+        assert_eq!(hear(&mut h, 60, 61, vec![Container { name: "agent".into(), ..Default::default() }]), None);
+        assert_eq!(hear(&mut h, 75, 76, vec![]), None);
+        let kept = Sample { at: now, containers: beta(Some(0)), ..Default::default() };
+        let mut h = History { latest: Some(kept), ..Default::default() };
+        assert_eq!(h.beta_listed(), Some(DateTime::UNIX_EPOCH), "a list kept on disk was heard before");
+        assert_eq!(hear(&mut h, 15, 16, vec![]), Some(-1));
     }
 
     #[tokio::test]
