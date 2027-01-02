@@ -7,6 +7,12 @@ interface Kept {
   shelf: Shelf
 }
 
+interface Waiting {
+  img: HTMLImageElement
+  shown: string
+  shelf: Shelf
+}
+
 interface Gone {
   why: string
   until: number
@@ -23,10 +29,10 @@ const MOST_SHARP = 12
 const WARM_AFTER_MS = 500
 
 const kept = new Map<string, Kept>()
-const taking = new Map<string, object>()
+const waiting = new Map<string, Waiting>()
 const gone = new Map<string, Gone>()
 const sharp = new Map<string, HTMLImageElement>()
-let lane: Promise<unknown> = Promise.resolve()
+let copying: Waiting | null = null
 let accounts = 0
 
 const pictureOf = (src: string) => src.split('?')[0] ?? src
@@ -111,15 +117,32 @@ function inNormalMemory(picture: ImageBitmap): HTMLCanvasElement | null {
   return copy
 }
 
-async function take(src: string, img: HTMLImageElement, shown: string, shelf: Shelf, turn: object) {
+async function take(src: string, turn: Waiting) {
   await idle()
+  const { img, shown, shelf } = turn
   const { naturalWidth, naturalHeight } = img
-  if (taking.get(src) !== turn || img.currentSrc !== shown || !naturalWidth || !naturalHeight) return
+  if (waiting.get(src) !== turn || img.currentSrc !== shown || !naturalWidth || !naturalHeight) return
   const size = keptSize(naturalWidth, naturalHeight, { width: img.clientWidth * devicePixelRatio, height: img.clientHeight * devicePixelRatio })
   const picture = await createImageBitmap(img, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'high' })
-  const copy = taking.get(src) === turn ? inNormalMemory(picture) : null
+  const copy = waiting.get(src) === turn ? inNormalMemory(picture) : null
   picture.close()
   if (copy) put(src, copy, shelf)
+}
+
+async function copyWaiting() {
+  for (let [next] = waiting; next; [next] = waiting) {
+    const [src, turn] = next
+    copying = turn
+    await take(src, turn).catch(() => undefined)
+    if (waiting.get(src) === turn) waiting.delete(src)
+  }
+  copying = null
+}
+
+function leaveOldest(shelf: Shelf) {
+  const own = [...waiting].filter(([, one]) => one.shelf === shelf)
+  const oldest = own.find(([, one]) => one !== copying)
+  if (own.length > SHELVES[shelf].most && oldest) waiting.delete(oldest[0])
 }
 
 export function keepPicture(src: string, img: HTMLImageElement, shelf: Shelf) {
@@ -127,16 +150,10 @@ export function keepPicture(src: string, img: HTMLImageElement, shelf: Shelf) {
   gone.delete(pictureOf(src))
   const one = keptAt(src)
   if (one) return touch(src, one, shelf)
-  if (taking.has(src)) return
-  const turn = {}
-  taking.set(src, turn)
-  const shown = img.currentSrc
-  lane = lane
-    .then(() => take(src, img, shown, shelf, turn))
-    .catch(() => undefined)
-    .finally(() => {
-      if (taking.get(src) === turn) taking.delete(src)
-    })
+  if (waiting.has(src)) return
+  waiting.set(src, { img, shown: img.currentSrc, shelf })
+  leaveOldest(shelf)
+  if (!copying) void copyWaiting()
 }
 
 export function keepSharp(src: string, img: HTMLImageElement) {
@@ -178,7 +195,7 @@ export function warmPicture(src: string): () => void {
 
 export function forgetPicture(src: string) {
   const picture = pictureOf(src)
-  for (const key of taking.keys()) if (pictureOf(key) === picture) taking.delete(key)
+  for (const key of waiting.keys()) if (pictureOf(key) === picture) waiting.delete(key)
   for (const key of kept.keys()) if (pictureOf(key) === picture) drop(key)
   sharp.delete(picture)
 }
@@ -200,7 +217,7 @@ export function whyPictureGone(src: string): string | null {
 export function forgetEveryPicture() {
   accounts += 1
   for (const src of kept.keys()) drop(src)
-  taking.clear()
+  waiting.clear()
   sharp.clear()
   gone.clear()
 }

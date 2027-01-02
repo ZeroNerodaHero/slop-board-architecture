@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 
 const HOUR = 60 * 60_000
 let closed = 0
@@ -198,6 +200,51 @@ test('a picture still on its way when the account leaves is not kept', async () 
   go()
   await settle()
   assert.equal(isKept(small(1)), false)
+})
+
+test('a long list of pictures waits no longer than the shelf keeps, and the ones left out are let go at once', async () => {
+  let go = () => {}
+  slow = new Promise((done) => (go = done))
+  const held: WeakRef<object>[] = []
+  const fill = (from: number, to: number) => {
+    for (let n = from; n < to; n++) {
+      const one = img(40, 40)
+      held.push(new WeakRef(one))
+      keepPicture(small(n), one, 'home')
+    }
+  }
+  fill(0, 1)
+  await settle()
+  fill(1, 1200)
+  setFlagsFromString('--expose-gc')
+  const collect = runInNewContext('gc') as () => void
+  await settle()
+  collect()
+  await settle()
+  collect()
+  const waiting = held.filter((one) => one.deref() !== undefined).length
+  const before = made.length
+  go()
+  await settle()
+  assert.ok(waiting <= 60, `${waiting} held`)
+  const copies = (made.length - before) / 2
+  const left = held.map((_, n) => n).filter((n) => isKept(small(n)))
+  assert.deepEqual([copies, left.length, left[0], left.at(-1)], [60, 60, 0, 1199])
+  keepPicture(small(5), img(40, 40), 'home')
+  await settle()
+  assert.equal(isKept(small(5)), true)
+})
+
+test('a long list on the home pushes no waiting picture of a thread out of the line', async () => {
+  let go = () => {}
+  slow = new Promise((done) => (go = done))
+  for (let n = 0; n < 40; n++) keepPicture(`/api/chat-images/b${n}?thumb=320`, img(40, 40), 'board')
+  for (let n = 0; n < 200; n++) keepPicture(small(n), img(40, 40), 'home')
+  await settle()
+  go()
+  await settle()
+  assert.equal(Array.from({ length: 40 }, (_, n) => isKept(`/api/chat-images/b${n}?thumb=320`)).filter(Boolean).length, 40)
+  assert.equal(Array.from({ length: 200 }, (_, n) => isKept(small(n))).lastIndexOf(false), 139)
 })
 
 test('a picture picked on this device is never kept', async () => {
