@@ -207,9 +207,23 @@ test('a press for a new tab and a link to another page are left alone', async ()
   assert.equal(await press('/news#three', { metaKey: true }), false)
   assert.equal(await press('/news#three', { button: 1 }), false)
   assert.equal(await press('/board/tech'), false)
-  assert.equal(await press('/news'), false)
   assert.equal(await press('https://else.example/news/three'), false)
   assert.equal(at, '/news')
+})
+
+test('a link to all news inside a news adds no step', async () => {
+  for (const [from, href] of [['/news#three', '/news'], ['/news#three', '/news/'], ['/news', '/news']] as const) {
+    await open('/home')
+    await visit(from)
+    steps.length = 0
+    assert.ok(await press(href))
+    assert.equal(at, '/news')
+    assert.ok(steps.every((step) => step.startsWith('REPLACE')), steps.join())
+    await visit(-1)
+    assert.equal(at, '/home')
+    leave()
+    queryClient.clear()
+  }
 })
 
 test('nothing glides with reduced motion', async () => {
