@@ -10,7 +10,7 @@ const make = (count) =>
     id: `id-${i}`,
     slug: `news-${i}`,
     title: `news number ${i}`,
-    body: i === 1 ? 'see [the last one](/news/news-40) or [the board](/board/tech)' : words(i),
+    body: i === 1 ? 'see [the last one](/news/news-40) or [the board](/board/tech) or [all news](/news)' : words(i),
     publishedAt: NOW - (i * 3 + 1) * DAY,
     ...(i === 2 ? { images: [WIDE] } : {})
   }));
@@ -292,7 +292,67 @@ async function inside(browser, at, look, phone) {
   await page.context().close();
 }
 
-const PARTS = { loading, seeking, missing, closing, inside };
+async function steps(browser, at, look, phone) {
+  const page = await open(browser, look, '/', { posts: make(60) });
+  const press = (what) => (phone ? page.locator(what).first().tap() : page.locator(what).first().click());
+  const idx = () => page.evaluate(() => history.state?.idx ?? 0);
+  const begin = async () => {
+    await page.waitForSelector('#page > *');
+    if (phone) {
+      await page.evaluate(() => {
+        history.pushState({ usr: null, key: 'pressed', idx: history.state.idx + 1 }, '', '/news');
+        dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+      });
+    } else await press('#home-news-title');
+    await shown(page);
+  };
+  const ended = async (name) => {
+    const gone = await shut(page).then(() => true, () => false);
+    await page.waitForTimeout(400);
+    const now = { gone, path: new URL(page.url()).pathname, idx: await idx(), faults: page.faults };
+    check(`${at}: ${name}`, gone && now.path === '/' && now.idx === home && page.faults.length === 0, JSON.stringify(now));
+  };
+  await page.waitForSelector('#page > *');
+  const home = await idx();
+  const ways = { back: () => page.goBack(), x: () => press('#chat-picture-close'), ...(phone ? {} : { Escape: () => page.keyboard.press('Escape') }) };
+  for (const [way, close] of Object.entries(ways)) {
+    await begin();
+    const top = (await state(page)).top;
+    await press('[data-entry="id-2"] [data-news-pictures] button');
+    await page.waitForSelector('#chat-picture-view[open]');
+    await page.waitForTimeout(200);
+    const read = (await state(page)).top;
+    await close();
+    await page.waitForSelector('#chat-picture-view', { state: 'detached' });
+    await page.waitForTimeout(400);
+    const now = { open: await page.locator('#news-window[open]').count(), marked: await page.evaluate(() => Boolean(history.state?.mobileSheet)), top: (await state(page)).top, path: new URL(page.url()).pathname };
+    check(`${at}: ${way} closes only the big picture`, now.open === 1 && !now.marked && now.top === read && now.path === '/news', `${JSON.stringify(now)} wanted ${read} from ${top}`);
+    await page.goBack();
+    await ended(`one back closes the window after the picture went by ${way}`);
+  }
+  if (!phone) {
+    await begin();
+    await press('[data-entry="id-2"] [data-news-pictures] button');
+    await page.waitForSelector('#chat-picture-view[open]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#chat-picture-view', { state: 'detached' });
+    await page.keyboard.press('Escape');
+    await ended('Escape twice closes the picture and the window');
+  }
+  await begin();
+  await press('[data-entry="id-1"] a[href="/news/news-40"]');
+  await settled(page, (now) => now.at === '/news#news-40');
+  await page.$eval('#news-pane', (el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+  const before = (await state(page)).steps;
+  await press('[data-entry="id-1"] a[href="/news"]');
+  const now = await settled(page, (now) => now.at === '/news');
+  check(`${at}: a link to all news adds no step`, now.ok && now.steps === before, `${JSON.stringify(now)} wanted ${before}`);
+  await page.goBack();
+  await ended('one back closes the window after a link to all news');
+  await page.context().close();
+}
+
+const PARTS = { loading, seeking, missing, closing, inside, steps };
 
 async function run(engine, type) {
   const browser = await type.launch();

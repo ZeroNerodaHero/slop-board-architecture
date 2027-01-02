@@ -718,7 +718,8 @@ equally high. A row stops at `--gallery-tall` (40rem, 30rem on a phone, 13rem in
 A box has the shape of its picture, except for extremes: beside another from 0.4 to 3 and never under a sixth of the row, alone
 from 0.15 to 8. Such a picture is shown whole in its box. The boxes come from the stored width and height, so nothing moves when the
 pictures load and a jump lands right. `news-pictures.tsx` adds the press that opens `MediaView`; the window
-loads the 816 copies, the home preview the 320 ones. The kept copy of the news (`last-news.ts`) holds fewer pictures when they do
+loads the 816 copies, the home preview the 320 ones. On a computer it also holds a history entry while the picture is open
+(`holdBack`), so the browser's back closes the picture and not the window under it; on a phone `MediaView` does that itself. The kept copy of the news (`last-news.ts`) holds fewer pictures when they do
 not fit.
 
 ## `frontend/src/app/home/NewsWindow.tsx`
@@ -746,8 +747,8 @@ One news has no page of its own. Its link is `/news#<slug>` (`newsPath`): the wi
 `/news/<slug>`, also by id or with the slug spelled loosely (`findNews`), is the same and gives its history entry to
 `/news#<slug>`.
 
-- `useNewsAddress` sends an old address on and takes every press on a link to a news inside the window (a title, a line of
-  the list, a link in a text). Such a press replaces the history entry, so one back always closes the window.
+- `useNewsAddress` sends an old address on and takes every press on a link to the news inside the window (a title, a line of
+  the list, a link in a text, also one to `/news` alone). Such a press replaces the history entry, so one back always closes the window.
 - `useNewsJump` scrolls the news and says which line of the list is marked. The first jump of a visit is there before the
   window is painted; a later one glides, or not with reduced motion. The news is then held in place while the news above it
   or the window change size, until it is scrolled by hand. A slug that no news has opens the newest.

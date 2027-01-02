@@ -1,7 +1,7 @@
 import { type MouseEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
-import { findNews, NEWS, newsHash, newsNamed, newsPath } from '@/app/home/news-slug'
+import { findNews, isNewsPath, NEWS, newsHash, newsNamed, newsPath } from '@/app/home/news-slug'
 import type { SiteNewsPost } from '@/contracts/get-site-news'
 import { keptPlaces } from '@/infra/kept-tops'
 
@@ -56,10 +56,11 @@ export function useNewsAddress() {
   const stay = useCallback(
     (e: MouseEvent) => {
       const a = e.target instanceof Element ? e.target.closest('a') : null
-      if (!a || a.origin !== window.location.origin || (a.target && a.target !== '_self') || !newsNamed(a)) return
+      if (!a || a.origin !== window.location.origin || (a.target && a.target !== '_self') || !isNewsPath(a.pathname)) return
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
       e.preventDefault()
-      void navigate({ pathname: NEWS, hash: newsHash(newsNamed(a)) }, { replace: true })
+      const name = newsNamed(a)
+      void navigate({ pathname: NEWS, hash: name ? newsHash(name) : '' }, { replace: true })
     },
     [navigate]
   )
