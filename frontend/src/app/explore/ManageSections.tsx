@@ -3556,7 +3556,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isStored = open?.picked?.seers === true && open.tried.seers.length === 0 && draftItem !== undefined && isOpenToAll(room, draftItem) && seersPicked(open) === 'everyone';
     const isAsked = open?.opening === lineAsks.current.opening;
     const heard = isAsked && draftItem ? withAnswerHeard(open, room, draftItem) : null;
-    if (isAsked && open.picked?.seers && !isStored && !heard) return;
+    const isOwnHeard = isAsked && draftItem !== undefined && open.picked?.seers === true && open.opened === true && open.roles.length === 0 && (lostLists.get(open.opening) ?? []).some(({ list }) => list.roles.length > 0 && isShownBy(list, room, draftItem));
+    if (isAsked && open.picked?.seers && !isStored && !heard && !isOwnHeard) return;
     if (heard) setDraft(heard);
     const { of, key } = lineAsks.current;
     lineAsks.current = null;

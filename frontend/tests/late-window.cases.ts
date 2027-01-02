@@ -30191,6 +30191,18 @@ test('settings: everyone picked as the answer to the question about a red that g
   assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow(), stage.shown], [['one/roles []'], [false, true], '', []])
 })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  test(`settings: everyone picked as the answer stays lit and the line goes when the page hears the red that got no answer, and the save sends everyone, saved by ${by}`, async () => {
+    await askedOverEveryone()
+    await press('channel-seers-everyone')
+    assert.equal(inWindow(), 'channel visibility not saved: pick everyone or a role')
+    await elsewhere({ roles: ['red'], hidden: false })
+    assert.deepEqual([rolePuts(), lit('seers-everyone', 'role-red'), inWindow(), propsAt('channel-save').disabled], [[], [true, false], '', false])
+    await save()
+    await pass(600)
+    assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), stage.shown], [['one/roles []'], by === 'the keys', '', []])
+  })
+
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
   test(`settings: a refused role another owner gives while nobody is lit is lit, and the save takes off only the one pressed off, saved by ${by}`, async () => {
     await leftWhileWaiting({ ...HIS_BLUE, meanwhile: pressing('role-blue') })
