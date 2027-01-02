@@ -49,7 +49,8 @@ function lineOf(n, peer, media) {
   return line;
 }
 
-async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30, view = null, box = null } = {}) {
+async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30, view = null, box = null, text = 100, said = null } = {}) {
+  const lineAt = said ?? lineOf;
   const mail = Object.fromEntries(PEERS.map((peer) => [peer, Array.from({ length: peer === 'bob' ? count : 400 }, (_, i) => i + 1)]));
   const net = { asked: [], gate: null, refuses: false, cut: false, sockets: [], mail };
   const host = new URL(BASE).host;
@@ -59,6 +60,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   });
+  if (text !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', JSON.stringify(size)), text);
   if (box) await context.addInitScript((dm) => localStorage.setItem('settings.chatLayout.v1', JSON.stringify({ dm })), box);
   await context.routeWebSocket(/.*/, (ws) => {
     if (net.cut) return void ws.close({ code: 1001 });
@@ -70,7 +72,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
     });
   });
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const last = (peer) => lineOf(mail[peer].at(-1), peer, media);
+  const last = (peer) => lineAt(mail[peer].at(-1), peer, media);
   const row = (peer) => ({ id: `d-${peer}`, name: peer, verified: true, avatar: null, bio: '', presence: 'online', last: last(peer), unread: peer === 'bob' ? unread : 0 });
   const answer = (path) => {
     if (path === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
@@ -100,7 +102,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
       if (ask !== 'newest') await net.gate;
       if (ask !== 'newest' && net.refuses) return json({ error: 'no' }, 503);
       const ids = after ? mail[peer].filter((n) => n > id).slice(0, PAGE) : mail[peer].filter((n) => n < before).slice(-PAGE);
-      return json({ name: peer, friends: true, lines: ids.map((n) => lineOf(n, peer, media)) });
+      return json({ name: peer, friends: true, lines: ids.map((n) => lineAt(n, peer, media)) });
     }
     const body = answer(url.pathname);
     return json(body ?? { error: 'none' }, body === undefined ? 404 : 200);
@@ -404,7 +406,39 @@ const tallPage = async (at, to) => {
   await wait(400);
   expect((await pageTop(at)) === to, `the page is at ${await pageTop(at)}px, not at ${to}`);
 };
+const SITE = 'example.com';
+const withAddress = (n, peer) => {
+  const line = { ...lineOf(n, peer), text: SITE };
+  return n > 2 ? { ...line, embed: { url: `https://${SITE}/`, site: null, title: 'a page about roses', image: null } } : line;
+};
+
 const CASES = {
+  'large text leaves an address whole beside the buttons': async (browser) => {
+    const at = await open(browser, { count: 4, text: 125, said: withAddress, view: { width: 1280, height: 1000 }, box: { x: 500, y: 20, w: 400, h: 900 } });
+    await at.open();
+    const seen = [];
+    for (const n of [1, 2, 3, 4]) {
+      await at.page.mouse.move(900, 6);
+      await at.page.locator(`#friend-chat-log [data-id="${n}"] [data-bubble]`).hover();
+      await until(() => at.page.evaluate((n) => !!document.querySelector(`#friend-chat-log [data-id="${n}"] [data-line-actions]`).style.top, n), `the buttons stand beside line ${n}`, 3000);
+      seen.push(
+        await at.page.evaluate((n) => {
+          const row = document.querySelector(`#friend-chat-log [data-id="${n}"]`);
+          const box = (what) => row.querySelector(what)?.getBoundingClientRect();
+          const words = row.querySelector('[data-bubble-words] > span');
+          const site = row.querySelector('[data-site-address]');
+          const [bar, bubble, room, name] = [box('[data-line-actions]'), box('[data-bubble]'), site?.getBoundingClientRect(), site?.lastElementChild.getBoundingClientRect()];
+          return { rows: words.getClientRects().length, over: bar.left < bubble.right && bubble.left < bar.right, short: site ? Math.ceil(name.width - room.width) : 0 };
+        }, n)
+      );
+    }
+    seen.forEach(({ rows, over, short }, i) => {
+      expect(rows === 1, `line ${i + 1}: the address is on ${rows} rows`);
+      expect(!over, `line ${i + 1}: the buttons lie on the bubble`);
+      expect(short <= 0, `line ${i + 1}: the card is ${short}px too narrow for the site`);
+    });
+    return at;
+  },
   'a click on back to latest far up as a wheel glides ends at the newest line': async (browser) => {
     const at = await open(browser);
     await at.open();
