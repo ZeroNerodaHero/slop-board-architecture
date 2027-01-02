@@ -96,6 +96,40 @@ pushes() {
   ' "$@"
 }
 
+builds() {
+  ruby -ryaml -e '
+    abort "no workflows" if ARGV.empty?
+    ARGV.each do |path|
+      doc = YAML.parse_file(path)
+      doc = doc.to_ruby if doc
+      jobs = doc["jobs"] if doc.is_a?(Hash)
+      abort "#{path}: no jobs" unless jobs.is_a?(Hash) && !jobs.empty?
+      jobs.each do |name, job|
+        (job["steps"] || []).each do |step|
+          called = step["name"] || "a step"
+          puts "bad #{File.basename(path)} #{name} #{called}: nothing stops it" if step["uses"].to_s.start_with?("docker/build-push-action@")
+          step["run"].to_s.gsub(/\\\n/, " ").lines.grep(/docker (?:buildx )?build |docker run .*cargo build/).each do |line|
+            next if line =~ /--cache-to|--push|push=true/
+            cargo = line.include?("cargo build")
+            limit = line[/\A\s*(?:if )?timeout -k \d+ (\d+|"\$\(\([^"]*\)\)") docker /, 1].to_s.scan(/\d+/).map(&:to_i).max.to_i
+            wrong = []
+            wrong << "nothing stops it" if limit.zero?
+            wrong << "stopped too early" if limit.between?(1, cargo ? 499 : 239)
+            wrong << "stopped too late" if limit > (cargo ? 600 : 300)
+            wrong << "the program outlives its limit" if cargo && !line.include?(" --init ")
+            puts "#{wrong.empty? ? "ok" : "bad"} #{File.basename(path)} #{name} #{called}: #{wrong.empty? ? "capped" : wrong.join(", ")}"
+          end
+        end
+      end
+    end
+  ' "$@"
+}
+
+build_fixture() {
+  cat > "$D/$1.yml"
+  builds "$D/$1.yml" 2>/dev/null || echo unreadable
+}
+
 checkouts() {
   ruby -ryaml -e '
     ARGV.each do |path|
@@ -282,7 +316,7 @@ jobs:
       - run: timeout -k 5 60 docker buildx build --push .
 YML
 )" "bad early.yml a stopped too early"
-is_eq "a build that uploads nothing needs no limit, the upload after it does" "$(push_fixture split <<'YML'
+is_eq "a build that uploads nothing is not counted as an upload, the upload after it is" "$(push_fixture split <<'YML'
 jobs:
   a:
     steps:
@@ -304,6 +338,65 @@ if out="$(pushes ${files[@]+"${files[@]}"} 2>&1)"; then
   done <<< "$out"
 else
   bad "$out"
+fi
+
+echo "the build check itself"
+is_eq "a build that nothing stops is caught, also when its upload has a limit" "$(build_fixture unstopped <<'YML'
+jobs:
+  a:
+    timeout-minutes: 20
+    steps:
+      - uses: docker/build-push-action@v6
+        timeout-minutes: 5
+      - name: images
+        run: |
+          docker buildx build --output "$image,push=false" . || exit 1
+          timeout -k 5 150 docker buildx build --output "$image,push=true" .
+      - name: compile
+        run: |
+          docker run --rm -v "$PWD:/src" \
+            rust cargo build --release
+YML
+)" "bad unstopped.yml a a step: nothing stops it
+bad unstopped.yml a images: nothing stops it
+bad unstopped.yml a compile: nothing stops it, the program outlives its limit"
+is_eq "a limit under the slowest honest build, or far over it, is caught" "$(build_fixture range <<'YML'
+jobs:
+  a:
+    steps:
+      - name: early
+        run: |
+          timeout -k 5 150 docker buildx build --output "$image,push=false" .
+          timeout -k 5 300 docker run --rm --init rust cargo build
+      - name: late
+        run: |
+          timeout -k 5 900 docker buildx build --output "$image,push=false" .
+          timeout -k 5 "$((900 - SECONDS))" docker run --rm --init rust cargo build
+YML
+)" "bad range.yml a early: stopped too early
+bad range.yml a early: stopped too early
+bad range.yml a late: stopped too late
+bad range.yml a late: stopped too late"
+is_eq "a build with a limit of its own passes" "$(build_fixture stopped <<'YML'
+jobs:
+  a:
+    steps:
+      - name: both
+        run: |
+          if timeout -k 5 300 docker buildx build \
+            --output "$image,push=false" .; then exit 0; fi
+          timeout -k 5 "$((600 - SECONDS))" docker run --rm --init rust cargo build
+YML
+)" "ok stopped.yml a both: capped
+ok stopped.yml a both: capped"
+
+echo "every build of a release"
+if out="$(builds "$ROOT/.github/workflows/images.yml" 2>&1)" && [ "$(grep -c . <<< "$out")" -ge 3 ]; then
+  while read -r verdict file job why; do
+    if [ "$verdict" = ok ]; then ok "$file: $job, $why"; else bad "$file: $job, $why"; fi
+  done <<< "$out"
+else
+  bad "fewer than 3 builds in images.yml: $out"
 fi
 
 echo "the checkout check itself"
@@ -402,10 +495,27 @@ else
   exec 8>&-
 fi
 
-echo "images.yml with an upload that does not work"
+echo "images.yml with a build or an upload that does not work"
 mkdir -p "$D/bin"
 cat > "$D/bin/docker" <<'SH2'
 #!/usr/bin/env bash
+if [ "$1" = pull ]; then
+  echo "$*" >> "$CALLS"
+  case "$3" in rust:*) ;; *) exit 0 ;; esac
+  tries="$(grep -c '^pull -q rust:' "$CALLS")"
+  case "$PULL" in
+    hang) exec "$REAL_SLEEP" 10 ;;
+    hang-once) [ "$tries" -gt 1 ] || exec "$REAL_SLEEP" 10 ;;
+  esac
+  exit 0
+fi
+if [ "$1" = run ]; then
+  echo "$*" >> "$CALLS"
+  [ "$BUILD" != hang ] || exec "$REAL_SLEEP" 10
+  mkdir -p target/release
+  echo built > "target/release/${!#}"
+  exit 0
+fi
 meta=""; cache=""; push=""; image=""; same=""; scope=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -420,6 +530,16 @@ done
 [ -z "$push" ] || echo "$same" > "$CALLS-push-$scope"
 [ -z "$image" ] || [ -n "$push" ] || { echo build >> "$CALLS"; echo "$same" > "$CALLS-build-$scope"; }
 [ -z "$image" ] || echo "$image" >> "$CALLS-image-$scope"
+if [ -n "$image" ] && [ -z "$push" ]; then
+  echo build >> "$CALLS-builds-$scope"
+  tries="$(wc -l < "$CALLS-builds-$scope" | tr -d ' ')"
+  case "${BUILD:-ok}" in
+    hang) exec "$REAL_SLEEP" 10 ;;
+    hang-once) [ "$tries" -gt 1 ] || exec "$REAL_SLEEP" 10 ;;
+    fail-once) [ "$tries" -gt 1 ] || exit 1 ;;
+    fail) exit 1 ;;
+  esac
+fi
 [ -z "$cache" ] || echo "$same" > "$CALLS-cache-$scope"
 case "$cache" in ""|"type=gha,scope=$scope,mode=max,"*) ;; *) echo "$cache" >> "$CALLS-cache-$scope" ;; esac
 [ -z "$cache" ] || [ -z "$meta" ] || echo "writes $meta" >> "$CALLS-cache-$scope"
@@ -444,49 +564,96 @@ if [ -n "$cache" ]; then
 fi
 [ -z "$meta" ] || echo '{"containerimage.digest":"sha256:1"}' > "$meta"
 SH2
-printf '#!/bin/sh\necho $(($2 + $3)) >> "$CALLS-seconds-$(printf "%%s" "$*" | sed "s/.*scope=\\([a-z-]*\\).*/\\1/")"\nshift 3\nexec "%s" -k 1 2 "$@"\n' "$(command -v timeout)" > "$D/bin/timeout"
+cat > "$D/bin/timeout" <<'SH2'
+#!/bin/sh
+case "$*" in
+  *" pull -q rust:"*) what=pull ;;
+  *push=true*) what=push ;;
+  *push=false*) what=build ;;
+  *--cache-to*) what=cache ;;
+  *) what=compile ;;
+esac
+scope="$(printf '%s' "$*" | sed -n 's/.*scope=\([a-z-]*\).*/-\1/p')"
+echo $(($2 + $3)) >> "$CALLS-seconds-$what$scope"
+shift 3
+exec "$REAL_TIMEOUT" -k 1 2 "$@"
+SH2
 printf '#!/bin/sh\necho "$1" >> "$CALLS-waits"\n' > "$D/bin/sleep"
 chmod +x "$D/bin"/*
 REAL_SLEEP="$(command -v sleep)"
-export REAL_SLEEP
+REAL_TIMEOUT="$(command -v timeout)"
+export REAL_SLEEP REAL_TIMEOUT
 ruby -ryaml -e '
   jobs = YAML.parse_file(ARGV[0]).to_ruby["jobs"]
-  run = ->(job, name) { jobs[job]["steps"].find { |s| s["name"] == name }&.fetch("run") || "exit 99" }
+  run = ->(job, name) { jobs[job]["steps"].find { |s| s["name"] == name }.to_h["run"] || "exit 99" }
   File.write("#{ARGV[1]}/rust.sh", run.("rust", "start images"))
   File.write("#{ARGV[1]}/pages.sh", run.("pages", "keep the pages cache"))
   File.write("#{ARGV[1]}/pages-push.sh", run.("pages", "push the pages"))
+  File.write("#{ARGV[1]}/pages-build.sh", run.("pages", "build the pages"))
+  File.write("#{ARGV[1]}/compile.sh", run.("rust", "compile"))
+  File.write("#{ARGV[1]}/warm.sh", run.("rust", "warm"))
   File.write("#{ARGV[1]}/digest-step", "#{jobs["pages"]["outputs"]["pages"]} #{jobs["pages"]["steps"].find { |s| s["id"] == "pages" }.to_h["name"]}")
   waits = jobs["rust"]["steps"].find { |s| s["id"] == "images" }["run"][/seq (\d+)\)/, 1]
   File.write("#{ARGV[1]}/room", "#{waits} #{jobs["rust"]["timeout-minutes"] * 60} #{jobs["pages"]["timeout-minutes"] * 60}\n")
   steps = jobs["pages"]["steps"]
   keep = steps.index { |s| s["name"] == "keep the pages cache" } || steps.size
   push = steps.index { |s| s["name"] == "push the pages" } || keep
+  make = steps.index { |s| s["name"] == "build the pages" } || steps.size
+  File.write("#{ARGV[1]}/pages-order", (make < push && push < keep).to_s)
+  works = jobs["rust"]["steps"].select { |s| ["warm", "compile", "start images", "images"].include?(s["name"]) } + [steps[make], steps[push]].compact
+  File.write("#{ARGV[1]}/step-keys", "#{works.size} #{works.flat_map(&:keys) & %w[timeout-minutes continue-on-error]}")
   token = steps.index { |s| s["uses"].to_s.start_with?("crazy-max/ghaction-github-runtime@") }
-  File.write("#{ARGV[1]}/pages-token", (!token.nil? && token < [push, keep].min).to_s)
-  tag = steps[keep].to_h.dig("env", "TAG").to_s
-  w = steps.find { |s| s["uses"].to_s.start_with?("docker/build-push-action@") }["with"]
-  env = (steps.find { |s| s["name"] == "push the pages" } || {})["env"].to_h
-  args = w["build-args"].sub(tag, "t")
-  labels = w["labels"].to_s.lines.map { |l| "--label #{l.strip} " }.join.sub(env["SOURCE"].to_s, "s").sub("${{ github.sha }}", "c")
-  line = ->(l) { " buildx build --platform #{w["platforms"]} --provenance=#{w["provenance"]} --file #{w["file"]} --build-arg #{args} #{l}--cache-from #{w["cache-from"]} #{w["context"]}\n" }
-  File.write("#{ARGV[1]}/pages-build", line.(""))
-  File.write("#{ARGV[1]}/pages-labelled", line.(labels))
-  File.write("#{ARGV[1]}/pages-image", "#{w["outputs"].sub(env["IMAGE"].to_s, "i")}\n")
+  File.write("#{ARGV[1]}/pages-token", (!token.nil? && token < [make, push, keep].min).to_s)
+  File.write("#{ARGV[1]}/pages-env", (!steps[make].to_h["env"].nil? && steps[make].to_h["env"] == steps[push].to_h["env"]).to_s)
 ' "$ROOT/.github/workflows/images.yml" "$D"
 
 images() {
-  local t="$D/run-$1-$2"
+  local t="$D/run-$1-$2${3:+-$3}"
   mkdir -p "$t"
   echo 0 > "$t/buildx.rc"
   : > "$t/buildx.log"
   (
     cd "$t"
-    export PATH="$D/bin:$PATH" RUNNER_TEMP="$t" CALLS="$t/calls" PUSH="$1" CACHE="$2"
+    export PATH="$D/bin:$PATH" RUNNER_TEMP="$t" CALLS="$t/calls" PUSH="$1" CACHE="$2" BUILD="${3:-ok}"
     export API=true VOICE=true TAG=t IMAGE=i SOURCE=s GITHUB_SHA=s
     bash "$D/rust.sh"
   )
   for _ in $(seq 200); do [ -e "$t/images.rc" ] && break; sleep 0.1; done
   echo "rc $(cat "$t/images.rc" 2>/dev/null || echo none), $(find "$t" -name '*.json' | wc -l | tr -d ' ') digests, $(grep -c push "$t/calls") pushes, $(grep -c cache "$t/calls") cache uploads"
+}
+pages_build() {
+  local t="$D/pages-build-$1" rc=0
+  mkdir -p "$t"
+  (
+    cd "$t"
+    export PATH="$D/bin:$PATH" RUNNER_TEMP="$t" CALLS="$t/calls" PUSH=ok CACHE=ok BUILD="$1"
+    export TAG=t IMAGE=i SOURCE=s GITHUB_SHA=c
+    bash -e "$D/pages-build.sh" > "$t/out" 2>&1
+  ) || rc=$?
+  echo "exit $rc, $(grep -c build "$t/calls" 2>/dev/null) builds, $(grep -c push "$t/calls" 2>/dev/null) pushes"
+}
+compile() {
+  local t="$D/compile-$1-$2" rc=0
+  mkdir -p "$t/home"
+  [ "$2" = 1 ] || echo done > "$t/pull.done"
+  (
+    cd "$t"
+    export PATH="$D/bin:$PATH" RUNNER_TEMP="$t" HOME="$t/home" CALLS="$t/calls" BUILD="$1" API=true VOICE=true
+    { echo "SECONDS=$2"; cat "$D/compile.sh"; } > "$t/compile.sh"
+    bash -e "$t/compile.sh" > "$t/out" 2>&1
+  ) || rc=$?
+  echo "$([ "$rc" = 0 ] && echo done || echo failed), $(grep -c '^run ' "$t/calls" 2>/dev/null) programs, $(find "$t/bin" -type f 2>/dev/null | wc -l | tr -d ' ') kept"
+}
+warm() {
+  local t="$D/warm-run-$1"
+  mkdir -p "$t"
+  (
+    cd "$t"
+    export PATH="$D/bin:$PATH" RUNNER_TEMP="$t" CALLS="$t/calls" PULL="$1"
+    bash -e "$D/warm.sh" > "$t/out" 2>&1
+  )
+  for _ in $(seq 200); do [ -e "$t/pull.done" ] && [ -e "$t/buildx.rc" ] && break; sleep 0.1; done
+  echo "$(cat "$t/pull.done" 2>/dev/null || echo "never ends"), $(grep -c '^pull -q rust:' "$t/calls") pulls"
 }
 pages_push() {
   local t="$D/pages-push-$1" rc=0
@@ -508,6 +675,16 @@ for cache in ok hang fail; do
   pages "$cache" > "$D/pages-$cache" &
 done
 for push in fail none hang hang-once fail-once; do images "$push" ok > "$D/images-$push-ok" & done
+for build in hang hang-once fail fail-once; do
+  images ok ok "$build" > "$D/images-build-$build" &
+done
+for build in ok hang hang-once fail fail-once; do pages_build "$build" > "$D/pages-build-$build.said" & done
+compile ok 0 > "$D/compile-ok" &
+compile hang 0 > "$D/compile-hang" &
+compile ok 590 > "$D/compile-late" &
+compile ok 600 > "$D/compile-over" &
+compile ok 1 > "$D/compile-early" &
+for pull in ok hang hang-once; do warm "$pull" > "$D/warm-$pull" & done
 for push in ok fail none hang hang-once fail-once; do pages_push "$push" > "$D/pages-push-$push.said" & done
 wait
 is_eq "the images are pushed, then their caches are kept" "$(cat "$D/images-ok-ok")" "rc 0, 3 digests, 3 pushes, 3 cache uploads"
@@ -525,32 +702,61 @@ is_eq "nor is one of the pages" "$(cat "$D/pages-push-none.said")" "exit 1, 3 pu
 is_eq "a digest that a stopped try left behind is not used" "$(cat "$D"/run-hang-once-ok/*.json | sort | uniq -c | tr -s ' ')" ' 3 {"containerimage.digest":"sha256:1"}'
 for name in api:api-image slots-runner:runner-image voice:voice-image; do
   scope="${name#*:}"
-  is_eq "the $scope is built once with no limit, then uploaded as the very same build" "$(cat "$D/run-hang-once-ok/calls-build-$scope" 2>&1)" "$(cat "$D/run-hang-once-ok/calls-push-$scope" 2>/dev/null || echo "no push")"
+  is_eq "the $scope is built first, then uploaded as the very same build" "$(cat "$D/run-hang-once-ok/calls-build-$scope" 2>&1)" "$(cat "$D/run-hang-once-ok/calls-push-$scope" 2>/dev/null || echo "no push")"
   is_eq "every try of the $scope names the same image" "$(sort -u "$D/run-hang-once-ok/calls-image-$scope")" "type=image,name=i-${name%:*},push-by-digest=true,name-canonical=true"
 done
 is_eq "each image is built once, however often its upload is tried" "$(grep -c build "$D/run-hang-ok/calls")" 3
+is_eq "a build that hangs is stopped and tried again, and the images go out" "$(cat "$D/images-build-hang-once")" "rc 0, 3 digests, 3 pushes, 3 cache uploads"
+is_eq "a build that fails is tried again" "$(cat "$D/images-build-fail-once")" "rc 0, 3 digests, 3 pushes, 3 cache uploads"
+is_eq "a build that hangs every time fails the run, with nothing uploaded" "$(cat "$D/images-build-hang")" "rc 1, 0 digests, 0 pushes, 0 cache uploads"
+is_eq "a build that fails every time does too" "$(cat "$D/images-build-fail")" "rc 1, 0 digests, 0 pushes, 0 cache uploads"
+is_eq "each image gets two tries, and no more" "$(grep -c build "$D/run-ok-ok-hang-once/calls") $(grep -c build "$D/run-ok-ok-hang/calls") $(grep -c build "$D/run-ok-ok-fail/calls")" "6 6 6"
+is_eq "the log says which build did not finish" "$(grep -c "build did not finish" "$D/run-ok-ok-hang-once/api.log")" 1
+is_eq "the pages are built once when nothing is wrong" "$(cat "$D/pages-build-ok.said")" "exit 0, 1 builds, 0 pushes"
+is_eq "a pages build that hangs is stopped and tried again" "$(cat "$D/pages-build-hang-once.said")" "exit 0, 2 builds, 0 pushes"
+is_eq "a pages build that fails is tried again" "$(cat "$D/pages-build-fail-once.said")" "exit 0, 2 builds, 0 pushes"
+is_eq "a pages build that hangs every time fails after 2 tries" "$(cat "$D/pages-build-hang.said")" "exit 1, 2 builds, 0 pushes"
+is_eq "a pages build that fails every time does too" "$(cat "$D/pages-build-fail.said")" "exit 1, 2 builds, 0 pushes"
+is_eq "the rust image is fetched once when nothing is wrong" "$(cat "$D/warm-ok")" "done, 1 pulls"
+is_eq "a slow rust image is stopped and fetched again" "$(cat "$D/warm-hang-once")" "done, 2 pulls"
+is_eq "a rust image that never comes does not keep the compile waiting" "$(cat "$D/warm-hang")" "done, 2 pulls"
+is_eq "the compile gives the rust image time for both tries, then goes on by itself" "$(cat "$D/compile-early"), $([ "$(total "$D/compile-ok-1/calls-waits")" -ge "$(($(total "$D/warm-run-hang/calls-seconds-pull") + 2))" ] && echo "long enough" || echo "too short")" "done, 2 programs, 2 kept, long enough"
+is_eq "no step that builds has a second limit that cuts it short, or may fail unseen" "$(cat "$D/step-keys")" "6 []"
+is_eq "the pages are built, then uploaded, then their cache is kept" "$(cat "$D/pages-order")" true
+is_eq "both programs are compiled" "$(cat "$D/compile-ok")" "done, 2 programs, 2 kept"
+is_eq "a compile that hangs is stopped and fails the step" "$(cat "$D/compile-hang")" "failed, 1 programs, 0 kept"
+late="$(head -1 "$D/compile-ok-590/calls-seconds-compile" 2>/dev/null || echo 0)"
+is_eq "a program gets what is left of the 600 s" "$([ "$late" -ge 10 ] && [ "$late" -le 15 ] && echo yes || echo "no, $late s")" yes
+is_eq "with nothing left it gets a second, never no limit" "$(head -1 "$D/compile-ok-600/calls-seconds-compile" 2>/dev/null || echo none)" 6
 is_eq "the pages are uploaded and their digest is handed on" "$(cat "$D/pages-push-ok.said")" "exit 0, 1 pushes, digest=sha256:1"
 is_eq "a pages upload that hangs is stopped and tried again" "$(cat "$D/pages-push-hang-once.said")" "exit 0, 2 pushes, digest=sha256:1"
 is_eq "a pages upload that fails is tried again" "$(cat "$D/pages-push-fail-once.said")" "exit 0, 2 pushes, digest=sha256:1"
 is_eq "a pages upload that hangs every time fails after 3 tries, with no digest" "$(cat "$D/pages-push-hang.said")" "exit 1, 3 pushes, "
 is_eq "a pages upload that fails every time does too" "$(cat "$D/pages-push-fail.said")" "exit 1, 3 pushes, "
 is_eq "the release reads the digest of the step that uploads" "$(cat "$D/digest-step")" '${{ steps.pages.outputs.digest }} push the pages'
-is_eq "the pages upload is the very build that was built with no limit" "$(cat "$D/pages-push-ok/calls-push-pages" 2>&1)" "$(cat "$D/pages-labelled")"
-is_eq "and goes to the same image" "$(cat "$D/pages-push-ok/calls-image-pages" 2>&1),push=false" "$(cat "$D/pages-image")"
+is_eq "the pages upload is the very build that was made before it" "$(cat "$D/pages-push-ok/calls-push-pages" 2>&1)" "$(cat "$D/pages-build-ok/calls-build-pages" 2>/dev/null || echo "no build")"
+is_eq "and goes to the same image" "$(cat "$D/pages-push-ok/calls-image-pages" 2>&1)" "$(cat "$D/pages-build-ok/calls-image-pages" 2>/dev/null || echo "no build")"
+is_eq "both are told the same names" "$(cat "$D/pages-env")" true
 
 read -r room rust_job pages_job < "$D/room"
-builder=240 cold=100 before=430
-tries="$(total "$D/run-hang-ok/calls-seconds-api-image")"
-pauses=$(($(total "$D/run-hang-ok/calls-waits") / 3))
-cache="$(tail -1 "$D/run-ok-hang/calls-seconds-api-image" 2>/dev/null || echo 0)"
-all=$((builder + cold + tries + pauses + cache))
-if [ "$tries" -ge 375 ] && [ "$all" -le "$room" ]; then ok "all the tries fit in the wait for the images ($all of $room s)"; else bad "the tries take $tries s and with the rest $all of $room s"; fi
+builder=240 before=430 beside=90
+built="$(total "$D/run-ok-ok-hang/calls-seconds-build-api-image")"
+built=$((built + $(total "$D/run-ok-ok-hang/calls-waits") / 3))
+tries="$(total "$D/run-hang-ok/calls-seconds-push-api-image")"
+tries=$((tries + $(total "$D/run-hang-ok/calls-waits") / 3))
+cache="$(total "$D/run-ok-hang/calls-seconds-cache-api-image")"
+compile="$(total "$D/compile-hang-0/calls-seconds-compile")"
+all=$((builder + built + tries + cache))
+if [ "$built" -ge 480 ] && [ "$tries" -ge 375 ] && [ "$all" -le "$room" ]; then ok "all the tries fit in the wait for the images ($all of $room s)"; else bad "the builds take $built s, the uploads $tries s and with the rest $all of $room s"; fi
 if [ $((before + room)) -le "$rust_job" ]; then ok "the wait for the images fits in its job"; else bad "$before s before the wait and the $room s of it are more than $rust_job s"; fi
-tries="$(total "$D/pages-push-hang/calls-seconds-pages")"
-all=$((before + cold + tries + $(total "$D/pages-push-hang/calls-waits") + cache))
-if [ "$tries" -ge 375 ] && [ "$all" -le "$pages_job" ]; then ok "all the tries fit in the pages job ($all of $pages_job s)"; else bad "the pages tries take $tries s and with the rest $all of $pages_job s"; fi
-is_eq "the pages upload repeats the build that was pushed" "$(cat "$D/calls-pages-ok-cache-pages" 2>&1)" "$(cat "$D/pages-build")"
-is_eq "both pages uploads are given the cache token first" "$(cat "$D/pages-token")" "true"
+all=$((beside + compile + built + tries + cache))
+if [ "$compile" -ge 500 ] && [ "$all" -le "$rust_job" ]; then ok "the longest compile and all the tries fit in the job ($all of $rust_job s)"; else bad "the compile may take $compile s and with the rest $all of $rust_job s"; fi
+built=$(($(total "$D/pages-build-hang/calls-seconds-build-pages") + $(total "$D/pages-build-hang/calls-waits")))
+tries=$(($(total "$D/pages-push-hang/calls-seconds-push-pages") + $(total "$D/pages-push-hang/calls-waits")))
+all=$((before + built + tries + cache))
+if [ "$built" -ge 480 ] && [ "$tries" -ge 375 ] && [ "$all" -le "$pages_job" ]; then ok "all the tries fit in the pages job ($all of $pages_job s)"; else bad "the pages builds take $built s, the uploads $tries s and with the rest $all of $pages_job s"; fi
+is_eq "the pages cache repeats the build that was pushed, without its labels" "$(cat "$D/calls-pages-ok-cache-pages" 2>&1)" "$(sed -E 's/ --label [^ ]+//g' "$D/pages-push-ok/calls-push-pages" 2>/dev/null || echo "no push")"
+is_eq "the pages build and both uploads are given the cache token first" "$(cat "$D/pages-token")" "true"
 is_eq "the pages cache is kept" "$(cat "$D/pages-ok" "$D/calls-pages-ok" 2>/dev/null)" "exit 0
 cache"
 is_eq "a pages cache that hangs is stopped and the step passes" "$(cat "$D/pages-hang")" "exit 0"
