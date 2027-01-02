@@ -37,8 +37,11 @@ rows stay as wide as before there. it is a real element because a `::before` doe
 was tried and gives wrong widths in WebKit once the bar comes. phones hide their bars and do not use the rule.
 
 the list of tabs on the left is always 13rem wide with a line of 1px, so its rows have that width themselves and keep it
-when the bar comes. the bar then lies over the last 6px of their 8px padding, and no room is kept for it.
-`test/manage-bar.js` measures it.
+when the bar comes. the bar then lies over the last 6px of their padding, and no room is kept for it. the padding is
+0.5rem: 8px at text size 100, 6.4px at 80 and 10px at 125. a bar wider than the padding would cover the tabs, so the rows
+give up what is over it and no more: their width is at most what the real bar leaves plus the padding. a 15px bar takes
+7px at text size 100. the thin line above delete group, in soft and block, ends where the bar begins while the bar stands.
+`test/manage-bar.js` measures the rows.
 
 ## `frontend/src/shared-components/AuthDialog.tsx`
 

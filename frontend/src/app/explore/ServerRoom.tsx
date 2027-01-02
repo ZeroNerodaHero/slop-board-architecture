@@ -2240,7 +2240,7 @@ const PHONE_FIRST: ReadonlySet<ManageTab> = new Set(['about', 'channels', 'roles
 
 const RAIL_GROUP = 'px-3 pb-1 pt-4 text-xs font-semibold text-textTertiary first:pt-0';
 
-const RAIL_ROW = 'w-[calc(13rem-1px)]';
+const RAIL_ROW = 'w-[min(calc(13rem-1px),calc(100%+0.5rem))]';
 
 const RAIL_TAB = cn(
   'flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left font-semibold leading-tight transition-colors duration-150',

@@ -5,6 +5,7 @@ const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
 const PRINT = process.env.PRINT === '1';
+const OPEN = { chromium: { ignoreDefaultArgs: ['--hide-scrollbars'] } };
 const WIDTHS = [768, 1280];
 const HIGH = 1000;
 const LOW = [700, 560, 420];
@@ -40,14 +41,15 @@ function garden() {
   return at;
 }
 
-async function open(browser, width, shape) {
+async function open(browser, width, { shape, size } = {}) {
   const at = garden();
   const context = await browser.newContext({ viewport: { width, height: HIGH }, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  await context.addInitScript((shape) => {
+  await context.addInitScript(({ shape, size }) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     if (shape) localStorage.setItem('settings.shape', JSON.stringify(shape));
-  }, shape);
+    if (size) localStorage.setItem('settings.textSize', JSON.stringify(size));
+  }, { shape, size });
   await context.routeWebSocket(/.*/, (socket) => {
     at.sockets.add(socket);
     socket.onMessage((raw) => {
@@ -172,43 +174,72 @@ CASES['channels, #music open with a line'] = async (it, width) => {
   await holds(it, 'channels, #music open with a line', width);
 };
 
+const LIST = ':has(> #manage-tabs)';
 const list = (page) =>
   page.evaluate(async () => {
     for (let i = 0; i < 3; i++) await new Promise((next) => requestAnimationFrame(next));
     const tabs = document.querySelector('#manage-tabs');
     const pane = tabs.parentElement;
+    const wide = pane.offsetWidth - pane.clientWidth;
+    const end = pane.getBoundingClientRect().right - wide;
     const parts = [...pane.querySelectorAll('*')].map((el) => [el, el.getBoundingClientRect()]);
     return {
       bar: pane.scrollHeight > pane.clientHeight,
-      wide: pane.offsetWidth - pane.clientWidth,
+      wide,
+      tabs: tabs.querySelectorAll('[role="tab"]').length,
+      beside: parseFloat(getComputedStyle(tabs).paddingRight),
+      down: pane.scrollTop,
       aside: pane.scrollLeft,
-      cut: Math.max(0, ...[...pane.querySelectorAll('button')].map((el) => el.getBoundingClientRect().right - pane.getBoundingClientRect().left - pane.clientWidth)),
+      cut: Math.max(0, ...[...pane.querySelectorAll('button')].map((el) => el.getBoundingClientRect().right - end)),
       parts: parts.map(([el, box], i) => [`${el.id || el.tagName.toLowerCase()} ${i}`, box.left, box.right])
     };
   });
-for (const shape of ['bubble', 'soft', 'block']) {
-  CASES[`the list of tabs, ${shape}`] = async ({ page, engine }, width) => {
-    const high = await list(page);
-    expect(!high.bar, `the list has a bar at ${HIGH} high`);
+const LISTS = {
+  'the list of tabs, bubble': { shape: 'bubble' },
+  'the list of tabs, soft': { shape: 'soft' },
+  'the list of tabs, block': { shape: 'block' },
+  'the list of tabs, text size 80': { size: 80 },
+  'the list of tabs, text size 125': { size: 125 },
+  'the list of tabs, scrolled down before the window gets low': { scrolled: true },
+  'the list of tabs, a bar of 15 px': { bar: 15 },
+  'the list of tabs, a bar of 15 px at text size 80': { bar: 15, size: 80 }
+};
+for (const [name, { size = 100, scrolled, bar = 6 }] of Object.entries(LISTS)) {
+  CASES[name] = async ({ page, engine }, width) => {
+    if (bar !== 6) await page.addStyleTag({ content: `${LIST}::-webkit-scrollbar { width: ${bar}px; }` });
+    const none = await page.addStyleTag({ content: `${LIST} { overflow: hidden !important; }` });
+    const free = await list(page);
+    await none.evaluate((style) => style.remove());
+    expect(free.wide === 0, `the list has a bar of ${free.wide} px when it cannot scroll`);
+    expect(free.tabs === TABS.length, `the list has ${free.tabs} tabs`);
     const faults = [];
     const compare = (now, what) => {
-      const [by, which] = moved(high, now);
-      if (PRINT) console.log(`| ${engine} | the list of tabs, ${shape} | ${width} | ${what} | bar ${now.bar ? 'yes' : 'no'}, ${now.wide} px | ${by} px |`);
-      if (by > STILL_PX) faults.push(`${what}: ${which}`);
-      if (now.cut > 0) faults.push(`${what}: the bar covers ${now.cut} px of a tab`);
+      const [by, which] = moved(free, now);
+      const given = Math.max(0, now.wide - now.beside);
+      if (PRINT) console.log(`| ${engine} | ${name} | ${width} | ${what} | bar ${now.bar ? 'yes' : 'no'}, ${now.wide} px | moved ${by.toFixed(2)} px | covered ${now.cut.toFixed(2)} px | down ${now.down} px |`);
+      if (by > given + STILL_PX) faults.push(`${what}: ${which}`);
+      if (now.cut > STILL_PX) faults.push(`${what}: the bar covers ${now.cut} px of a tab`);
       if (now.aside !== 0) faults.push(`${what}: the list went ${now.aside} px aside`);
     };
-    for (const height of LOW) {
+    const high = await list(page);
+    expect(high.bar === size > 100, `the list has ${high.bar ? 'a' : 'no'} bar at ${HIGH} high`);
+    compare(high, `${HIGH} high`);
+    for (const height of scrolled ? LOW.slice(1) : LOW) {
       await page.setViewportSize({ width, height });
       const low = await list(page);
       if (height === LOW.at(-1)) expect(low.bar, `the list has no bar at ${height} high`);
+      if (low.bar) expect(low.wide === bar, `the bar is ${low.wide} px wide`);
+      if (scrolled) expect(low.down > 0 || height !== LOW.at(-1), 'the list is not scrolled down');
       compare(low, `${height} high`);
+      if (scrolled) await page.locator(LIST).evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
     }
-    await page.locator('#manage-tab-about').focus();
-    await page.keyboard.press('End');
-    await page.keyboard.press('Tab');
-    await page.locator('#room-delete-ask').focus();
-    compare(await list(page), 'the last button has the focus');
+    if (!scrolled) {
+      await page.locator('#manage-tab-about').focus();
+      await page.keyboard.press('End');
+      await page.keyboard.press('Tab');
+      await page.locator('#room-delete-ask').focus();
+      compare(await list(page), 'the last button has the focus');
+    }
     await page.setViewportSize({ width, height: HIGH });
     compare(await list(page), `back to ${HIGH} high`);
     expect(faults.length === 0, faults.join('; '));
@@ -218,7 +249,7 @@ for (const shape of ['bubble', 'soft', 'block']) {
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
-    const browser = await playwright[engine].launch();
+    const browser = await playwright[engine].launch(OPEN[engine]);
     try {
       const jobs = Object.entries(CASES)
         .filter(([name]) => ONLY.test(name))
@@ -230,7 +261,7 @@ for (const shape of ['bubble', 'soft', 'block']) {
             const [name, width, run] = job;
             let it;
             try {
-              it = { ...(await open(browser, width, /^the list of tabs, (.*)/.exec(name)?.[1])), engine };
+              it = { ...(await open(browser, width, LISTS[name])), engine };
               await run(it, width);
               console.log(`PASS  ${engine}-${width}: ${name}`);
             } catch (e) {
