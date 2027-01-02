@@ -485,8 +485,16 @@ function withoutEnded({ over = [], ...now }: Told): Told {
   return over.reduce(withoutOver, now);
 }
 
+function withoutArrived(now: Told, over: Unsaved): Told {
+  const { up } = now;
+  const left = up?.unsaved && lessOver(up.unsaved.owners ?? [up.unsaved], over).reduce<Unsaved | null>(joined, null);
+  if (up?.unsaved && !left) return noticeClosed({ ...now, over: [...(now.over ?? []), over] }, 'unsaved', true);
+  return { ...withoutOver(now, over), ...(up && left && { up: { ...up, unsaved: left } }) };
+}
+
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
   const later = now.later && lessOver(now.later, over);
+  if (phone && over.hasLanded) return withoutArrived({ ...now, ...(later && { later }) }, over);
   if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return { ...now, ...(later && { later }), over: [...(now.over ?? []), over] };
   return withoutOver(now, over);
 }
