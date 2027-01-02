@@ -367,6 +367,8 @@ onAccountLeft(() => {
   store.set(passwordBusyAtom, false);
 });
 
+export const visitNow = (): number => accountsLeft;
+
 export function sameAccount(): () => boolean {
   const left = accountsLeft;
   return () => accountsLeft === left;

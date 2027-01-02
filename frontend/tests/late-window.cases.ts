@@ -26305,6 +26305,65 @@ test('channel window: the end of a save is told for the account that pressed it,
   assert.deepEqual([rolePuts(), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles ["blue"]'], '', []])
 })
 
+const SAME_IN: [string, () => unknown, () => unknown][] = [
+  ['who sees it', () => press('channel-role-red'), () => press('channel-role-blue')],
+  ['cooldown', () => press('channel-cooldown-30'), () => press('channel-cooldown-60')],
+  ['name', () => type('channel-name', 'news'), () => type('channel-name', 'more')]
+]
+const inAgain = async (first: () => unknown, then: () => unknown) => {
+  await openOne()
+  slow = /^PUT /
+  await first()
+  await saveKey()
+  const older = waits.splice(0)
+  assert.equal(older.length, 1)
+  await shut()
+  void auth.logoutAll()
+  await pass(100)
+  await become('ann')
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  await then()
+  await saveKey()
+  return older[0]!
+}
+for (const [field, first, then] of SAME_IN) {
+  for (const [end, answer] of [['is refused', () => says(403, { error: 'not allowed' })], ['breaks', noLink]] as const)
+    for (const when of ['before', 'after'])
+      test(`channel window, ${field}: a save from before a log out that ${end} ${when} the new one is stored is told to nobody once the same account is in again`, async () => {
+        const older = await inAgain(first, then)
+        const ends = async () => {
+          lost = [/^PUT /, answer]
+          older.go()
+          await pass(1_000)
+          lost = null
+        }
+        if (when === 'before') await ends()
+        assert.deepEqual([waits.length, inWindow(), stage.shown], [1, '', []])
+        await letAllGo()
+        if (when === 'after') await ends()
+        await pass(20_000)
+        assert.deepEqual([inWindow(), stage.shown], ['', []])
+        await shut()
+        await pass(1_000)
+        assert.deepEqual(stage.shown, [])
+      })
+
+  test(`channel window, ${field}: a new save that is refused is told once beside one from before a log out of the same account`, async () => {
+    const older = await inAgain(first, then)
+    lost = [/^PUT /, () => says(403, { error: 'not done' })]
+    older.go()
+    await pass(1_000)
+    lost = [/^PUT /, () => says(403, { error: 'not allowed' })]
+    await letAllGo()
+    lost = null
+    assert.match(inWindow(), /^channel \w+ not saved: not allowed$/)
+    assert.deepEqual(stage.shown, [])
+  })
+}
+
 test('channel window: a lost save keeps the words of its error for the visit', async () => {
   await openOne()
   await press('channel-role-red')

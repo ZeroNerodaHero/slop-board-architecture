@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { type GroupRoom, leftUnwritten, refusedForSure, type SaveTurn } from '@/infra/api';
-import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
+import { meAtom, sameAccount, visitNow } from '@/infra/atoms/auth-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { lastHeld, type Turn } from '@/infra/in-turn';
 import { type RoomField, seenOf } from '@/infra/room-changes';
@@ -21,7 +21,7 @@ export function useBox<T>(first: T): [T, { readonly current: T }, (next: Edit<T>
   return [value, box, put];
 }
 
-export const turnKey = (server: string, what: string): string => JSON.stringify([store.get(meAtom), server, what]);
+export const turnKey = (server: string, what: string): string => JSON.stringify([store.get(meAtom), visitNow(), server, what]);
 
 export function roomFollowed(server: string): GroupRoom | null {
   const now = store.get(roomAtom);

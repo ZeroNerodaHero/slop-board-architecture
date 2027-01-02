@@ -174,7 +174,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     for (const key of Object.keys(part)) mine.presses[key] = pressed;
     setSettings({ ...mine.kept, ...mine.waiting });
     running.add(mine);
-    void inTurn(turnKey(server, 'filter'), (_, turn) => send(mine, turn), false, { by: mine, pressed });
+    void inTurn(JSON.stringify([mine.me, mine.server, 'filter']), (_, turn) => send(mine, turn), false, { by: mine, pressed });
   }
 
   const term = draft.trim();
