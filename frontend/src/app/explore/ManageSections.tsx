@@ -2758,6 +2758,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const home = homeChannel(channels);
   const [draft, openNow, setDraft] = useBox<ChannelDraft | null>(null);
   const inName = useRef<number | null>(null);
+  const savedByKeys = useRef(new Set<number>());
   const inFields = useRef<number | null>(null);
   const [heldBox, setHeldBox] = useState<{ opening: number; name: string } | null>(null);
   const shownName = heldBox && heldBox.opening === draft?.opening ? heldBox.name : undefined;
@@ -2919,7 +2920,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const name = isStored || keepsName || draft.onItsWay?.name ? draft.name : draftItem.name;
     if (name !== draft.name && inName.current === draft.opening && shownName === undefined) setHeldBox({ opening: draft.opening, name: draft.name });
     const nameShown = isStored || (name === draftItem.name && inName.current !== draft.opening) ? undefined : (draft.nameShown ?? (draft.typed && !keepsName ? draft.name : draft.from));
-    const isSettled = untouchedChannel(draft) && !draft.staysOn && !draft.isRefused && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening;
+    const staysForOwn = savedByKeys.current.has(draft.opening) && isOwnWord(nameAt(room, draft), 'name', draftItem.name);
+    const isSettled = !staysForOwn && untouchedChannel(draft) && !draft.staysOn && !draft.isRefused && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening;
     const isWaiting = draft.onItsWay?.seers !== undefined || draft.onItsWay?.cooldown !== undefined;
     setDraft(isStored ? { ...held, from: draftItem.name, nameShown } : isSettled && !isWaiting ? null : { ...held, from: draftItem.name, name, typed: keepsName, nameShown, closesAfter: isSettled });
   } else if (draft?.closesAfter && !draft.onItsWay) {
@@ -3158,6 +3160,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isUntouched = toldOver.current.has(open.opening) && !wantedOf.current.has(open.opening) && (!open.picked?.seers || (isPutBack(open, draftItem) && open.tried.seers.length === 0)) && (!open.picked?.cooldown || (open.tappedWait === true && open.tried.cooldown.length === 0)) && untouchedChannel(open) && !isMore && seersOwed(open, room, draftItem) === null;
     if (!stay && isUntouched && allHeld(lineOf(open)).length === 0) return closeForm(open, () => null);
     if (open.isRefused) setDraft((now) => now && { ...now, isRefused: undefined });
+    if (stay) savedByKeys.current.add(open.opening);
     clickedAt.current = timeNow();
     asked.current = null;
     const isAside = isResting(open) ? isMore : stillAsks(open) && (seersOwed(open, room, draftItem) === null || (lastPress?.aside === true && sameOpening(lastPress, open)));
