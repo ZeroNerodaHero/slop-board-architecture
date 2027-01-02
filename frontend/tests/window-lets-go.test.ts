@@ -202,7 +202,7 @@ test('turn off shield: a late answer closes nothing and a late failure is handed
 test('keepers: a late yes leaves the reopened window up, and a late no is said', async () => {
   const room = { name: 'one', owner: true, members: 1, roster: [], shield: { id: 'x', epoch: 1, rotate_since: null, keeper: true, keepers: [], pending_count: 0 } };
   store.set(roomAtom, room as never);
-  await open(createElement(GroupShieldSection, { server: 'one', room: room as never }));
+  await open(createElement(GroupShieldSection, { server: 'one', room: room as never, run: async (work) => void (await work?.()) }));
   const reopen = async () => {
     const editor = stageNode('group-keepers-edit');
     (editor.props.onClick as () => void)();
