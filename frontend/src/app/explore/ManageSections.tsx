@@ -3827,7 +3827,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const { owed, at, owing, askedBy, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item, storedNow);
     const refused = refusedOf(asked);
     const mayUndo = (one: ChannelDraft, i: number) => !sameOpening(one, open) && isSeersPick(one) && one.roles.length > 0 && (pressed[i]?.n ?? 0) > (storedNow?.seers?.n ?? -1);
-    if (broke?.field === 'seers' && orders && owed.seers === undefined && askedBy === null && !refused.has('seers') && isSeersPick(open) && seersPicked(open) === 'everyone' && before.some(mayUndo)) {
+    if ((!broke || broke.field === 'seers') && orders && owed.seers === undefined && askedBy === null && !refused.has('seers') && isSeersPick(open) && seersPicked(open) === 'everyone' && before.some(mayUndo)) {
       owed.seers = seersAsked(open, live, item);
       at.seers = before.length;
       owing.seers.push(before.length);
