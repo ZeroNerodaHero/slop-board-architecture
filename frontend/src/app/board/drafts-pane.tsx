@@ -128,6 +128,7 @@ function DraftPreview({ draft }: { draft: SavedDraft | null }) {
                     )}
                     <figcaption className="absolute bottom-0 left-0 flex max-w-full gap-2 bg-background/85 px-2 py-0.5 font-code text-[11px] text-textSecondary">
                       <span className="truncate">{item.name}</span>
+                      {item.nsfw && item.id && <span className="shrink-0">nsfw</span>}
                       {!item.id && <span className="shrink-0 text-decrease">re-add</span>}
                     </figcaption>
                   </figure>

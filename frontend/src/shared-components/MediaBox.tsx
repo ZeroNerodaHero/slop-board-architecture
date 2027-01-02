@@ -2,6 +2,7 @@ import { RiFileDamageLine } from '@remixicon/react';
 import { type CSSProperties, type ImgHTMLAttributes, type ReactNode, type RefObject, useRef, useState } from 'react';
 
 import { sameAccount } from '@/infra/atoms/auth-atoms';
+import { useCovered } from '@/infra/covered-pictures';
 import { usePictureBack } from '@/infra/lost-pictures';
 import { keepLoaded, wasLoaded } from '@/infra/media-cache';
 import { type BoxShape, boxStyle, type PictureSize } from '@/infra/picture-size';
@@ -9,6 +10,7 @@ import { useRemoved } from '@/infra/removed-pictures';
 import { useBox, useSmallCopy } from '@/infra/small-copy';
 import type { Shape } from '@/infra/thumb';
 import { useMediaPending } from '@/shared-components/media-context';
+import { NsfwCover } from '@/shared-components/NsfwCover';
 import { RemovedTile } from '@/shared-components/RemovedTile';
 import { cn } from '@/utils/cn';
 
@@ -23,7 +25,7 @@ function seenOf(src: string | null): Seen {
 export const SKELETON = 'bg-backgroundTertiary';
 
 export function MediaBox({
-  src,
+  src: whole,
   size,
   max,
   fallback,
@@ -62,7 +64,8 @@ export function MediaBox({
   children?: ReactNode;
 }) {
   const pending = useMediaPending();
-  const removed = useRemoved(src);
+  const removed = useRemoved(whole);
+  const { cover, src } = useCovered(whole);
   const frame = useRef<HTMLSpanElement>(null);
   const measured = useBox(frame, box === 'own');
   const copy = useSmallCopy(pending || removed ? null : src, box === 'own' ? measured : box, shape, true);
@@ -75,12 +78,17 @@ export function MediaBox({
   return (
     <span
       ref={frame}
-      data-media-box={removed ? 'removed' : shown ? phase : 'pending'}
-      className={cn('relative block overflow-hidden', phase !== 'ok' && SKELETON, className)}
+      data-media-box={removed ? 'removed' : cover !== null ? 'covered' : shown ? phase : 'pending'}
+      className={cn('relative block overflow-hidden', phase !== 'ok' && cover === null && SKELETON, className)}
       style={{ ...boxStyle({ size, max, fallback, wide }), ...style }}
     >
       {removed && <RemovedTile className="absolute inset-0" />}
-      {phase === 'loading' && !removed && <span aria-hidden className={cn('absolute inset-0 rounded-[inherit] motion-safe:animate-pulse', SKELETON)} />}
+      {cover !== null && !removed && (
+        <span className="absolute inset-0">
+          <NsfwCover cover={cover} />
+        </span>
+      )}
+      {phase === 'loading' && !removed && cover === null && <span aria-hidden className={cn('absolute inset-0 rounded-[inherit] motion-safe:animate-pulse', SKELETON)} />}
       {phase === 'bad' ? (
         <span data-media-broken="" className="absolute inset-0 flex items-center justify-center text-textTertiary">
           <RiFileDamageLine aria-hidden size={iconSize} />

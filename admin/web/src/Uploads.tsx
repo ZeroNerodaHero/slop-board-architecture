@@ -1,9 +1,10 @@
 import { type RemixiconComponentType, RiArrowRightLine, RiDeleteBinLine, RiFilePdf2Line, RiFileTextLine, RiImageLine, RiPlayFill, RiVideoLine, RiVolumeUpLine } from '@remixicon/react';
 import { type ReactNode, useState } from 'react';
 
+import { NsfwCover } from '@/shared-components/NsfwCover';
 import { RemovedTile } from '@/shared-components/RemovedTile';
 
-import { boardImageUrl, boardThumbUrl, type BoardUpload, listUploads, takeDownUpload } from './api';
+import { boardImageUrl, boardThumbUrl, type BoardUpload, coveredLabel, listUploads, takeDownUpload } from './api';
 import { size } from './audit-words';
 import { byId, IconAction, More, useAsk, usePaged, When } from './board-kit';
 import { linkClick, postPath } from './nav';
@@ -53,7 +54,7 @@ function Kind({ u }: { u: BoardUpload }) {
 
 function Picture({ u, id }: { u: BoardUpload; id: string }) {
   const [tries, setTries] = useState(0);
-  const src = [boardThumbUrl(id), boardImageUrl(id)][tries];
+  const src = (u.cover ? [boardImageUrl(id)] : [boardThumbUrl(id), boardImageUrl(id)])[tries];
   if (!src) return <Kind u={u} />;
   return (
     <>
@@ -73,6 +74,8 @@ function Picture({ u, id }: { u: BoardUpload; id: string }) {
 function Card({ u, removed, onTakeDown }: { u: BoardUpload; removed: boolean; onTakeDown: () => void }) {
   const place = placeOf(u);
   const picture = u.kind === 'image' ? u.id : u.kind === 'video' ? u.poster : null;
+  const [covered, setCovered] = useState(true);
+  const cover = covered && !removed && place && u.cover;
   const face = removed ? (
     <RemovedTile word="taken down" red className="absolute inset-0" />
   ) : place && picture ? (
@@ -83,7 +86,11 @@ function Card({ u, removed, onTakeDown }: { u: BoardUpload; removed: boolean; on
   return (
     <li id={`upload-${u.id}`} aria-label={nameOf(u)} className={CARD}>
       <div className={PREVIEW}>
-        {place ? (
+        {cover ? (
+          <button type="button" aria-label={coveredLabel(u.kind === 'video')} onClick={() => setCovered(false)} className="absolute inset-0 cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue">
+            <NsfwCover cover={cover} />
+          </button>
+        ) : place ? (
           <a href={place.path} tabIndex={-1} aria-hidden onClick={linkClick(place.path)} className="absolute inset-0">
             {face}
           </a>

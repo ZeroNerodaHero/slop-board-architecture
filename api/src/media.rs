@@ -1359,8 +1359,9 @@ mod tests {
 
         for covered in ["graphic", "nsfw"] {
             set(id, if covered == "nsfw" { "nsfw = true, graphic = false" } else { "graphic = true" }).await;
-            assert_eq!(all(id.to_string()).await, [("visitor", 409, false), ("member", 409, false), ("poster", 304, false), ("admin", 409, false)], "{covered}");
-            assert_eq!(all(format!("{id}?show=1")).await, everybody(304, false), "{covered}, uncovered");
+            for asked in [id.to_string(), format!("{id}?show=1"), format!("{id}?thumb=160"), format!("{id}?thumb=816&show=1")] {
+                assert_eq!(all(asked.clone()).await, everybody(200, false), "{covered} on no board that takes it: {asked}");
+            }
         }
         set(id, "nsfw = false").await;
         assert_eq!(all(id.to_string()).await, everybody(304, true), "plain again");

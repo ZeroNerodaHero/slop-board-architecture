@@ -78,7 +78,7 @@ function Posts({ slug, thread, version, wide, onRefused }: { slug: string; threa
               {p.images.length > 0 && (
                 <span className="flex flex-wrap gap-2">
                   {p.images.map((id) => (
-                    <Thumb key={id} id={id} size="md" removed={p.removedImages?.includes(id)} />
+                    <Thumb key={id} id={id} size="md" cover={p.covers?.[id]} removed={p.removedImages?.includes(id)} />
                   ))}
                 </span>
               )}

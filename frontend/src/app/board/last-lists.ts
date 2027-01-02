@@ -40,9 +40,9 @@ function faces(cards: readonly ThreadCard[]): ThreadCard[] {
 }
 
 function slimCard(card: ThreadCard): ThreadCard {
-  const { slug, board, subject, opNum, createdAt, bumpedAt, replies, images, views, sticky, sunk, excerpt, thumb, video, opText, opName } = card
+  const { slug, board, subject, opNum, createdAt, bumpedAt, replies, images, views, sticky, sunk, excerpt, thumb, thumbCover, video, opText, opName } = card
   const text = opText === undefined ? undefined : cutText(opText, CARD_TEXT)
-  return { slug, board, subject, opNum, createdAt, bumpedAt, replies, images, views, sticky, sunk, excerpt, thumb, ...(isRemoved(thumb) && { thumbRemoved: true }), video, opText: text, opName, lastPostAt: lastPostAt(card) }
+  return { slug, board, subject, opNum, createdAt, bumpedAt, replies, images, views, sticky, sunk, excerpt, thumb, ...(isRemoved(thumb) && { thumbRemoved: true }), ...(thumbCover && { thumbCover }), video, opText: text, opName, lastPostAt: lastPostAt(card) }
 }
 
 export function pickCards(lists: ThreadLists, most: number): ThreadLists {
@@ -95,8 +95,8 @@ export function patchLastCards(board: string, change: (cards: ThreadCard[]) => T
   })
 }
 
-const slimFile = ({ kind, poster }: PostFile): PostFile => ({ kind, poster, name: '', size: 0, src: '', ...(isRemoved(poster) && { removed: true }) })
-const slimImage = ({ id, src }: PostImage): PostImage => ({ id, src, ...(isRemoved(src) && { removed: true }) })
+const slimFile = ({ kind, poster, cover }: PostFile): PostFile => ({ kind, poster, name: '', size: 0, src: '', ...(isRemoved(poster) && { removed: true }), ...(cover && { cover }) })
+const slimImage = ({ id, src, cover }: PostImage): PostImage => ({ id, src, ...(isRemoved(src) && { removed: true }), ...(cover && { cover }) })
 const slimReply = ({ id, text }: ReplyPreview): ReplyPreview => ({ id, text: cutText(text, QUOTE), images: 0, audio: false, file: false })
 
 function slimPost({ postId, board, slug, subject, kind, text, images, audio, file, fileAt, reply, at, closed, sunk }: FeedPost): FeedPost {

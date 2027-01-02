@@ -198,15 +198,15 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
         return Err(no);
     }
     #[allow(clippy::type_complexity)]
-    let row: Option<(String, i32, Option<Uuid>, bool, bool, bool, bool, Option<bool>)> = sqlx::query_as(
+    let row: Option<(String, i32, Option<Uuid>, bool, bool, bool, bool, Option<bool>, Option<Uuid>)> = sqlx::query_as(
         "SELECT v.mime, v.bytes, v.created_by, p.id IS NOT NULL, COALESCE(p.nsfw, false), COALESCE(p.graphic, false), v.posted_kind IS NOT DISTINCT FROM 'group',
-                (SELECT g.adult_content FROM groups g WHERE g.name = v.posted_group)
+                (SELECT g.adult_content FROM groups g WHERE g.name = v.posted_group), v.poster
          FROM chat_videos v LEFT JOIN chat_images p ON p.id = v.poster WHERE v.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = v.id)",
     )
     .bind(id)
     .fetch_optional(&s.db)
     .await?;
-    let Some((mime, len, by, poster_present, nsfw, graphic, in_group, adult_now)) = row else {
+    let Some((mime, len, by, poster_present, nsfw, graphic, in_group, adult_now, poster)) = row else {
         return Err(media::missing(&s.db, Kind::Video, id).await);
     };
     let (nsfw, graphic) = poster_flags(poster_present, nsfw, graphic);
@@ -214,6 +214,22 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     let exempt = uploader || site_admin;
     if crate::moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), exempt) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, crate::moderate::HIDDEN));
+    }
+    let shown = raw.as_deref().is_some_and(|q| q.split('&').any(|pair| pair == "show=1"));
+    if let Some(poster) = poster.filter(|_| access == media::Access::Public) {
+        if !poster_present {
+            let gone: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media_removed WHERE id = $1)").bind(poster).fetch_one(&s.db).await?;
+            if gone {
+                return Err(media::missing(&s.db, Kind::Image, poster).await);
+            }
+        } else if nsfw || graphic {
+            if !crate::board_nsfw::of_picture(&s.db, poster).await?.open {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, crate::moderate::HIDDEN));
+            }
+            if !shown {
+                return Err(ApiError::new(StatusCode::CONFLICT, chat_images::SENSITIVE));
+            }
+        }
     }
     let len = len.max(0) as u64;
     let key = key_of(id, &mime);
@@ -226,7 +242,7 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
             access_public: access == media::Access::Public,
             nsfw,
             graphic,
-            shown: raw.as_deref().is_some_and(|q| q.split('&').any(|pair| pair == "show=1")),
+            shown,
             in_group,
             adult_context: adult_now.unwrap_or(false),
             extra_query: raw.is_some(),

@@ -124,7 +124,7 @@ beforeEach(() => {
 })
 afterEach(() => mock.timers.reset())
 
-for (const [name, send] of [['picture', () => uploadImage(file)], ['file', () => uploadFile(file)], ['voice message', () => uploadAudio(file, [1])]] as const) {
+for (const [name, send] of [['picture', () => uploadImage('random', file)], ['file', () => uploadFile('random', file)], ['voice message', () => uploadAudio(file, [1])]] as const) {
   test(`a ${name} the server takes and never answers fails after 180 seconds`, async () => {
     const end = endOf(send())
     requests[0]!.take(SIZE)

@@ -128,7 +128,9 @@ A new thread requires at least one image and accepts up to 10, the chat message 
 
 `POST /api/board-audio`
 
-Image bytes follow the chat webp fit and the same `moderate::check` path (known-bad hash, `sexual/minors` refused, sexual and graphic refused, `/soc/` also refuses an unchecked image when moderation is on). The row is a `chat_images` row with `created_by` null when logged out and `posted_kind` null until a post claims it. The response is `{ "id", "aspect" }`. Voice reuses `chat_audio::encode` (webm, ogg, or m4a, 2 MB, 2 minutes) and inserts `chat_audio` with `intended_kind = board`. The response is `{ "id", "durationMs", "peaks" }`. Both uploads are tied to the poster hash for 30 minutes. A later post from a different poster gets `not your image` or `not your voice`. After the post is saved each file is marked posted as a public file (`posted_kind = public`, `posted_channel` the board slug), which is how the existing media routes become world-readable. Unposted board images and voice notes are swept after 30 minutes.
+Image bytes follow the chat webp fit and the same `moderate::check` path (known-bad hash, `sexual/minors` refused on every board, sexual and graphic refused unless the named board has `nsfw` on, an unchecked image refused). The row is a `chat_images` row with `created_by` null when logged out and `posted_kind` null until a post claims it. The response is `{ "id", "aspect" }`. Voice reuses `chat_audio::encode` (webm, ogg, or m4a, 2 MB, 2 minutes) and inserts `chat_audio` with `intended_kind = board`. The response is `{ "id", "durationMs", "peaks" }`. Both uploads are tied to the poster hash for 30 minutes. A later post from a different poster gets `not your image` or `not your voice`. After the post is saved each file is marked posted as a public file (`posted_kind = public`, `posted_channel` the board slug), which is how the existing media routes become world-readable. Unposted board images and voice notes are swept after 30 minutes.
+
+A flagged picture on a board with `nsfw` on carries `"cover"`, a small data address to draw until it is pressed. A video carries it on `file`, and a card, a newest reply, a search hit and a row of my threads carry `"thumbCover"` for `thumb`. The field is left out for a clean picture, and for a flagged one on a board that is off, whose address answers the `oops nsfw` placeholder.
 
 The feed and the thread return images as an array. `aspect` is present only so the layout can reserve the ratio. Pixel size is not returned.
 
@@ -185,7 +187,8 @@ The columns below are what `0001-baseline.sql` creates. Times are `timestamptz`.
 | slot_cap | integer not null | check `> 0` |
 | bump_limit | integer not null | check `> 0` |
 | post_max | integer not null | check `> 0` and `<= 8000` |
-| strict_sfw | boolean not null default false | `/soc/` is true |
+| strict_sfw | boolean not null default false | decides nothing, kept for the old version |
+| nsfw | boolean not null default false | sexual and graphic pictures and videos are accepted and covered. off refuses them. see `docs/image-moderation.md` |
 | auto_archive | boolean not null default true | `/meta/` is false |
 | site_mods_only | boolean not null default false | `/meta/` is true. only site admins moderate every board anyway; this column records Billy's board |
 | category | text not null default `''` | the home map group, at most 32 chars, lowercase. empty shows under `other`. set in admin. filled by `0004-board-category` for the seeded boards |
@@ -466,6 +469,7 @@ Auth none. Rate read.
       "bumpLimit": 400,
       "postMax": 2000,
       "strictSfw": false,
+      "nsfw": false,
       "threads": 28,
       "archivedThreads": 2
     }
@@ -588,13 +592,15 @@ Auth none. The poster cookie is read so `you` can be set. It is not created by a
 
 ### POST /api/board-images
 
-Auth poster. Body is the raw image, same limits as chat images. Rate 10 per 10 minutes per poster hash, and 10 per 10 minutes per IP.
+Auth poster. Body is the raw image, same limits as chat images. `?board=<slug>` names the board it is for; without it the strict rule holds. `POST /api/board-files` takes the same `board`. Rate 10 per 10 minutes per poster hash, and 10 per 10 minutes per IP.
 
 ```json
 { "id": "uuid", "aspect": 1.778 }
 ```
 
-400 `empty picture`, `not a picture`. 413 `picture too big`. 422 `image was refused`, `image was not checked`. 503 `image checks are down` when moderation is on and the checker is down.
+A flagged picture that was accepted also has `cover`.
+
+400 `empty picture`, `not a picture`. 413 `picture too big`. 422 `no nsfw on this board`, `image was refused`, `image was not checked`. 503 `image checks are down` when moderation is on and the checker is down.
 
 ### POST /api/board-audio
 
@@ -895,7 +901,7 @@ Board delete is archive. Thread delete is an admin archive plus lock, and the po
 
 Spam. Logged-out posting plus a required image is still cheap to automate. Mitigation: Turnstile on every new thread, separate IP and account buckets, a poster cookie so one browser cannot rotate anons inside a thread to dodge the per-poster reply cap, and board bans on account, poster hash, and net hash. The image requirement slows text floods and does not stop image floods; the upload bucket is 10 per 10 minutes per IP. This will not stop a patient botnet. A later captcha on replies is the next lever if the thread bucket is not enough.
 
-CSAM and sexual images. Board images are public. Mitigation: the existing moderation check, refusal of `sexual/minors` and of any known-bad hash, refusal of sexual and graphic flags on every board, and a stricter unchecked-image refusal on `/soc/`. When the checker is down, the upload is refused rather than stored. Admin post delete is the path for something that still gets through. Hashes of refused uploads stay in `uploads`, which is the table the known-bad check already reads.
+CSAM and sexual images. Board images are public. Mitigation: the existing moderation check, refusal of `sexual/minors` and of any known-bad hash, and refusal of sexual and graphic flags on every board whose `nsfw` is off. A board with it on covers them, and never gives their bytes before a press. When the checker is down, the upload is refused rather than stored. Admin post delete is the path for something that still gets through. Hashes of refused uploads stay in `uploads`, which is the table the known-bad check already reads.
 
 Feed scaling. A global newest-40 query and a websocket event per post will be fine at the size of eight small boards and will not be fine if every reply wakes every connected home page with a fat payload. Mitigation: the event is one short json object, reply text is cut at 120 characters, and the feed read is newest `public_id` first. The fan-out is the existing `*` watch, which already sends live presence to every home page. If that socket falls behind, the events gateway already drops a slow client. Do not add a second bus. Do not filter the feed per user on the server; that would turn one publish into one query per connection. Filters run in the browser.
 

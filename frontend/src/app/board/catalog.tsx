@@ -12,6 +12,7 @@ import { greenLine, opLines } from '@/app/board/post-format'
 import { CATALOG_GRID } from '@/app/board/shapes'
 import { CARD_MARK, FoundText } from '@/app/search/Marked'
 import { TOP_VIEW } from '@/infra/page-snap'
+import { coverOf, useCoveredPictures } from '@/infra/covered-pictures'
 import { isRemoved, useRemovedPictures } from '@/infra/removed-pictures'
 import type { Board, ThreadCard } from '@/contracts/model'
 import type { Signs } from '@/shared-components/about/sign-font'
@@ -243,8 +244,9 @@ export function BoardHead({
   const { cards } = useThreads(board.slug)
   const box = useRef<HTMLDivElement>(null)
   useRemovedPictures()
+  useCoveredPictures()
   const every = cards.flatMap((card) => (card.thumb ? [card.thumb] : []))
-  const pics = every.filter((src) => !isRemoved(src))
+  const pics = every.filter((src) => !isRemoved(src) && coverOf(src) === null)
   const chosen = useBoardBanner(board.slug, pics, spin, box)
   const hold = useCallback((ask: () => void) => {
     if (box.current && !inSight(box.current)) return afterPictures(box.current, ask)
@@ -257,7 +259,7 @@ export function BoardHead({
   return (
     <section className={cn(TOP_VIEW, 'mb-6')}>
       <div ref={box} className="relative h-36 overflow-hidden rounded-card bg-backgroundTertiary">
-        {every.length > 0 && pics.length === 0 && <RemovedTile edge />}
+        {every.length > 0 && every.every(isRemoved) && <RemovedTile edge />}
         {chosen && (
           <img
             key={picture.asks}

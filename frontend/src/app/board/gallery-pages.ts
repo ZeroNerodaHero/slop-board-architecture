@@ -18,7 +18,7 @@ export type GalleryPages = InfiniteData<GalleryPage, number | null>
 const KEPT_MS = 600_000
 export const RETURN_ASKS = 20
 
-export const hasMedia = (post: FeedPost): boolean => post.images.length > 0 || post.file?.kind === 'video'
+export const hasMedia = (post: FeedPost): boolean => post.images.some((image) => !image.cover) || (post.file?.kind === 'video' && !post.file.cover)
 
 export const newestPost = (posts: readonly FeedPost[]): number => posts.reduce((newest, post) => Math.max(newest, post.postId), 0)
 

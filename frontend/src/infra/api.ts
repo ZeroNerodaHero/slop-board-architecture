@@ -18,6 +18,7 @@ import type { Mascot } from '@/infra/mascot';
 import { fromPage, pageAccount, writerChanged } from '@/infra/page-account';
 import type { PictureSizes } from '@/infra/picture-size';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
+import { learnCovered } from '@/infra/covered-pictures';
 import { learnRemoved } from '@/infra/removed-pictures';
 import { report } from '@/infra/report';
 import { SAVE_PAGE } from '@/infra/save-page';
@@ -979,6 +980,7 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
   }
   if (isPage) throw new ApiError(`http ${CUT_SHORT}`, CUT_SHORT);
   learnRemoved(text, data);
+  learnCovered(data, text);
   return data as T;
 }
 

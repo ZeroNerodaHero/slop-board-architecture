@@ -9,6 +9,7 @@ import { forgetPicture } from '@/infra/kept-pictures'
 import { lastWho } from '@/infra/last-who'
 import { lastLogin } from '@/infra/login-mark'
 import { dropOnSignChange } from '@/infra/private-read'
+import { learnKeptCovers } from '@/infra/covered-pictures'
 import { isRemoved, learnRemoved } from '@/infra/removed-pictures'
 import { store } from '@/infra/store'
 
@@ -22,6 +23,7 @@ export interface MyThread {
   text?: string | null
   thumb?: string | null
   thumbRemoved?: boolean
+  thumbCover?: string
   video?: boolean
   no?: number | null
   replies?: number
@@ -92,6 +94,7 @@ function keptAt(key: string | null): Kept {
     const raw = JSON.parse(text ?? '{}') as Partial<Kept> | null
     kept = { opened: threadsIn(raw?.opened), posted: threadsIn(raw?.posted) }
     learnRemoved(text ?? '', raw)
+    learnKeptCovers(raw, text ?? '')
   } catch {}
   read = { key, text, kept }
   return kept
@@ -155,7 +158,7 @@ onNobody(() => {
   tell()
 })
 
-type First = { text: string; thumb: string | null; video: boolean; no: number }
+type First = { text: string; thumb: string | null; thumbCover?: string; video: boolean; no: number }
 export type Opened = Pick<MyThread, 'board' | 'hue' | 'slug' | 'subject' | 'archived'> & { first: First | null }
 
 export const startOf = (text: string, most = KEPT_TEXT) =>
@@ -169,12 +172,12 @@ export function keepOpened(thread: Opened) {
   const { first, board, hue, slug, subject, archived } = thread
   const kept = keptAt(key)
   const before = [...kept.opened, ...kept.posted].find((one) => placeOf(one) === placeOf(thread))
-  const { text, thumb, video, no } = first ?? before ?? {}
+  const { text, thumb, thumbCover, video, no } = first ?? before ?? {}
   const { replies, images, lastPostAt } = before ?? {}
   const excerpt = archived ? null : startOf(text ?? '', EXCERPT)
   write(key, {
     ...kept,
-    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', KEPT_TEXT), thumb, ...(isRemoved(thumb) && { thumbRemoved: true }), video, no, replies, images, lastPostAt, at: Date.now() }, ...kept.opened]).slice(
+    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', KEPT_TEXT), thumb, ...(isRemoved(thumb) && { thumbRemoved: true }), ...(thumbCover && { thumbCover }), video, no, replies, images, lastPostAt, at: Date.now() }, ...kept.opened]).slice(
       0,
       MOST
     )
@@ -212,7 +215,7 @@ function join({ opened, posted }: Answer, asked: MyThread[], key: string) {
     if (!wasAsked.has(placeOf(one))) return one
     const fact = facts.get(placeOf(one))
     if (one.thumb && fact?.thumb !== one.thumb) forgetPicture(one.thumb)
-    return fact ? { ...one, ...fact, at: one.at } : []
+    return fact ? { ...one, thumbCover: undefined, ...fact, at: one.at } : []
   })
   write(key, { posted, opened: still })
 }

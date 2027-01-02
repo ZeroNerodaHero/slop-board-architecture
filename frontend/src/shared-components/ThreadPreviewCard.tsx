@@ -5,6 +5,7 @@ import { boardColor } from '@/app/board/data';
 import { knownCard, knownHue, type ThreadPlace } from '@/app/board/known-thread';
 import type { PostPicture } from '@/app/board/lead';
 import { Head, PictureRow, Words } from '@/app/home/bulletin-parts';
+import { isCovered, uncoveredSrc } from '@/infra/covered-pictures';
 import { whyPictureGone } from '@/infra/kept-pictures';
 import { isRemoved } from '@/infra/removed-pictures';
 import { thumbSrc } from '@/infra/thumb';
@@ -39,12 +40,14 @@ interface Preview {
 
 function drawnPicture(tile: HTMLElement, src: string | undefined): HTMLImageElement | null {
   if (!src) return null;
-  const small = thumbSrc(src, 160);
+  const small = thumbSrc(uncoveredSrc(src), 160);
   return [...tile.querySelectorAll('img')].find((img) => img.getAttribute('src') === small && img.complete && img.naturalWidth > 0) ?? null;
 }
 
 function leadOf(tile: HTMLElement, src: string | undefined): Lead | null {
   if (isRemoved(src)) return { small: null, shape: TILE };
+  const cover = isCovered(src) ? tile.querySelector<HTMLImageElement>('[data-nsfw-cover] img') : null;
+  if (cover) return { small: null, shape: cover.naturalWidth > 0 ? { width: cover.naturalWidth, height: cover.naturalHeight } : TILE };
   const small = drawnPicture(tile, src);
   return small && { small, shape: { width: small.naturalWidth, height: small.naturalHeight } };
 }

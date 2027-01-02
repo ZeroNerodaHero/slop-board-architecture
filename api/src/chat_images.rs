@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::arriving::Arriving;
 use crate::auth::Me;
+use crate::board_nsfw::{self, OnBoard};
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
 use crate::pictures::{self, Fit};
@@ -419,7 +420,7 @@ async fn make_thumb(s: &AppState, whose: Whose, original: Bytes, side: u32, aske
     Small::Drawn(drawn)
 }
 
-const SENSITIVE: &str = "sensitive";
+pub(crate) const SENSITIVE: &str = "sensitive";
 
 pub(crate) type ShownFacts = (String, bool, bool, Option<Uuid>, bool, Option<bool>, bool);
 
@@ -443,6 +444,7 @@ struct Seen {
     in_group: bool,
     adult_now: bool,
     no_size: bool,
+    off: Option<OnBoard>,
 }
 
 async fn seen(s: &AppState, id: Uuid, viewer: Option<Uuid>, shown: bool) -> Result<Seen, ApiError> {
@@ -461,10 +463,13 @@ async fn seen(s: &AppState, id: Uuid, viewer: Option<Uuid>, shown: bool) -> Resu
     if moderate::hidden(nsfw, in_group, adult_now, uploader || site_admin) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, moderate::HIDDEN));
     }
-    if (nsfw || graphic) && !shown && !uploader {
+    let on_a_board = access == media::Access::Public && (nsfw || graphic);
+    let board = if on_a_board { Some(board_nsfw::of_picture(&s.db, id).await?) } else { None };
+    let off = board.filter(|board| !board.open);
+    if off.is_none() && (nsfw || graphic) && !shown && (on_a_board || !uploader) {
         return Err(ApiError::new(StatusCode::CONFLICT, SENSITIVE));
     }
-    Ok(Seen { access, mime, nsfw, graphic, in_group, adult_now, no_size })
+    Ok(Seen { access, mime, nsfw, graphic, in_group, adult_now, no_size, off })
 }
 
 async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(raw): RawQuery, q: Result<Query<ShowQuery>, axum::extract::rejection::QueryRejection>) -> Result<Response, ApiError> {
@@ -474,6 +479,9 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
     let viewer = me.map(|m| m.id);
     let shown = q.ok().and_then(|Query(q)| q.show).is_some_and(|v| v == "1");
     let first = seen(&s, id, viewer, shown).await?;
+    if let Some(board) = &first.off {
+        return Ok(board.placeholder());
+    }
     let (thumb, extra_query) = thumb_asked(raw.as_deref())?;
     let whose = Whose::Chat(id);
     let key = key_of(id, &first.mime);
@@ -528,7 +536,11 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
                 None => Small::Never,
             };
             if thumb.is_some_and(|side| thumb_plan(&bytes, side).is_some()) {
-                out = headers_of(&seen(&s, id, viewer, shown).await?);
+                let again = seen(&s, id, viewer, shown).await?;
+                if let Some(board) = &again.off {
+                    return Ok(board.placeholder());
+                }
+                out = headers_of(&again);
             }
             late = matches!(small, Small::Late);
             match small {

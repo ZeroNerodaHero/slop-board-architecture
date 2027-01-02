@@ -15,6 +15,7 @@ import type { Author, Board, Post, PostFile } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { isRemoved, useRemoved } from '@/infra/removed-pictures'
 import { pictureSrc } from '@/infra/chat-video'
+import { isCovered, uncover, useCoveredPictures } from '@/infra/covered-pictures'
 import { pictureKey, videoKey } from '@/infra/media-gallery'
 import { Badge } from '@/shared-components/Badge'
 import { LineActions } from '@/shared-components/ChatLine'
@@ -97,20 +98,24 @@ function FileName({ file }: { file: PostFile }) {
 
 function Figure({ post }: { post: Post }) {
   const open = useOpenMedia()
+  useCoveredPictures()
   const entry = rowOf(post)[0]
   if (!entry || entry.kind === 'voice') return null
   const image = entry.kind === 'image' ? entry.image : null
   const file = entry.kind === 'file' ? entry.file : null
   const key = image ? pictureKey(image.id) : file?.videoId ? videoKey(file.videoId) : null
+  const src = image ? image.src : file?.poster
+  const covered = isCovered(src)
   return (
     <span className="float-left mb-1 mr-2.5 mt-0.5 block w-28 overflow-hidden">
       <button
         type="button"
         id={`p${post.id}-media`}
-        aria-label={image ? 'open image' : 'open video'}
+        aria-label={covered ? `show nsfw ${image ? 'picture' : 'video'}` : image ? 'open image' : 'open video'}
         disabled={key === null}
         onClick={() => {
-          if (key) open?.(key)
+          if (covered) uncover(src)
+          else if (key) open?.(key)
         }}
         className="relative block h-[92px] w-28 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary focus-visible:border-primaryBlue focus-visible:outline-none"
       >

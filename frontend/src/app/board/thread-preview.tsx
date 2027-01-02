@@ -59,9 +59,9 @@ export const ThreadPreview = memo(function ThreadPreview({
           <AttachRow id="thread-preview-media" size="preview">
             {tiles.map((tile) =>
               tile.kind === 'image' ? (
-                <PreviewPicture key={tile.key} src={tile.url} />
+                <PreviewPicture key={tile.key} src={tile.url} nsfw={tile.nsfw} />
               ) : tile.kind === 'video' ? (
-                <PreviewVideo key={tile.key} shot={tile.shot} onPlay={() => onPlay(tile.key)} />
+                <PreviewVideo key={tile.key} shot={tile.shot} nsfw={tile.nsfw} onPlay={() => onPlay(tile.key)} />
               ) : (
                 <ChipTile key={tile.key} kind={tile.chip} name={tile.name} meta={tile.meta} />
               )

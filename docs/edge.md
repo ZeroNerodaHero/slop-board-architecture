@@ -195,6 +195,9 @@ Comment cards (`share/post.rs`, `post_svg`): the same sheet as the thread card, 
 words and first public picture or video poster, by the same rules for nsfw, graphic and removed ones. A picture without
 words is drawn wide, short words are drawn larger, and a file or a voice message without words is named in their place.
 
+A flagged picture on a board with `nsfw` on is never drawn on a card and never named in a head, covered or not. Its bytes
+and the `oops nsfw` placeholder are `private, no-store`, so the edge keeps neither.
+
 Group cards (`group_svg`): the banner or the face banner in the group colour, the icon or face, the
 name, the exact member count and the about; a join or leave changes the url, and the new card draws in
 well under a second. `GROUP_RENDER` is in the group `?v=` hash; bump it when

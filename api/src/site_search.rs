@@ -162,6 +162,7 @@ pub(crate) struct Place {
     thumb_image_id: Option<Uuid>,
     lead_video: bool,
     thumb_removed: bool,
+    thumb_cover: Option<String>,
     reply_count: i32,
     image_count: i32,
     last_post_at: Option<DateTime<Utc>>,
@@ -179,15 +180,20 @@ impl Place {
             "thumb": self.thumb_image_id.map(|id| format!("/api/chat-images/{id}")), "video": self.lead_video,
             "replies": self.reply_count, "images": self.image_count, "lastPostAt": self.last_post_at.map(|at| at.timestamp_millis()),
         });
-        crate::boards::with_removed(shown, self.thumb_removed)
+        crate::boards::with_thumb(shown, self.thumb_removed, self.thumb_cover.as_deref())
     }
 }
 
-pub(crate) const PLACE_COLS: &str = "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt,
+pub(crate) const PLACE_COLS: &str = concat!(
+    "b.slug AS board, b.hue, t.slug, t.subject, t.archived_at IS NOT NULL AS archived, CASE WHEN t.archived_at IS NULL THEN t.op_excerpt END AS excerpt,
     op.public_id AS no, left(op.body, 300) AS text, t.thumb_image_id,
     EXISTS (SELECT 1 FROM board_post_files f WHERE f.post_id = op.id AND f.kind = 'video' AND (t.thumb_image_id IS NULL OR f.poster = t.thumb_image_id)) AS lead_video,
-    EXISTS (SELECT 1 FROM media_removed r WHERE r.id = t.thumb_image_id) AS thumb_removed, t.reply_count, t.image_count,
-    (SELECT p.created_at FROM board_posts p WHERE p.thread_id = t.id ORDER BY p.public_id DESC LIMIT 1) AS last_post_at";
+    EXISTS (SELECT 1 FROM media_removed r WHERE r.id = t.thumb_image_id) AS thumb_removed,
+    (SELECT ",
+    crate::board_nsfw::cover_sql!("still", "b.nsfw"),
+    " FROM chat_images still WHERE still.id = t.thumb_image_id) AS thumb_cover, t.reply_count, t.image_count,
+    (SELECT p.created_at FROM board_posts p WHERE p.thread_id = t.id ORDER BY p.public_id DESC LIMIT 1) AS last_post_at",
+);
 
 #[derive(sqlx::FromRow)]
 struct ThreadHit {

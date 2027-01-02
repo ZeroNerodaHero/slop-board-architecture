@@ -25,7 +25,7 @@ export interface Favorites {
 export type Starred = Omit<MyThread, 'at'>
 
 export function starredOf({ first, ...thread }: Opened): Starred {
-  return { ...thread, excerpt: null, text: startOf(first?.text ?? ''), thumb: first?.thumb ?? null, video: first?.video ?? false, no: first?.no ?? null }
+  return { ...thread, excerpt: null, text: startOf(first?.text ?? ''), thumb: first?.thumb ?? null, ...(first?.thumbCover && { thumbCover: first.thumbCover }), video: first?.video ?? false, no: first?.no ?? null }
 }
 
 interface Wish {

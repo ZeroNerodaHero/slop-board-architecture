@@ -18,8 +18,8 @@ export function galleryPosts(listed: readonly FeedPost[], live: readonly FeedPos
 export function galleryItems(posts: readonly FeedPost[], gone: (src: string) => boolean): GalleryItem[] {
   return posts.flatMap((post) => {
     const shown = postPictures(post)
-      .filter(({ src }) => !gone(src))
-      .map((picture) => ({ key: `${post.postId} ${picture.src}`, post, ...picture }))
+      .filter(({ src, cover }) => !cover && !gone(src))
+      .map(({ src, video }) => ({ key: `${post.postId} ${src}`, post, src, video }))
     const bare = post.file?.kind === 'video' && !post.file.poster
     return bare ? [...shown, { key: `${post.postId}`, post, src: null, video: true }] : shown
   })

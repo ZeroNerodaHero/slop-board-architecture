@@ -30,6 +30,9 @@ pub(crate) const SLOW_DOWN: &str = "too many uploads, slow down";
 pub(crate) const UNCHECKED: &str = "this picture was never checked, send it again";
 pub(crate) const TOO_BIG_TO_CHECK: &str = "picture too big to check. 20 mb at most";
 pub(crate) const HIDDEN: &str = "hidden";
+pub(crate) const NO_NSFW: &str = "no nsfw on this board";
+pub(crate) const NO_NSFW_CODE: &str = "no_nsfw";
+const MINORS: &str = "sexual/minors";
 const LOST_A_FRAME: &str = "lost a frame";
 const NO_FRAMES: &str = "no frames";
 const TEXT_REJECTED: &str = "text rejected by moderation";
@@ -47,9 +50,9 @@ pub(crate) enum UploadKind {
     ShieldImage,
     ShieldPoster,
     ShieldPreview,
-    BoardImage,
+    BoardImage { nsfw: bool },
     BoardCard,
-    BoardVideo,
+    BoardVideo { nsfw: bool },
     BoardPdf,
     BoardText,
     NewsImage,
@@ -68,9 +71,9 @@ impl UploadKind {
             UploadKind::ShieldImage => "shield_image",
             UploadKind::ShieldPoster => "shield_video",
             UploadKind::ShieldPreview => "shield_preview",
-            UploadKind::BoardImage => "board_image",
+            UploadKind::BoardImage { .. } => "board_image",
             UploadKind::BoardCard => "board_card",
-            UploadKind::BoardVideo => "board_video",
+            UploadKind::BoardVideo { .. } => "board_video",
             UploadKind::BoardPdf => "board_pdf",
             UploadKind::BoardText => "board_text",
             UploadKind::NewsImage => "news_image",
@@ -79,6 +82,14 @@ impl UploadKind {
 
     pub(crate) const fn sealed(self) -> bool {
         matches!(self, UploadKind::ShieldImage | UploadKind::ShieldPoster | UploadKind::ShieldPreview)
+    }
+
+    const fn on_a_board(self) -> bool {
+        matches!(self, UploadKind::BoardImage { .. } | UploadKind::BoardCard | UploadKind::BoardVideo { .. } | UploadKind::BoardPdf | UploadKind::BoardText)
+    }
+
+    const fn has_a_switch(self) -> bool {
+        matches!(self, UploadKind::BoardImage { .. } | UploadKind::BoardVideo { .. })
     }
 }
 
@@ -98,13 +109,19 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
         | UploadKind::GroupIcon
         | UploadKind::GroupBanner
         | UploadKind::Emote
-        | UploadKind::BoardImage
+        | UploadKind::BoardImage { nsfw: false }
         | UploadKind::BoardCard
-        | UploadKind::BoardVideo
+        | UploadKind::BoardVideo { nsfw: false }
         | UploadKind::BoardPdf
         | UploadKind::BoardText
         | UploadKind::NewsImage => PUBLIC,
-        UploadKind::ChatImage | UploadKind::VideoPoster | UploadKind::ShieldImage | UploadKind::ShieldPoster | UploadKind::ShieldPreview => CHAT,
+        UploadKind::BoardImage { nsfw: true }
+        | UploadKind::BoardVideo { nsfw: true }
+        | UploadKind::ChatImage
+        | UploadKind::VideoPoster
+        | UploadKind::ShieldImage
+        | UploadKind::ShieldPoster
+        | UploadKind::ShieldPreview => CHAT,
     }
 }
 
@@ -134,12 +151,31 @@ pub(crate) fn sealed_refusal(minors: bool, known_bad: bool) -> Option<&'static s
     (minors || known_bad).then_some(REJECTED)
 }
 
-pub(crate) fn sealed_decide(answer: &Result<Flags, Down>) -> Decision {
+fn never_minors(policy: Policy, answer: &Result<Flags, Down>) -> Decision {
     let Ok(f) = answer else { return Decision::Unavailable };
     if sealed_refusal(f.minors, false).is_some() {
-        return Decision::Reject { because: vec!["sexual/minors"] };
+        return Decision::Reject { because: vec![MINORS] };
     }
-    decide(CHAT, answer)
+    decide(policy, answer)
+}
+
+pub(crate) fn decide_for(kind: UploadKind, answer: &Result<Flags, Down>) -> Decision {
+    if kind.sealed() || kind.on_a_board() {
+        never_minors(policy(kind), answer)
+    } else {
+        decide(policy(kind), answer)
+    }
+}
+
+pub(crate) fn no_nsfw() -> ApiError {
+    crate::boards::coded(StatusCode::UNPROCESSABLE_ENTITY, NO_NSFW, NO_NSFW_CODE)
+}
+
+fn refusal(kind: UploadKind, because: &[&str]) -> ApiError {
+    if kind.has_a_switch() && !because.contains(&MINORS) {
+        return no_nsfw();
+    }
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, REJECTED)
 }
 
 pub(crate) async fn known_bad(db: &PgPool, sha: &str) -> Result<bool, sqlx::Error> {
@@ -394,6 +430,7 @@ pub(crate) fn combine(answers: Vec<Result<Flags, Down>>) -> Result<Flags, Down> 
     for f in all {
         merged.sexual |= f.sexual;
         merged.graphic |= f.graphic;
+        merged.minors |= f.minors;
         merged.violence |= f.violence;
         merged.self_harm |= f.self_harm;
         if let (Some(into), Some(from)) = (merged.categories.as_object_mut(), f.categories.as_object()) {
@@ -490,7 +527,7 @@ async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Ve
         None => ask(up.mime, bytes).await,
     };
     s.outside.picture.heard(works(&answer));
-    let decision = if up.kind.sealed() { sealed_decide(&answer) } else { decide(policy(up.kind), &answer) };
+    let decision = decide_for(up.kind, &answer);
     let kind = match &frames {
         Some(frames) => format!("{} ({} frames)", up.kind.word(), frames.len()),
         None => up.kind.word().to_owned(),
@@ -508,7 +545,7 @@ async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Ve
         Decision::Reject { because } => {
             log::warn!("moderation rejected {kind} {from} ({}): {}", because.join(", "), flags.categories);
             record(&s.db, &up, &sha, bytes.len(), flags, "rejected").await;
-            Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, REJECTED))
+            Err(refusal(up.kind, &because))
         }
         Decision::Accept { nsfw, graphic, logged } => {
             if !logged.is_empty() {
@@ -536,7 +573,7 @@ pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, text: &str) -> Resu
             return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TEXT_CHECKS_DOWN));
         }
     };
-    if let Decision::Reject { because } = decide(policy(up.kind), &answer) {
+    if let Decision::Reject { because } = decide_for(up.kind, &answer) {
         log::warn!("moderation rejected {} {from} ({}): {}", up.kind.word(), because.join(", "), flags.categories);
         record(&s.db, &up, sha, text.len(), flags, "rejected").await;
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, TEXT_REJECTED));
@@ -700,7 +737,7 @@ fn png_animated(b: &[u8]) -> bool {
     false
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -748,7 +785,56 @@ pub(crate) mod tests {
     }
 
     fn decided(kind: UploadKind, categories: Value) -> Decision {
-        decide(policy(kind), &read_answer(200, &answer(categories)))
+        decide_for(kind, &read_answer(200, &answer(categories)))
+    }
+
+    const NO_BOARD_FILE_TAKES_THESE: [UploadKind; 3] = [UploadKind::BoardCard, UploadKind::BoardPdf, UploadKind::BoardText];
+
+    #[test]
+    fn a_board_takes_flagged_pictures_only_with_its_switch_on() {
+        for (off, on) in [
+            (UploadKind::BoardImage { nsfw: false }, UploadKind::BoardImage { nsfw: true }),
+            (UploadKind::BoardVideo { nsfw: false }, UploadKind::BoardVideo { nsfw: true }),
+        ] {
+            assert_eq!(off.word(), on.word());
+            assert_eq!(decided(off, with("sexual")), Decision::Reject { because: vec!["sexual"] });
+            assert_eq!(decided(off, with("violence/graphic")), Decision::Reject { because: vec!["violence/graphic"] });
+            assert_eq!(decided(on, with("sexual")), Decision::Accept { nsfw: true, graphic: false, logged: vec!["sexual"] });
+            assert_eq!(decided(on, with("violence/graphic")), Decision::Accept { nsfw: false, graphic: true, logged: vec!["violence/graphic"] });
+            for kind in [off, on] {
+                assert_eq!(decided(kind, clean()), Decision::Accept { nsfw: false, graphic: false, logged: vec![] });
+                assert_eq!(decide_for(kind, &Err(Down::Status(500))), Decision::Unavailable, "a check that is down refuses on both kinds of board");
+            }
+        }
+        for kind in NO_BOARD_FILE_TAKES_THESE {
+            assert_eq!(decided(kind, with("sexual")), Decision::Reject { because: vec!["sexual"] }, "{kind:?}");
+            assert_eq!(decided(kind, with("violence/graphic")), Decision::Reject { because: vec!["violence/graphic"] }, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn no_board_ever_takes_minors() {
+        let mut both = with(MINORS);
+        both["sexual"] = Value::Bool(true);
+        let boards = [false, true].into_iter().flat_map(|nsfw| [UploadKind::BoardImage { nsfw }, UploadKind::BoardVideo { nsfw }]).chain(NO_BOARD_FILE_TAKES_THESE);
+        for kind in boards {
+            for categories in [with(MINORS), both.clone()] {
+                assert_eq!(decided(kind, categories), Decision::Reject { because: vec![MINORS] }, "{kind:?}");
+            }
+            let frames = combine(vec![frame(clean()), frame(with(MINORS)), frame(with("sexual"))]);
+            assert_eq!(decide_for(kind, &frames), Decision::Reject { because: vec![MINORS] }, "one frame is enough, {kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_the_board_only_when_its_switch_is_the_reason() {
+        for kind in [UploadKind::BoardImage { nsfw: false }, UploadKind::BoardVideo { nsfw: false }] {
+            assert_eq!(refusal(kind, &["sexual"]).message(), NO_NSFW);
+            assert_eq!(refusal(kind, &["violence/graphic"]).message(), NO_NSFW);
+            assert_eq!(refusal(kind, &[MINORS]).message(), REJECTED);
+        }
+        assert_eq!(refusal(UploadKind::BoardImage { nsfw: true }, &[MINORS]).message(), REJECTED);
+        assert_eq!(refusal(UploadKind::Avatar, &["sexual"]).message(), REJECTED);
     }
 
     #[test]
@@ -819,7 +905,7 @@ pub(crate) mod tests {
     #[test]
     fn every_public_kind_blocks_both() {
         use UploadKind::*;
-        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardCard, BoardVideo, BoardPdf, BoardText, NewsImage] {
+        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage { nsfw: false }, BoardCard, BoardVideo { nsfw: false }, BoardPdf, BoardText, NewsImage] {
             assert_eq!(policy(kind), Policy { block_sexual: true, block_graphic: true }, "{kind:?}");
         }
     }
@@ -832,7 +918,7 @@ pub(crate) mod tests {
     }
 
     fn sealed_decided(categories: Value) -> Decision {
-        sealed_decide(&read_answer(200, &answer(categories)))
+        decide_for(UploadKind::ShieldImage, &read_answer(200, &answer(categories)))
     }
 
     #[test]
@@ -846,7 +932,7 @@ pub(crate) mod tests {
         gore["violence"] = json!(true);
         assert_eq!(sealed_decided(gore), Decision::Accept { nsfw: false, graphic: true, logged: vec!["violence", "violence/graphic"] });
         assert_eq!(sealed_decided(clean()), Decision::Accept { nsfw: false, graphic: false, logged: vec![] });
-        assert_eq!(sealed_decide(&Err(Down::Busy)), Decision::Unavailable);
+        assert_eq!(decide_for(UploadKind::ShieldPoster, &Err(Down::Busy)), Decision::Unavailable);
     }
 
     #[test]
@@ -1073,7 +1159,7 @@ pub(crate) mod tests {
     #[test]
     fn one_flagged_frame_flags_the_whole_upload() {
         let merged = combine(vec![frame(clean()), frame(with("sexual")), frame(clean())]);
-        assert_eq!(decide(policy(UploadKind::BoardImage), &merged), Decision::Reject { because: vec!["sexual"] });
+        assert_eq!(decide_for(UploadKind::BoardImage { nsfw: false }, &merged), Decision::Reject { because: vec!["sexual"] });
         assert_eq!(decide(policy(UploadKind::ChatImage), &merged), Decision::Accept { nsfw: true, graphic: false, logged: vec!["sexual"] });
         let graphic = combine(vec![frame(with("violence/graphic")), frame(clean())]);
         assert_eq!(decide(policy(UploadKind::AboutFile), &graphic), Decision::Reject { because: vec!["violence/graphic"] });

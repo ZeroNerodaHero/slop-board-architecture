@@ -494,6 +494,12 @@ fn animate(bytes: &[u8], format: Format, fit: Fit) -> Result<Vec<u8>, &'static s
     enc.finish(at as i32).ok_or(NOT_ENCODED)
 }
 
+pub(crate) fn first_frame(bytes: &[u8]) -> Result<DynamicImage, &'static str> {
+    let (_, _, mut frames) = frames_of(bytes, format_of(bytes).ok_or(NOT_A_PICTURE)?)?;
+    let first = frames.next().ok_or(UNREADABLE)?.map_err(|_| UNREADABLE)?;
+    Ok(DynamicImage::ImageRgba8(first.into_buffer()))
+}
+
 pub(crate) fn sample_animation(bytes: &[u8]) -> Result<Vec<Vec<u8>>, &'static str> {
     let format = format_of(bytes).ok_or(NOT_A_PICTURE)?;
     let (w, h, frames) = frames_of(bytes, format)?;

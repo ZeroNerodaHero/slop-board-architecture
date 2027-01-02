@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react'
 import { type LeadMark, LeadThumb } from '@/app/board/lead-thumb'
 import { useBoardPictureBack } from '@/app/board/lost-picture'
 import { firstTries, pictureBack, pictureDrawn, pictureLayers, pictureLost, picturePassed, picturesWaited } from '@/app/home/picture-tries'
+import { isCovered, useCoveredPictures } from '@/infra/covered-pictures'
 import { whyPictureGone } from '@/infra/kept-pictures'
 import { isRemoved, useRemovedPictures } from '@/infra/removed-pictures'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
@@ -29,7 +30,10 @@ type Props = Look & { srcs: readonly string[]; near: boolean; spare?: ReactNode 
 
 export function BoardPicture({ srcs: every, spare, ...look }: Props) {
   useRemovedPictures()
+  useCoveredPictures()
   const srcs = every.filter((src) => !isRemoved(src))
+  const [first] = srcs
+  if (first !== undefined && isCovered(first)) return <LeadThumb src={first} className={look.className} />
   return every.length > 0 && srcs.length === 0 ? <RemovedTile /> : <ShownPicture srcs={srcs} spare={spare} {...look} />
 }
 
