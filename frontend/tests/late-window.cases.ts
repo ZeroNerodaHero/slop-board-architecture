@@ -5664,7 +5664,7 @@ for (const by of ['the keys', 'the button']) {
         else type('channel-name', 'news')
         await save()
         await pass(1000)
-        assert.deepEqual([rolePuts().length - before, isDone(), inWindow()], [0, true, what === 'a second try that was left for a newer save' ? here(LEFT_LINE) : ''])
+        assert.deepEqual([rolePuts().length - before, isDone(), inWindow()], [0, true, ''])
       })
 
   const TAKEN_OFF: [string, () => Promise<void>][] = [
