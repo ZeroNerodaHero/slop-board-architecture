@@ -5823,6 +5823,64 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([parts.at(-1), isDone()], [{ add: ['red'], remove: [] }, true])
   })
 
+  const redLost = async () => {
+    await repeatLost(['red', 'blue', 'green'], false)
+    await elsewhere({ roles: ['green', 'blue'] })
+    assert.deepEqual(shown(), [true, true, true])
+  }
+  const offAndOn = async () => {
+    for (const isLit of [false, true]) {
+      await press('channel-role-blue')
+      assert.deepEqual(lit('role-blue'), [isLit])
+    }
+  }
+
+  test(`a heard role pressed off and on while a save of only a cooldown is out goes dark when another owner takes it off, and is not sent, saved by ${by}`, async () => {
+    await redLost()
+    parts.length = 0
+    puts.length = 0
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await save()
+    assert.deepEqual(waits.length, 1)
+    await offAndOn()
+    slow = null
+    await answerAll()
+    assert.deepEqual([puts, parts], [['one/cooldown 15'], []])
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual(shown(), [true, false, true])
+    await save()
+    await pass(1000)
+    assert.deepEqual(parts.at(-1), { add: ['red'], remove: [] })
+  })
+
+  test(`a heard role pressed off and on goes dark at once when another owner takes it off while her save is out, and the save adds her own role alone, saved by ${by}`, async () => {
+    await redLost()
+    await offAndOn()
+    parts.length = 0
+    slow = /^PUT /
+    await save()
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual(shown(), [true, false, true])
+    slow = null
+    await answerAll()
+    assert.deepEqual(parts, [{ add: ['red'], remove: [] }])
+  })
+
+  test(`nobody is lit and nothing is asked when another owner hides the channel while only the role they gave is lit, pressed off and on, saved by ${by}`, async () => {
+    await redLost()
+    await elsewhere({ roles: ['blue'] })
+    await offAndOn()
+    await press('channel-role-red')
+    assert.deepEqual(shown(), [false, true, false])
+    parts.length = 0
+    await elsewhere({ roles: [], hidden: true })
+    assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[false, false, false, false], false])
+    await save()
+    await pass(1000)
+    assert.deepEqual([parts, isDone(), inWindow()], [[], true, ''])
+  })
+
   const PUT_BACK: [string, 'left' | 'kept' | 'hidden', () => Promise<void>][] = [
     ['was left for a newer one', 'left', async () => {
       await elsewhere({ roles: ['blue', 'green'] })
