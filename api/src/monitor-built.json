@@ -7042,8 +7042,8 @@
       "pr": 1732,
       "how": [
         "It runs in Chrome's engine and in Safari's, some of it on a Mac.",
-        "A whole run takes about an hour and a half.",
         "If merges come fast only the newest one is run.",
+        "The report names first what broke since the whole run before it.",
         "A failed script is tried again if time is left, and a failure does not stop the release."
       ],
       "also": [
@@ -7873,6 +7873,7 @@
     ]
   ],
   "titles": {
+    "3588": "checks: the report of the browser tests names first what newly broke",
     "2520": "when a server drops a request, it goes to the next one only if nothing in it is lost",
     "2506": "after a break of a few seconds between our machines, posting and chat work again right away",
     "1887": "checks: GitHub now runs the main server's tests before a change is merged",
