@@ -3447,7 +3447,7 @@
       "group": "profile",
       "name": "about grid size",
       "what": "Changes how fine the squares of your about page are.",
-      "where": "about editor, \"settings\", \"grid size\"",
+      "where": "about editor, the gear (settings), \"grid size\"",
       "date": "2026-12-09",
       "pr": 701,
       "how": [
@@ -3664,7 +3664,7 @@
       "group": "profile",
       "name": "about presets",
       "what": "Keeps up to three saved versions of your about page.",
-      "where": "about editor, \"settings\", \"presets\", or the small arrow by \"publish\"",
+      "where": "about editor, the gear (settings), \"presets\", or the small arrow by \"publish\"",
       "date": "2026-12-13",
       "pr": 822,
       "how": [
