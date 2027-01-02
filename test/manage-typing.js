@@ -1198,7 +1198,7 @@ const ONCE = {
     await sees(it, 'the server said no', [], 'after the switch');
     await pane(it, 'end');
     await it.answer();
-    await sees(it, `the server said no, ${NAMED}`, [NAMED], 'after the field');
+    await sees(it, `nsfw not saved: the server said no; ${NAMED}`, [NAMED], 'after the field');
   },
   'the end, a switch and a field refused: one notice after the other, the field by name': async (it) => {
     await typesAbout(it, ['refused']);
@@ -1206,9 +1206,9 @@ const ONCE = {
     await switches(it);
     await sees(it, 'the server said no', ['not saved: the server said no'], 'after the switch');
     await it.answer();
-    await sees(it, `the server said no, ${NAMED}`, ['not saved: the server said no'], 'after the field');
+    await sees(it, `nsfw not saved: the server said no; ${NAMED}`, ['not saved: the server said no'], 'after the field');
     await it.press('#group-manage-notice-ok');
-    await sees(it, `the server said no, ${NAMED}`, [NAMED], 'after ok');
+    await sees(it, `nsfw not saved: the server said no; ${NAMED}`, [NAMED], 'after ok');
   },
   'two fields refused, the first in sight, the second not: one notice': async (it) => {
     await twoFail(it);
@@ -1357,8 +1357,8 @@ const ASKS = {
     shows: '#bans-unban-pal1'
   },
   unban: { tab: 'bans', go: steps('#bans-unban-moss', '#unban-confirm-yes'), busy: true, says: 'not unbanned', stored: ({ lists }) => lists.bans.length === 0, hides: '#bans-unban-moss' },
-  'approve an ask': { tab: 'bans', go: on('#request-approve-fo4'), busy: true, says: 'not approved', stored: ({ lists, room }) => lists.asks.length === 0 && room.roster.length === 5, hides: '#request-approve-fo4' },
-  'deny an ask': { tab: 'bans', go: on('#request-deny-fo4'), busy: true, says: 'not denied', stored: ({ lists }) => lists.asks.length === 0, hides: '#request-deny-fo4' },
+  'approve an ask': { tab: 'bans', go: on('#request-approve-fo4'), busy: true, says: 'not approved', lineSays: 'fo4 not approved', stored: ({ lists, room }) => lists.asks.length === 0 && room.roster.length === 5, hides: '#request-approve-fo4' },
+  'deny an ask': { tab: 'bans', go: on('#request-deny-fo4'), busy: true, says: 'not denied', lineSays: 'fo4 not denied', stored: ({ lists }) => lists.asks.length === 0, hides: '#request-deny-fo4' },
   'rename an emote': {
     tab: 'emotes',
     go: async (it) => {
@@ -1438,7 +1438,7 @@ const ENDLESS = Object.entries(ASKS).flatMap(([what, one]) => {
         await (one.again ?? one.go)(it);
       }
       const isPhone = it.page.viewportSize().width < 768;
-      await within(() => tells(it), one.told ?? `${(isPhone && one.phoneSays) || one.says} no answer`, 'what is told');
+      await within(() => tells(it), one.told ?? `${(isPhone ? one.phoneSays : one.lineSays) ?? one.says} no answer`, 'what is told');
       if (one.told) same(await it.page.evaluate(() => [document.querySelectorAll('dialog[open][id$=error-dialog]').length, document.getElementById('emote-error').getAttribute('aria-live')]), [1, null], 'the notices, and the line for readers beside them');
       same([it.at.asked.length, one.stored(it.at)], [1, false], 'what was sent and what is stored');
       await quietNow(it);
