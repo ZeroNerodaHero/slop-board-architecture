@@ -18210,7 +18210,7 @@ for (const ends of ['a save of that channel', 'the roles tab is opened'])
     assert.deepEqual([has('channel-name'), inWindow()], [false, '#one visibility not saved: changed somewhere else'])
     if (ends === 'a save of that channel') {
       await press('channel-open-one')
-      assert.deepEqual([litAll(), /changed somewhere else$/.test(inWindow())], [[false, false, true, false], true])
+      assert.deepEqual([litAll(), inWindow().endsWith('changed somewhere else')], [[false, false, true, false], true])
       await nameAndSave('solo')
     } else {
       await press('manage-tab-roles')
