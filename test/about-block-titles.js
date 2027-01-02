@@ -1984,12 +1984,14 @@ const CASES = {
     how: { blocks: HEADINGS },
     async run({ page, name, browser }) {
       const lines = async (from, where) => (await linesOf(from, where, [WORD, SONG, WIDE])).map((one) => one.lines.map(({ text }) => text.trim()));
+      const widths = (from, where) => from.locator(where).evaluateAll((all) => all.map((cell) => cell.getBoundingClientRect().width));
       const drawn = await lines(page, PAGE);
       const found = await linesOf(page, PAGE, [WORD, SONG, WIDE]);
       inside(found, found.length, 'page');
       same(drawn.length, HEADINGS.length * 2, 'titles and taglines');
       const editor = await open(browser, name, { blocks: HEADINGS, edit: true });
       try {
+        same(await widths(page, PAGE), await widths(editor.page, GRID), 'widths on the page');
         same(drawn, await lines(editor.page, GRID), 'lines on the page');
       } finally {
         await editor.context.close();
