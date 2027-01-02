@@ -965,7 +965,10 @@ to the role stay as they are: `channels` in the body is accepted and not read
 changed when the role alone keeps a channel the asker does not see (`alone_keeps_unseen`). A channel
 no other role keeps is hidden first (`hide_what_it_alone_keeps`: `channels.hidden`), so it does not
 open. The channels are locked by uid before that, as a rename locks them, and the names are read
-after, so one renamed at that moment is hidden too. The checks, the hiding and the delete are one
+after, so one renamed at that moment is hidden too. In the same `UPDATE` each channel that is hidden
+notes a change of who sees it in its `save_turns` (`write_hidden`, `Book::seers_changed`), by the page in
+the body's `turn`, or by nobody it can name when there is none or it cannot be read; one another role still
+keeps notes none. A role made with `channels` notes each of them the same way (`keep_channels`). The checks, the hiding and the delete are one
 transaction under `hold_keeps`. An `unrole` fact. 204.
 
 `fn changed_roles`: The roles in one list and not the other: the ones a channel's save keeps it to, or lets go.
@@ -1573,6 +1576,8 @@ The order of the saves of a group's settings. See docs/groups.md, *the order of 
 `struct Turn`: What a page sends with a save: its word, the number of the press, and what it had seen. `after` names the pages the tab showed before it.
 
 `struct Book`: One row's `save_turns`: the counter and, for each field, the counter at its last change (what was forgotten, when it has not changed since it came in), the page noted for it (which made that change, or asked for exactly what is stored while nobody was noted), and the newest press of each page. Who sees a channel also keeps who made its changes: the last one of each page (`made`) and the highest that may be somebody else's (`rest`). `gone` is the highest counter of what was forgotten. It is read and written under that row's lock. One that cannot be read is an empty one.
+
+`fn seers_changed`: Who sees the channel was changed by a role that was made or deleted. It is not asked whether it may be written: it has been. The page's press number goes into a field of its own (`seers_by_role`), where it tells a press named in `after` from a later one and holds no save back.
 
 `fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction.
 
