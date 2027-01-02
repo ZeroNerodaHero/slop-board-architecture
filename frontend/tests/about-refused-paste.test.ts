@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { MD_MAX } from '../src/infra/about-blocks.ts';
-import { happen, html, open, paste, pick, picked, press, redo, text, told, undo, type Spot } from './fake-editor.ts';
+import { box, happen, html, joinSteps, open, paste, pasteAs, pick, picked, press, redo, takeOut, text, told, undo, type Spot } from './fake-editor.ts';
 
 const LINK = 'https://example.com/a-page-of-mine';
 const words = (n: number) => 'a'.repeat(n);
@@ -106,4 +106,36 @@ test('a drop that is cut puts the caret behind what went in', () => {
   assert.equal(text().slice(0, 22), 'abcdefgh\n\naaaaaaaelaaa');
   assert.deepEqual(picked(), [[1, 9], [1, 9]]);
   assert.deepEqual(told, ['words']);
+});
+
+test('letters deleted before a paste come back with undo when the engine takes them back with the refused first try', () => {
+  open(`elm\n\nqq${words(MD_MAX - 20)}`);
+  const first = html();
+  pick([0, 1], [0, 3]);
+  takeOut('deleteContentBackward', [0, 1], [0, 3]);
+  const left = html();
+  const real = document.execCommand;
+  document.execCommand = (name: string, ...rest: [boolean?, string?]) => {
+    if (name === 'undo') joinSteps();
+    return real.call(document, name, ...rest);
+  };
+  try {
+    pasteAs('warm wet', `<p>e${words(MD_MAX)}</p>`);
+  } finally {
+    document.execCommand = real;
+  }
+  assert.match(text(), /^ewarm/);
+  undo([0, 1]);
+  assert.equal(html(), left);
+  const memory = box().parentElement!.children.at(-1)!;
+  assert.equal(memory === box(), false, 'the delete has no undo step of its own');
+  const go = (inputType: string, marks: string) => {
+    memory.textContent = marks;
+    const e = Object.assign(new InputEvent('input', { inputType }), { stopPropagation: () => undefined });
+    for (const one of memory.heard) if (one.type === 'input') one.run(e);
+  };
+  go('historyUndo', '');
+  assert.equal(html(), first);
+  go('historyRedo', 'x');
+  assert.equal(html(), left);
 });

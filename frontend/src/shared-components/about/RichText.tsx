@@ -193,13 +193,17 @@ function resize(root: HTMLElement, level: number, full: () => void): boolean {
 
 const keepable = (md: string) => md.length <= MD_MAX || [...md].length <= MD_MAX;
 
-function takeBack(root: HTMLElement, html: string, further: boolean, pickBack: (() => void) | null, finish: () => void) {
+function takeBack(root: HTMLElement, html: string, further: boolean, pickBack: (() => void) | null, finish: () => void, asStep: (change: () => boolean) => void) {
   const restore = pickBack ?? keptSpot(root);
   document.execCommand('undo');
   finish();
   if (further && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return;
-  if (root.innerHTML !== html) root.innerHTML = html;
-  restore();
+  if (root.innerHTML === html) return restore();
+  asStep(() => {
+    root.innerHTML = html;
+    restore();
+    return true;
+  });
 }
 
 const sidesOf = (box: HTMLElement) => {
@@ -763,7 +767,7 @@ export function RichText({
         const tried = wordsOf(el);
         undoing.current = true;
         try {
-          takeBack(el, good.current, further, origin.current, finishStep);
+          takeBack(el, good.current, further, origin.current, finishStep, (change) => ownStep(el, change));
         } finally {
           undoing.current = false;
         }

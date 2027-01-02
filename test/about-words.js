@@ -3806,6 +3806,31 @@ for (const [how, acts] of REPLACED.filter(([, , left]) => left === ' dog'))
     ]);
   }
 
+const nearlyFull = (head, free) => `${head}${'xxxx xxxx'.repeat(1200).slice(0, 10000 - free - head.length - 1)}x`;
+const CUT_TO_FIT = '\nwarm wet end of summer days\n[https://x.example/a]!';
+for (const phone of [false, true])
+  for (const key of ['Backspace', 'Alt+Backspace'])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: letters deleted over a line break with ${key.toLowerCase()} come back with undo after a paste with a link was cut to fit`,
+      async (browser, user) => {
+        const full = nearlyFull('**elm**\nqq', 24);
+        await edit(browser, user, phone, full, async ({ page, caret }) => {
+          const was = await rowsShown(page);
+          await caret('elm', 1);
+          await presses(page, ...Array(5).fill('Shift+ArrowRight'), key);
+          const left = await rowsShown(page);
+          expect(left.startsWith('exxxx'), `the delete leaves ${left.slice(0, 20)}`);
+          await pasteWords(page, CUT_TO_FIT);
+          const put = await rowsShown(page);
+          expect(put.startsWith('e|warm wet') && !put.includes('example/a]!'), `the paste leaves ${put.slice(0, 60)}`);
+          for (let i = 0; i < 12 && (await rowsShown(page)) !== was; i += 1) await page.keyboard.press(UNDO);
+          const undone = await rowsShown(page);
+          expect(undone === was, `undo leaves ${JSON.stringify(undone.slice(0, 20))}, not ${JSON.stringify(was.slice(0, 20))}`);
+          return full;
+        });
+      }
+    ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
