@@ -8224,6 +8224,149 @@ for (const by of ['the keys', 'the button']) {
     if (has('channel-name')) assert.deepEqual([lit('role-red', 'role-blue'), keys.save!.dirty], [[false, true], false])
   })
 
+  const REFUSED = 'channel visibility not saved: not allowed'
+  const reopens = async () => {
+    await press('channel-cancel')
+    await press('channel-open-one')
+  }
+  const hangs = async (ids: string[], starts: ByOther = { roles: [] }) => {
+    withThree(starts)
+    await openOne()
+    slow = /^PUT /
+    for (const id of ids) await press(`channel-role-${id}`)
+    await save()
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    await reopens()
+    assert.deepEqual([lit(...ids.map((id) => `role-${id}`)), waits.length], [ids.map(() => true), 1])
+    parts.length = 0
+    puts.length = 0
+  }
+  const saves = async (...ids: string[]) => {
+    for (const id of ids) await press(`channel-role-${id}`)
+    await save()
+    await pass(300)
+  }
+  const refuses = async () => {
+    lost = [/^PUT /, () => {
+      lost = null
+      return says(403, { error: 'not allowed' })
+    }]
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+  }
+  const stores = async () => {
+    storing = true
+    await answerAll()
+  }
+  const added = () => parts.map(({ add, remove }) => [add, remove])
+  const roles = () => lit('role-red', 'role-blue', 'role-green')
+
+  for (const isSaved of [false, true])
+    test(`a role refused for sure goes dark beside another role pressed since, which was ${isSaved ? 'saved too' : 'not saved yet'}, and leaves every later save, saved by ${by}`, async () => {
+      await hangs(['red'])
+      await saves('blue')
+      if (isSaved) await saves('green')
+      else await press('channel-role-green')
+      await refuses()
+      assert.deepEqual([roles(), inWindow()], [[false, true, true], REFUSED])
+      await stores()
+      assert.equal(inWindow(), here(REFUSED))
+      if (!isSaved) {
+        assert.deepEqual([added(), roles()], [[[['blue'], []]], [false, true, true]])
+        await save()
+        await pass(1000)
+      }
+      assert.deepEqual([added(), rolesKept()], [isSaved ? [[['blue', 'green'], []]] : [[['blue'], []], [['green'], []]], ['blue', 'green']])
+    })
+
+  for (const isBefore of [true, false])
+    test(`a role refused for sure is dark in the form opened once more ${isBefore ? 'before' : 'after'} the refusal while a later save waits, and is never sent again, saved by ${by}`, async () => {
+      await hangs(['red'])
+      await saves('blue')
+      if (isBefore) await reopens()
+      await refuses()
+      assert.equal(inWindow(), REFUSED)
+      if (!isBefore) await reopens()
+      assert.deepEqual(roles(), [false, true, false])
+      await stores()
+      assert.deepEqual([added(), rolesKept()], [[[['blue'], []]], ['blue']])
+      if (!has('channel-name')) await press('channel-open-one')
+      assert.deepEqual(roles(), [false, true, false])
+      await saves('green')
+      await pass(1000)
+      assert.deepEqual([added(), rolesKept()], [[[['blue'], []], [['green'], []]], ['blue', 'green']])
+    })
+
+  test(`a role refused for sure leaves both later saves of two forms that wait, and the refusal is told, saved by ${by}`, async () => {
+    await hangs(['red'])
+    await saves('blue')
+    await reopens()
+    assert.deepEqual(roles(), [true, true, false])
+    await saves('green')
+    await refuses()
+    assert.deepEqual([roles(), inWindow()], [[false, true, true], REFUSED])
+    await stores()
+    assert.deepEqual([added(), rolesKept(), inWindow()], [[[['blue'], []], [['blue', 'green'], []]], ['blue', 'green'], here(REFUSED)])
+  })
+
+  for (const [how, ids] of [['off and on', ['red', 'red', 'blue']], ['off and on again with another role in between', ['red', 'blue', 'red']]] as const)
+    test(`a role refused for sure that was pressed ${how} in the later form is no pick, goes dark and leaves the save that waits, saved by ${by}`, async () => {
+      await hangs(['red'])
+      await saves(...ids)
+      await refuses()
+      assert.deepEqual([roles(), inWindow()], [[false, true, false], REFUSED])
+      await stores()
+      assert.deepEqual([added(), rolesKept(), inWindow()], [[[['blue'], []]], ['blue'], here(REFUSED)])
+    })
+
+  for (const where of ['settings are closed', 'another part is open', 'settings were closed and opened again'])
+    test(`a role refused for sure while ${where} leaves the later save that waits, and the refusal is a notice, saved by ${by}`, async () => {
+      await hangs(['red'])
+      await saves('blue')
+      if (where === 'another part is open') await press('manage-tab-roles')
+      else await shut()
+      await pass(300)
+      if (where.endsWith('again')) {
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-channels')
+      }
+      whats.length = 0
+      assert.deepEqual(stage.shown, [])
+      await refuses()
+      const told = [stage.shown.slice(), whats.slice()]
+      await stores()
+      assert.deepEqual([added(), rolesKept(), told, stage.shown.length, where === 'settings are closed' ? '' : inWindow()], [[[['blue'], []]], ['blue'], [['group-action-error: not saved: not allowed'], ['#one visibility']], 1, ''])
+    })
+
+  test(`a role refused for sure that is the only one left in the later save that waits goes dark, nothing is sent or asked, and the refusal is told, in a hidden channel, saved by ${by}`, async () => {
+    await hangs(['red', 'green'], { roles: [], hidden: true })
+    await saves('green')
+    await refuses()
+    puts.length = 0
+    await stores()
+    assert.deepEqual([rolePuts(), rolesKept(), inWindow(), stage.shown], [[], [], here(REFUSED), []])
+    if (!has('channel-name')) await press('channel-open-one')
+    assert.deepEqual([lit('seers-everyone'), roles(), keys.save!.dirty], [[false], [false, false, false], false])
+  })
+
+  test(`a role refused for sure stays out of the later save when its connection breaks and it is sent again with another save, saved by ${by}`, async () => {
+    await hangs(['red'])
+    await saves('blue')
+    await refuses()
+    puts.length = 0
+    await press('channel-cooldown-30')
+    await save()
+    await pass(300)
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    await stores()
+    assert.deepEqual([rolePuts(), added(), rolesKept(), puts.includes('one/cooldown 30')], [['one/roles ["blue"]', 'one/roles ["blue"]'], [[['blue'], []]], ['blue'], true])
+  })
+
   for (const [form, starts, shown, sends] of [
     ['the same form', async () => undefined, only('blue'), []],
     ['the same form where she took it back, which keeps her everyone to be saved', () => press('channel-role-blue'), only('everyone'), ['one/roles []']],
@@ -17329,17 +17472,18 @@ test('settings: a cooldown of a cancelled form that is refused does not keep the
   assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/cooldown 30', 'one/roles ["red"]'], false, '#one cooldown not saved: not allowed'])
 })
 
-test('settings: a form opened while a role is on its way keeps what was picked there when that role is refused', async () => {
-  await openedAgain()
-  await press('channel-role-blue')
-  failsOnce(ROLES_PUT)
-  slow = null
-  await goAll(waits.splice(0))
-  assert.deepEqual(lit('role-red', 'role-blue'), [true, true])
-  await submit('channel-name')
-  await pass(500)
-  assert.deepEqual(parts, [{ add: ['red', 'blue'], remove: [] }])
-})
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  test(`settings: a form opened while a role is on its way keeps what was picked there when that role is refused, which goes dark, saved by ${by}`, async () => {
+    await openedAgain()
+    await press('channel-role-blue')
+    failsOnce(ROLES_PUT)
+    slow = null
+    await goAll(waits.splice(0))
+    assert.deepEqual([lit('role-red', 'role-blue'), inWindow()], [[false, true], 'channel visibility not saved: not allowed'])
+    await save()
+    await pass(500)
+    assert.deepEqual(parts, [{ add: ['blue'], remove: [] }])
+  })
 
 test('settings: a form opened while a role is on its way saves only its cooldown', async () => {
   await openedAgain()
