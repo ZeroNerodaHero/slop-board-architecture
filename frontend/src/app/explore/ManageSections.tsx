@@ -2377,7 +2377,10 @@ function withoutAll(draft: ChannelDraft, room: GroupRoom, isOver = isPressedAll(
 
 function withTheirsOverStored(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, draft);
-  const isStoredAll = draft.pressedAll === true && !draft.picked?.seers && (draft.opened === true || draft.heardAll === true) && draft.roles.length === 0 && !draft.onItsWay?.seers;
+  const line = channelLine(room.name, draft);
+  const isOut = allHeld<ChannelDraft>(line).some(({ held, n }) => isPressedAll(held) && n > (storedParts.get(line)?.seers?.n ?? -1));
+  const isLost = [...lostLists.values()].flat().some((one) => one.line === line && isWholeEveryone(one.list));
+  const isStoredAll = !isOut && !isLost && draft.pressedAll === true && !draft.picked?.seers && (draft.opened === true || draft.heardAll === true) && draft.roles.length === 0 && !draft.onItsWay?.seers;
   return item && isStoredAll && keptIds(room, item).length > 0 ? { ...withoutAll(draft, room, true), heardAll: false } : draft;
 }
 
@@ -2899,6 +2902,7 @@ interface SaveOut extends Pick<ChannelOwed, 'seers' | 'cooldown'> {
   n: number;
   late?: boolean;
   mayLand?: boolean;
+  isLost?: boolean;
 }
 
 interface DoubtedRefusal {
@@ -3040,9 +3044,8 @@ function notesTheirs(line: string, now: string[], hidden: boolean) {
 }
 
 function isOwnChange(line: string, was: SeenSeers, now: SeenSeers): boolean {
-  const noAnswer = [...lostLists.values()].flat().filter((one) => one.line === line);
-  const sent = [...(savesOn.get(line) ?? [])].flatMap(({ n, seers }) => (seers && !noAnswer.some((one) => one.n === n) ? [{ n, list: seers }] : []));
-  const lost = noAnswer.filter(({ list }) => isWholeEveryone(list));
+  const sent = [...(savesOn.get(line) ?? [])].flatMap(({ n, seers, isLost }) => (seers && !isLost ? [{ n, list: seers }] : []));
+  const lost = [...lostLists.values()].flat().filter((one) => one.line === line && isWholeEveryone(one.list));
   const wordOf = ({ kept, hidden }: SeenSeers) => seersWord(kept, hidden);
   let reached = [was];
   for (const { list } of [...sent, ...lost].sort((a, b) => a.n - b.n)) {
@@ -4926,6 +4929,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function noteEnd(sent: SaveOut | undefined, err: unknown) {
     if (!sent) return;
+    sent.isLost = true;
     if (leftUnwritten(err) || err instanceof Overtaken) noteSpent(sent.press, sent.field, sent.n);
     else if (refusedForSure(err)) savesOn.get(lineOf(sent.press))?.delete(sent);
   }
