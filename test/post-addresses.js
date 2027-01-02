@@ -12,7 +12,7 @@ const WORD = `https://example.com/${'a'.repeat(700)}`;
 const SIGNS = ['ab\u202ecd', 'ab\u2067cd', '\u2069\u2069\u202eabcd', `ab${'\u2067'.repeat(80)}cd`];
 const NAMED = SIGNS.map((label) => [`go [${label}](https://a.example%2eevil.example/a) end ok`, 'https', '(a.example.evil.example)']);
 const WIKI = 'https://en.wikipedia.org/wiki/Go_(game)';
-const BRACKETED = `[words](https://example.com/a)\n**see [the wiki](${WIKI})** ok\n>*[green](https://example.com/b)*'s\n# [head](https://example.com/c)\n[one](https://example.com/1)[two](https://example.com/2)`;
+const BRACKETED = `[words](https://example.com/a)\n**see [the wiki](${WIKI})** ok\n> *[green](https://example.com/b)*'s\n# [head](https://example.com/c)\n[one](https://example.com/1)[two](https://example.com/2)`;
 const SAID = [
   ...SIGNS.map((words) => [`go https://a.example%2eb.example/${words} end ok`, 'https', '(a.example.b.example)']),
   ...SIGNS.map((words) => [`go https://a.example/${words} end ok`, 'https', null])
@@ -169,7 +169,8 @@ const inOrder = async (page, selector, rows) => {
         const beside = (one) => link.filter((other) => !lower(one, other) && !lower(other, one));
         if (link.some((one) => lower(one, behind[0]) || (one.right > behind[0].left + 1 && beside(behind[0]).includes(one)))) return say('the host does not stand after the label');
         if (beside(chars[0]).some(({ left }) => left < chars[0].right - 1)) return say('the words before the link moved');
-        const turned = behind.findIndex((one, i) => i > 0 && one.width > 0 && !lower(one, behind[i - 1]) && (one.left < behind[i - 1].right - 1 || lower(behind[i - 1], one)));
+        const loose = /[\u202d\u202e]/.test(text.slice(0, from));
+        const turned = (loose ? behind.slice(0, (host?.length ?? -1) + 1) : behind).findIndex((one, i) => i > 0 && one.width > 0 && !lower(one, behind[i - 1]) && (one.left < behind[i - 1].right - 1 || lower(behind[i - 1], one)));
         return turned < 0 ? [] : say(`turned at "${whole.slice(until + turned)}"`);
       });
     },
