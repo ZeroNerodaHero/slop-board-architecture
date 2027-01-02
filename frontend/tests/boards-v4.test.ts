@@ -58,7 +58,7 @@ test('the home feed is the api feed, held while hovered and fed by board:feed', 
   assert.match(feed, /useEffect\(\(\) => \(\) => setFeedHover\(false\), \[\]\)/)
   assert.match(data, /export function useFeedEvents\(take: \(post: FeedPost\) => void, drop: \(postId: number\) => void\)/)
   assert.match(data, /dropFeedPost\(data, frame\.postId\)\n[^}]*feedCopy\.patch\(drop\)\n  dropFromGallery\(frame\.postId\)\n  return frame\.postId/)
-  assert.match(data, /function dropFromGallery\(postId: number\) \{[^]*?store\.set\(galleryLive, without\)[^]*?dropFeedPost\(page, postId\)[^]*?setQueryData<GalleryPages>\(boardKeys\.gallery/)
+  assert.match(data, /function dropFromGallery\(postId: number\) \{[^]*?store\.set\(galleryLive, \(live\) => live\.filter\([^\n]*postId !== postId\)\)[^]*?dropFeedPost\(page, postId\)[^]*?setQueryData<GalleryPages>\(boardKeys\.gallery/)
   assert.match(feedHold, /queued = queued\.filter\(\(post\) => post\.postId !== postId\)/)
   assert.match(read('app/board/index-page.tsx'), /useFeedFrames\(\)/)
   assert.match(data, /const topics = slug \? \['board:feed', `board:\$\{board\}:\$\{slug\}`\] : \['board:feed'\]/)

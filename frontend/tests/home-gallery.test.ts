@@ -37,9 +37,12 @@ test('a post from the live line joins once at the front, and an older one the ap
 
 test('a live picture stays once the feed has moved on, in its place and once', () => {
   const listed = [post(20, ['x'])]
-  const live = addLive([], [post(23, ['new']), post(22), post(19, ['old'])], listed)
+  const first = { posts: listed, next: null, readAt: 0, round: 1 }
+  const kept = addLive([], [post(23, ['new']), post(22), post(19, ['old'])], first, 1)
+  const live = kept.map((one) => one.post)
   assert.deepEqual(live.map(({ postId }) => postId), [23])
-  assert.equal(addLive(live, [post(23, ['new'])], listed), live)
+  assert.equal(addLive(kept, [post(23, ['new'])], first, 1), kept)
+  assert.deepEqual(addLive(kept, [post(25, ['next'])], { ...first, round: 2 }, 2).map((one) => one.post.postId), [25])
   assert.deepEqual(galleryPosts(listed, live, [post(24, ['newer']), post(23, ['new'])]).map(({ postId }) => postId), [24, 23, 20])
   assert.deepEqual(galleryPosts(listed, live, []).map(({ postId }) => postId), [23, 20])
 })
@@ -62,7 +65,7 @@ async function readAll(data: GalleryPages | undefined, most: number, ask: Return
   const read: GalleryPages = { pages: [], pageParams: [] }
   for (let before: number | null = null; read.pages.length < most; before = read.pages.at(-1)!.next) {
     if (read.pages.length > 0 && before === null) break
-    read.pages.push(await readGalleryPage(data, before, ask))
+    read.pages.push(await readGalleryPage(data, before, 1, ask))
     read.pageParams.push(before)
   }
   return read
@@ -85,15 +88,20 @@ test('a return takes along what was removed from the newest ones', async () => {
   assert.equal(asked.length, 1)
 })
 
-test('pages held for long are read again, and so is a list that moved on too far', async () => {
+test('pages held for long are read again down to the oldest one, however many came', async () => {
   const held = await readAll(undefined, 3, server(20).ask)
   const old = { ...held, pages: held.pages.map((page) => ({ ...page, readAt: page.readAt - 3_600_000 })) }
   const again = server(20)
   assert.deepEqual((await readAll(old, 3, again.ask)).pages.flatMap(ids), span(20, 9))
   assert.equal(again.asked.length, 3)
-  const far = await readAll(held, 3, server(60).ask)
-  const shown = far.pages.flatMap(ids)
-  assert.deepEqual(shown, span(60, 61 - shown.length))
+  for (const [newest, asks] of [[21, 4], [24, 4], [60, 13]]) {
+    const many = server(newest)
+    assert.deepEqual((await readAll(old, 3, many.ask)).pages.flatMap(ids), span(newest, 9), `${newest}`)
+    assert.equal(many.asked.length, asks, `${newest}: ${many.asked.join()}`)
+  }
+  const fewer = server(21, [19, 14, 13])
+  assert.deepEqual((await readAll(old, 3, fewer.ask)).pages.flatMap(ids), [21, 20, 18, 17, 16, 15, 12, 11, 10, 9])
+  assert.deepEqual((await readAll(held, 3, server(60).ask)).pages.flatMap(ids), span(60, 9))
 })
 
 test('a short list that is answered whole is taken as it is', async () => {
