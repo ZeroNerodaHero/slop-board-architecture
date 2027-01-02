@@ -220,3 +220,14 @@ test('the innermost focused context wins when nested', () => {
   const inner = context(outer.root);
   assert.deepEqual(decide(MAC_S, true, [outer, inner], null, inner.field).run, [inner]);
 });
+
+test('the keys tell a form with nothing to save that they were pressed', () => {
+  const page = new Box();
+  let idle = 0;
+  const clean = context(page, { dirty: false, idle: () => void idle++ });
+  const other = context(page, { dirty: true, idle: () => void idle++ });
+  fire(key({ metaKey: false, ctrlKey: false }), false, [clean], null, clean.field);
+  assert.equal(idle, 0);
+  assert.deepEqual([fire(PC_S, false, [clean, other], null, clean.field).saving.length, idle], [0, 1]);
+  assert.deepEqual([fire(PC_S, false, [clean, other], null, other.field).saving.length, idle], [1, 1]);
+});

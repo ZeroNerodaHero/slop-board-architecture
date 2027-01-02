@@ -73,7 +73,7 @@ const menus: Record<string, { key: string; onPick: () => void }[]> = {}
 const picks: Record<string, (file: File) => void> = {}
 const moves: Record<string, (name: string, to: number) => void> = {}
 const cropped = { name: 'wave' }
-const keys: { save?: { dirty: boolean; save: () => Promise<unknown> } } = {}
+const keys: { save?: { dirty: boolean; save: () => Promise<unknown>; idle?: () => void } } = {}
 const uploads: Upload[] = []
 const whats: (string | undefined)[] = []
 class Upload {
@@ -27570,6 +27570,7 @@ const fuAgain = async () => {
 const fuFails = (path: RegExp, answer: () => Response) => {
   lost = [path, () => (lost = null, answer())]
 }
+const NOT_SURE = () => says(502, { error: 'no answer here' })
 
 const fuNameLanded = async (pick: string, by = 'the button') => {
   storing = true
@@ -27662,3 +27663,119 @@ test('settings: the button closes the form that tells a refused part from before
   assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '#news visibility not saved: not allowed', []])
 })
 
+const f4Start = async (theirs: ByOther | null = { roles: ['blue'] }) => {
+  storing = true
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await fuAgain()
+  await press('channel-role-blue')
+  await pickAndSave('channel-seers-everyone')
+  if (theirs) await elsewhere(theirs)
+}
+const f4Answers = (...answers: (() => Response)[]) => {
+  const next = (): typeof lost => {
+    const one = answers.shift()
+    return one ? [ROLES_PUT, () => (lost = next(), one())] : null
+  }
+  lost = next()
+}
+const f4Lit = () => has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue')
+const f4End = async () => {
+  await answerAll()
+  await pass(600)
+}
+test('settings: her own name from before cancel leaves the form opened again open when it is stored after a real key press with nothing to save', async () => {
+  storing = true
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await fuAgain()
+  assert.equal(keys.save!.dirty, false)
+  flushSync(() => keys.save!.idle!())
+  await settle()
+  await answerAll()
+  keptAs('news')
+  await pass(600)
+  assert.deepEqual([has('channel-name') && propsAt('channel-name').value, f4Lit(), inWindow(), stage.shown], ['news', [true, false, false], '', []])
+})
+test('settings: her own name that got no answer leaves the form opened again open on the stored cooldown when it lands late', async () => {
+  storing = true
+  await openOne()
+  fuFails(PUT_ONE, NOT_SURE)
+  await nameAndSave('news')
+  await pass(600)
+  assert.equal(inWindow(), 'channel name not saved: no answer here')
+  await fuAgain()
+  await press('channel-cooldown-30')
+  await saveKey()
+  byOther({ cooldown: 30 })
+  await pass(600)
+  assert.deepEqual([has('channel-name'), inWindow()], [true, ''])
+  await renamedTo('news')
+  await pass(600)
+  assert.deepEqual([has('channel-name') && propsAt('channel-name').value, has('channel-name') && lit('cooldown-30'), inWindow(), stage.shown], ['news', [true], '', []])
+})
+const OTHER_WHY = () => says(502, { error: 'try again soon' })
+test('settings: the line gives the reason of everyone, the save she pressed last, and not that of the role from before cancel', async () => {
+  await f4Start()
+  f4Answers(NOT_SURE, OTHER_WHY)
+  await f4End()
+  assert.deepEqual([f4Lit(), inWindow(), stage.shown], [[true, false, false], 'channel visibility not saved: try again soon', []])
+})
+test('settings: everyone that got no answer over the role of another owner is sent again as everyone by the next save', async () => {
+  await f4Start()
+  f4Answers(NOT_SURE, NOT_SURE)
+  await f4End()
+  assert.deepEqual(f4Lit(), [true, false, false])
+  slow = null
+  puts.length = 0
+  parts.length = 0
+  await submit('channel-name')
+  await pass(600)
+  assert.deepEqual([puts, parts, has('channel-name'), inWindow(), stage.shown], [['one/roles []'], [undefined], false, '', []])
+})
+test('settings: everyone pressed after the role from before cancel got no answer is sent as everyone over the role of another owner', async () => {
+  storing = true
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await fuAgain()
+  f4Answers(NOT_SURE)
+  await answerAll()
+  slow = null
+  if (lit('seers-everyone')[0]) await press('channel-role-blue')
+  await press('channel-seers-everyone')
+  await elsewhere({ roles: ['blue'] })
+  puts.length = 0
+  parts.length = 0
+  await submit('channel-name')
+  await pass(600)
+  assert.deepEqual([puts, parts, has('channel-name'), inWindow(), stage.shown], [['one/roles []'], [undefined], false, '', []])
+})
+for (const [end, answer] of [['changed somewhere else', saveLeft], ['no answer here', NOT_SURE]] as const)
+  test(`settings: the line gives the reason of everyone after the role from before cancel was refused: ${end}`, async () => {
+    await f4Start()
+    f4Answers(() => says(403, { error: 'not your channel' }), answer)
+    await f4End()
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [true, `channel visibility not saved: ${end}`, []])
+  })
+test('settings: everyone saved before another owner hides the channel is sent as everyone', async () => {
+  await f4Start({ roles: [], hidden: true })
+  f4Answers(NOT_SURE)
+  await f4End()
+  assert.deepEqual([rolePuts(), parts.at(-1) ?? null, has('channel-name'), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles []'], null, false, '', []])
+})
+test('settings: the form opened a third time shows everyone while that save waits', async () => {
+  await f4Start()
+  await fuAgain()
+  assert.deepEqual(f4Lit(), [true, false, false])
+})
+for (const end of ['stored', 'changed somewhere else'])
+  test(`settings: everyone saved after a role whose answer was lost settles that role that is on the channel beside another one: ${end}`, async () => {
+    await f4Start({ roles: ['red', 'blue'] })
+    if (end === 'stored') f4Answers(NOT_SURE)
+    else f4Answers(NOT_SURE, saveLeft)
+    await f4End()
+    assert.deepEqual([rolePuts(), parts.at(-1) ?? null, f4Lit(), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles []'], null, end !== 'stored' && [false, true, true], end === 'stored' ? '' : 'channel visibility not saved: changed somewhere else', []])
+  })
