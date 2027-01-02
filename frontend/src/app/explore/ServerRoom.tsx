@@ -344,6 +344,7 @@ function PinAction({ server, channel, line, pinned }: { server: string; channel:
       <button
         type="button"
         id="group-msg-pin"
+        data-line-action="pin"
         aria-label={word}
         aria-pressed={pinned}
         onClick={() => togglePin(server, channel, line.id, !pinned)}
