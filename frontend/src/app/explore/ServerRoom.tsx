@@ -146,6 +146,7 @@ import {
   lineUnits,
   LONGEST_WAIT_MS,
   lineInSight,
+  besideAgain,
   leftPart,
   nameGroup,
   noticeClosed,
@@ -2368,7 +2369,8 @@ function ManageDialog({
   const asksTab = withBans ? 'bans' : 'requests';
   const answers = tabs.some((item) => item.id === asksTab);
   const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab, withBans);
-  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), (about) => {
+  const isChannelHere = (key: string) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === key);
+  const left = withoutGone(told, isChannelHere, (about) => {
     const { role, member, invite, ask, unban, mark, isBan } = about;
     return (role !== undefined && !room.roles.some(({ id }) => id === role)) ||    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || wasBanned(member.name, memberNews) || lookedUp.has(about))) ||
     (unban !== undefined && (isUnbanned(room, unban, memberNews) || lookedUp.has(about))) ||
@@ -2389,7 +2391,7 @@ function ManageDialog({
   const [errorTab, setErrorTab] = useState(tab);
   if (errorTab !== tab) {
     setErrorTab(tab);
-    setTold(leftPart);
+    setTold((now) => (tab === 'channels' ? besideAgain(leftPart(now), isChannelHere) : leftPart(now)));
   }
 
   useEffect(() => {

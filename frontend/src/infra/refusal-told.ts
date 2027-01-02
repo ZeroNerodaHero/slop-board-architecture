@@ -5,7 +5,7 @@ import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import type { Mark } from '@/infra/room-changes';
 import { store } from '@/infra/store';
-import { isSaid, lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
+import { isSaid, lateOf, NAMES_THE_PRESS, namedByChannel, SEERS_PART, seersLeft, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
 
 export interface About {
   role?: string;
@@ -78,6 +78,7 @@ export interface Told {
   quiet: boolean;
   unread?: Unsaved;
   over?: readonly Unsaved[];
+  aside?: readonly Unsaved[];
   form?: InForm;
   errorInForm?: ErrorInForm;
   deletes?: readonly OpenDelete[];
@@ -231,7 +232,7 @@ function errorInPlace(now: Told, open: OpenForm | null): Told {
 
 const holdsDelete = (up: NoticeUp | undefined): boolean => up !== undefined && up.errors.some((one) => one.mayLand);
 
-const withoutWords = ({ turn }: Told): Told => ({ ...NOTHING_TOLD, ...(turn && { turn }) });
+const withoutWords = ({ turn, aside }: Told): Told => ({ ...NOTHING_TOLD, ...(turn && { turn }), ...(aside && { aside }) });
 
 const lasting = ({ deletes = [] }: Told): readonly OpenDelete[] => deletes.filter((one) => one.error.mayLand);
 
@@ -306,6 +307,28 @@ export function inPlace(told: Told, open: OpenForm | null): Told {
   return beside({ ...withParts(rest, parts), quiet: true, ...((isNews || now.unread) && unread && { unread }), where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
 }
 
+const isReadInLine = ({ where, up }: Told): boolean => where.unsaved === 'line' && up === undefined;
+
+const partsLeft = (now: Told): readonly Unsaved[] => (isReadInLine(now) ? lineParts(now).flatMap((one) => seersLeft(one) ?? []) : []);
+
+function withLeft(next: Told, before: Told, open: OpenForm | null): Told {
+  const placed = inPlace(before, open);
+  const more = partsLeft(placed).filter((one) => !lineParts(next).some((part) => isAbout(part, one)));
+  const inForm = !next.form && placed.form?.where === 'line' ? seersLeft(placed.form.unsaved) : null;
+  return { ...(more.length > 0 ? withParts(next, more.reduce(withPart, lineParts(next))) : next), ...(placed.form && inForm && { form: { ...placed.form, unsaved: inForm, quiet: true } }) };
+}
+
+function withoutLeft(now: Told, next: Unsaved): Told {
+  if (!next.whats.includes(SEERS_PART)) return now;
+  const stays = (one: Unsaved) => (isAbout(one, next) && seersLeft(one) ? withoutPart(one, SEERS_PART) : one);
+  const { form, ...rest } = now;
+  const inForm = form && stays(form.unsaved);
+  const parts = lineParts(now);
+  const own = parts.flatMap((one) => stays(one) ?? []);
+  const isSame = own.length === parts.length && own.every((one, i) => one === parts[i]);
+  return { ...(isSame ? rest : withParts(rest, own)), ...(form && inForm && { form: { ...form, unsaved: inForm } }) };
+}
+
 const allParts = (now: Told): readonly Unsaved[] => [...lineParts(now), ...(now.form ? [now.form.unsaved] : [])];
 
 export const lateParts = (now: Told): readonly Unsaved[] => allParts(now).flatMap((one) => lateOf(one) ?? []);
@@ -335,7 +358,7 @@ export function pressedBeside(now: Told, open: OpenForm | null, own?: string): T
   const inForm = form && stillOut(form.unsaved);
   const { errorInForm: _, ...next } = hushed(rest, null, own);
   const { errorInForm } = pressedAgain(at, open, own);
-  return { ...next, ...(errorInForm && { errorInForm }), ...(form && inForm && { form: { ...form, unsaved: inForm, quiet: true } }) };
+  return withLeft({ ...next, ...(errorInForm && { errorInForm }), ...(form && inForm && { form: { ...form, unsaved: inForm, quiet: true } }) }, now, open);
 }
 
 export function leftPart(told: Told): Told {
@@ -344,7 +367,13 @@ export function leftPart(told: Told): Told {
   const away = lasting(now).flatMap((one) => (one.where === 'closed' ? [] : [{ ...one, where: 'notice' as const, after: null, channels: [], isAway: true }]));
   const unread = lateParts(now).reduce<Unsaved | null>(joined, null) ?? (lineParts(now).length === 0 ? now.unread : null);
   const left = { ...withoutWords(told), ...(unread && { unread, where: { ...NOTHING_TOLD.where, unsaved: 'notice' as const } }) };
-  return withDeletes({ ...left, ...(up && (holdsDelete(up) || (unread && up.unsaved === unread)) && { up }) }, away);
+  const aside = [...(told.aside ?? []), ...partsLeft(now)];
+  return withDeletes({ ...left, ...(aside.length > 0 && { aside }), ...(up && (holdsDelete(up) || (unread && up.unsaved === unread)) && { up }) }, away);
+}
+
+export function besideAgain({ aside = [], ...now }: Told, isHere: (channel: string) => boolean): Told {
+  const again = aside.filter((one) => keysOf(one).every(isHere));
+  return again.length === 0 || !isReadInLine(now) ? now : { ...withParts(now, again.reduce(withPart, lineParts(now))), quiet: true };
 }
 
 const hasLanded = ({ kept, late }: Unsaved): boolean => kept === true && late !== undefined && !late.isOut();
@@ -420,7 +449,7 @@ export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sig
 function withNext(now: Told, { isRange, ...one }: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
   const next = isRange ? named(one) : one;
   const at = closedInPlace(now, open);
-  const left = withoutEnded(at);
+  const left = withoutLeft(withoutEnded(at), next);
   const isOpen = open !== null && !isRange && Object.hasOwn(next.of ?? {}, open.key);
   const parts = lineParts(left);
   if (!isOpen || (!open.besideRange && parts.some((part) => isAbout(part, next)))) {
@@ -447,7 +476,9 @@ const withoutOver = (now: Told, over: Unsaved): Told => {
   return { ...withParts(all, lessOver(lineParts(now), over)), ...(news && { unread: news }) };
 };
 
-export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told {
+export const withoutOwn = (told: Told, of: Titles, open: OpenForm | null): Told => withLeft(withoutOwnWords(told, of, open), told, open);
+
+function withoutOwnWords(told: Told, of: Titles, open: OpenForm | null): Told {
   const { form: _form, errorInForm, unread, over = [], up, later = [], deletes = [], ...now } = inPlace(told, open);
   const stand = deletes.filter(({ error }) => error.mayLand || error.channel === undefined || !Object.hasOwn(of, error.channel));
   const isStill = up && (up.errors.length > 0 ? up.errors.some((one) => one !== errorInForm?.error || one.mayLand) : up.unsaved !== null && !keysOf(up.unsaved).every((key) => Object.hasOwn(of, key)));
@@ -470,6 +501,8 @@ function withoutEnded({ over = [], ...now }: Told): Told {
 
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
   const later = now.later && lessOver(now.later, over);
+  const aside = now.aside && lessOver(now.aside, over);
+  if (aside && aside.length !== now.aside?.length) return withoutUnsaved({ ...now, aside }, over, phone);
   if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return { ...now, ...(later && { later }), over: [...(now.over ?? []), over] };
   return withoutOver(now, over);
 }
