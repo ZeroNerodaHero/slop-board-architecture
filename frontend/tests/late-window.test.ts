@@ -7323,6 +7323,23 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
       })
 
+  test(`a lost list of roles is not told any more when another owner keeps the channel to another role while settings are closed, and they are opened again and nothing is saved, saved by ${by}`, async () => {
+    await wholeListLost()
+    assert.deepEqual(await closesTold(), [[NOTED], ['#one visibility']])
+    ;(globalThis as unknown as { told: { close: () => void } }).told.close()
+    await pass(500)
+    numbered(9)
+    await elsewhere({ roles: ['green'] })
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+    await press('channel-open-one')
+    assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), inWindow(), stage.shown], [only('green'), '', []])
+    await savesNothing()
+    assert.equal(inWindow(), '')
+    assert.deepEqual(await closesTold(), [[], []])
+  })
+
   for (const [what, then, told] of [
     ['tells that the server could not be reached', null, [[NOTED], ['#one visibility']]],
     ['tells nothing once that list arrived', { roles: ['blue'], hidden: false }, [[], []]],

@@ -2896,17 +2896,23 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const doubtedRefusals = useRef(new Map<string, DoubtedRefusal>());
   const asked = useRef<{ shown: ChannelDraft; isOther?: boolean } | null>(null);
   const clickedAt = useRef(0);
-  useEffect(
-    () =>
-      store.sub(roomAtom, () => {
-        const live = roomFollowed(server);
-        for (const { sight, ...press } of live ? pressedIn.current : []) {
-          const now = live && channelOf(live.channels, press);
-          if (sight && now) follows(sight, live, now);
-        }
-      }),
-    [server]
-  );
+  useEffect(() => {
+    const followsAll = () => {
+      const live = roomFollowed(server);
+      if (!live?.channels) return;
+      for (const { sight, ...press } of pressedIn.current) {
+        const now = channelOf(live.channels, press);
+        if (sight && now) follows(sight, live, now);
+      }
+      const lost = [...lostLists.values()].flat();
+      for (const item of live.channels) {
+        const key = channelLine(server, { uid: item.uid, from: item.name });
+        for (const { line, sight } of lost) if (sight && line === key) follows(sight, live, item);
+      }
+    };
+    followsAll();
+    return store.sub(roomAtom, followsAll);
+  }, [server]);
   const here = useWindowUp();
   const toldBy = useRef(new Map<string, number>());
   const lineAsks = useRef<{ opening: number; of: Titles } | null>(null);
