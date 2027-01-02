@@ -4003,7 +4003,7 @@ test("an everyone from before cancel that a role replaced is not sent again with
   assert.deepEqual([puts.filter((put) => put.endsWith('roles []')), puts.at(-1)], [[], 'one "news"'])
 })
 
-test('everyone picked before cancel, and again by taking the last role away in the form opened again, is stored beside what another owner picks meanwhile', async () => {
+test('everyone saved before cancel is not sent again when another owner gives one more role and the connection breaks, also with a role pressed on and off in the form opened again, and the line stands', async () => {
   byOther({ roles: ['red'] })
   await openOne()
   slow = /^PUT /
@@ -4018,7 +4018,7 @@ test('everyone picked before cancel, and again by taking the last role away in t
   }]
   await answerAll()
   await pass(1000)
-  assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name')], ['one/roles []', undefined, false])
+  assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [['one/roles []'], [false, true, true], 'channel visibility not saved: could not reach the server'])
 })
 
 test('a role taken away in the form opened again, sent at once behind an everyone from before cancel, keeps the other role', async () => {
@@ -8775,16 +8775,17 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual([stage.shown, whats], stays ? [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']] : [[], []])
       })
 
-  test(`a role a lost save of hers may still add does not light over the everyone she pressed, saved by ${by}`, async () => {
+  test(`everyone she pressed ends and the role lights when the page hears a role a lost save of hers may have added, saved by ${by}`, async () => {
     await addStillOut(false, 7)
     storing = true
     await press('channel-seers-everyone')
     numbered(8)
     await elsewhere({ roles: ['green'] })
-    assert.deepEqual(allLit(), [true, false, false, false])
-    await save()
+    assert.deepEqual(allLit(), only('green'))
+    puts.length = 0
+    if (has('channel-name')) await save()
     await pass(1000)
-    assert.deepEqual([rolesKept(), inWindow()], [[], ''])
+    assert.deepEqual([rolePuts(), rolesKept(), inWindow()], [[], ['green'], ''])
   })
 
   for (const ticksFirst of [false, true])
@@ -8843,7 +8844,7 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual([stage.shown, whats], [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']])
       })
 
-  test(`everyone pressed stays a pick while a lost save that adds a role can still land, also when a role of another lost save is deleted, saved by ${by}`, async () => {
+  test(`everyone pressed while a lost save that adds a role can still land ends when that role is heard, also when a role of another lost save is deleted, saved by ${by}`, async () => {
     await addStillOut(false)
     room = { ...room, roles: [...room.roles, role('yellow')] }
     await elsewhere({ roles: ['red', 'blue'] })
@@ -8852,12 +8853,12 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([allLit(), inWindow()], [only('everyone'), lostBefore])
     await press('channel-seers-everyone')
     await elsewhere({ roles: ['green'] })
-    assert.deepEqual([allLit(), inWindow()], [only('everyone'), here(lostBefore)])
+    assert.deepEqual(allLit(), only('green'))
     storing = true
     puts.length = 0
-    await save()
+    if (has('channel-name')) await save()
     await pass(1000)
-    assert.deepEqual([rolePuts(), rolesKept(), allLit(), inWindow()], [['one/roles []'], [], by === 'the keys' && only('everyone'), ''])
+    assert.deepEqual([rolePuts(), rolesKept()], [[], ['green']])
   })
 
   for (const [why, answer] of NO_ANSWER)
@@ -12221,14 +12222,14 @@ test('a role in doubt the page hears after a cooldown saved alone ends the quest
   assert.deepEqual([lit('seers-everyone', 'role-red'), keys.save!.dirty], [[false, true], false])
 })
 
-test('everyone saved as the answer to the question is sent again when the page hears the role in doubt and the connection breaks', async () => {
+test('everyone saved as the answer to the question is not sent again when the page hears the role in doubt and the connection breaks, and that role is lit', async () => {
   await askedOverEveryone()
   slow = /^PUT /
   await submit('channel-name')
   await elsewhere({ roles: ['red'], hidden: false })
   breaksOnce()
   await answerAll()
-  assert.deepEqual([puts, has('channel-name')], [['one/roles []', 'one/roles []'], false])
+  assert.deepEqual([puts, has('channel-name') && lit('seers-everyone', 'role-red'), inWindow()], [['one/roles []'], [false, true], 'channel visibility not saved: could not reach the server'])
 })
 
 for (const answer of ['pressing save once more', 'everyone'])
@@ -12600,14 +12601,14 @@ test("everyone the page held when its press went out at once does not take anoth
   assert.deepEqual(parts.at(-1), { add: ['green'], remove: [] })
 })
 
-test('everyone saved again after the question stays wanted when that save gets no answer and the page hears the role in doubt', async () => {
+test('everyone saved again after the question ends when that save gets no answer and the page hears the role in doubt', async () => {
   await askedOverEveryone()
   await saveLost('roles', NO_ANSWER[0]![1])
   await elsewhere({ roles: ['red'], hidden: false })
-  assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
   puts.length = 0
   await nameAndSave('solo')
-  assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red')], [['one "solo"'], true, [true, false]])
+  assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red')], [['one "solo"'], true, [false, true]])
 })
 
 test('after the question in a channel another owner opened meanwhile the form follows that owner to the role in doubt, and a name saved alone sends only the name', async () => {
@@ -28156,7 +28157,7 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
       puts.length = 0
       await save()
       await answerAll()
-      assert.deepEqual(puts.filter((put) => put.endsWith('/roles []')), [])
+      assert.deepEqual(puts, [])
     })
 
   for (const first of ['kept the channel to it', 'stored hers', 'left hers without an answer'])
@@ -29592,7 +29593,7 @@ for (const [channel, starts] of STARTS)
       assert.deepEqual([puts, has('channel-name'), inWindow().includes('pick everyone')], [['one "news"'], false, false])
     })
 
-    test(`a role in doubt and then everyone in a channel that was ${channel}: a name after it is lost goes out alone over another owner's role${channel === 'hidden' ? ', and everyone is not sent again' : ''}, when ${loss}`, async () => {
+    test(`a role in doubt and then everyone in a channel that was ${channel}: a name after it is lost goes out alone over another owner's role, and everyone is not sent again, when ${loss}`, async () => {
       byOther(starts as unknown as ByOther)
       await openOne()
       await press(channel === 'hidden' ? 'channel-role-red' : 'channel-role-blue')
@@ -29609,8 +29610,7 @@ for (const [channel, starts] of STARTS)
       assert.deepEqual([puts, has('channel-name')], [['one "news"'], true])
       puts.length = 0
       await submit('channel-name')
-      if (channel === 'hidden') return assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-blue'), inWindow()], [[], [false, true], 'channel visibility not saved: could not reach the server'])
-      assert.deepEqual([rolePuts(), has('channel-name')], [['news/roles []'], false])
+      assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-blue'), inWindow()], [[], [false, true], 'channel visibility not saved: could not reach the server'])
     })
   }
 
@@ -29740,7 +29740,7 @@ test('a form with nothing picked closes after a name stored without the power, w
 
 for (const [channel, starts] of STARTS)
   for (const loss of ['is stored', 'gets no answer'])
-    test(`everyone pressed over a role still out is sent when an everyone before it was heard and lost, in a channel that was ${channel}, when that role ${loss}`, async () => {
+    test(`everyone pressed over a role still out ${loss === 'is stored' ? 'is sent' : 'ends'} when an everyone before it was heard and lost, in a channel that was ${channel}, when that role ${loss === 'is stored' ? loss : 'gets no answer and is then heard'}`, async () => {
       byOther(starts as unknown as ByOther)
       await openOne()
       slow = /^PUT /
@@ -29755,11 +29755,12 @@ for (const [channel, starts] of STARTS)
       if (loss === 'is stored') await answerAll()
       else await losesEveryone(() => says(503, { error: 'broke' }))
       if (loss !== 'is stored') await elsewhere({ roles: ['blue'] })
-      assert.deepEqual([has('channel-name'), lit('seers-everyone')], [true, [true]])
+      const isSent = loss === 'is stored'
+      assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-blue')], [true, [isSent, !isSent]])
       puts.length = 0
       await submit('channel-name')
       await pass(500)
-      assert.deepEqual([rolePuts(), has('channel-name')], [['one/roles []'], false])
+      assert.deepEqual([rolePuts(), isSent && has('channel-name')], [isSent ? ['one/roles []'] : [], false])
     })
 
 
@@ -32813,6 +32814,7 @@ for (const [by, save] of BY_BOTH) {
       })
       test(`settings: everyone that had left ${at} and got no answer after another owner ${what} is not sent again, and the line stands, saved by ${by}`, async () => {
         await allOut(save, at === 'at once')
+        if (at === 'in turn') assert.deepEqual([inWindow(), stage.shown], [has('channel-name') ? 'channel visibility not saved: not your channel' : '#one visibility not saved: not your channel', []])
         await elsewhere(theirs)
         f4Answers(NOT_SURE)
         await f4End()
@@ -33165,17 +33167,142 @@ test('settings: everyone picked as the answer to the question about a red that g
   assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow(), stage.shown], [['one/roles []'], [false, true], '', []])
 })
 
-for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
-  test(`settings: everyone picked as the answer stays lit and the line goes when the page hears the red that got no answer, and the save sends everyone, saved by ${by}`, async () => {
-    await askedOverEveryone()
+const askedOverRed = async (from: string, save: () => Promise<void>) => {
+  storing = true
+  byOther({ hidden: true })
+  await openOne()
+  if (from === "everyone's") {
     await press('channel-seers-everyone')
-    assert.equal(inWindow(), 'channel visibility not saved: pick everyone or a role')
-    await elsewhere({ roles: ['red'], hidden: false })
-    assert.deepEqual([rolePuts(), lit('seers-everyone', 'role-red'), inWindow(), propsAt('channel-save').disabled], [[], [true, false], '', false])
+    await saveKey()
+  }
+  await press('channel-role-red')
+  lost = [ROLES_PUT, noLink]
+  await save()
+  await pass(1000)
+  lost = null
+  await press('channel-role-red')
+  await save()
+  await pass(600)
+  await press('channel-seers-everyone')
+  assert.deepEqual([lit('seers-everyone', 'role-red'), inWindow()], [[true, false], 'channel visibility not saved: pick everyone or a role'])
+  puts.length = 0
+}
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
+  const isKeys = by === 'the keys'
+  const heardOver = async (from: string, theirs: string[]) => {
+    await askedOverRed(from, save)
+    await elsewhere({ roles: theirs, hidden: false })
+    await pass(600)
+    assert.deepEqual([puts, has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), inWindow(), stage.shown], [[], isKeys && [false, true, theirs.includes('blue')], '', []])
+    if (isKeys) assert.equal(keys.save!.dirty, false)
+  }
+  for (const [from, theirs] of [["everyone's", ['red']], ['hidden', ['red']], ["everyone's", ['red', 'blue']]] as const)
+    test(`settings: everyone picked as the answer over a channel that was ${from} ends and the line goes when the page hears ${theirs.length === 1 ? 'the red' : 'blue beside the red'} that got no answer, and everyone pressed again is sent, saved by ${by}`, async () => {
+      await heardOver(from, [...theirs])
+      if (!isKeys) await press('channel-open-one')
+      await press('channel-seers-everyone')
+      await save()
+      await pass(600)
+      assert.deepEqual([puts, has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), inWindow(), stage.shown], [['one/roles []'], isKeys && [true, false, false], '', []])
+    })
+  test(`settings: the line comes back when another owner opens the channel after the red that got no answer ended the everyone picked as the answer, saved by ${by}`, async () => {
+    await heardOver("everyone's", ['red'])
+    await elsewhere({ roles: [], hidden: false })
+    await pass(600)
+    assert.deepEqual([puts, has('channel-name') && lit('seers-everyone', 'role-red'), inWindow(), stage.shown], [[], isKeys && [true, false], isKeys ? f4Unreached : '#one visibility not saved: could not reach the server', []])
+  })
+}
+for (const [by, save] of BY_BOTH) {
+  for (const [end, answer] of [['the connection breaks', noLink], ['it gets no answer', NOT_SURE]] as const)
+    test(`settings: a form opened again and left untouched stays open with the line when another owner ends the everyone saved before cancel and ${end}, saved by ${by}`, async () => {
+      await openOne()
+      await press('channel-role-red')
+      storing = true
+      await saveKey()
+      await pass(600)
+      slow = /^PUT /
+      await press('channel-seers-everyone')
+      await save()
+      await fuAgain()
+      await elsewhere({ roles: ['blue'] })
+      puts.length = 0
+      f4Answers(answer)
+      await f4End()
+      await pass(1000)
+      assert.deepEqual([rolePuts().length, has('channel-name') && f4Lit(), inWindow(), stage.shown], [1, [false, false, true], f4Unreached, []])
+    })
+  for (const [end, answer] of [['the connection breaks', noLink], ['it gets no answer', NOT_SURE]] as const)
+    test(`settings: the line stands at the top after cancel when another owner ends the everyone saved before it and ${end}, saved by ${by}`, async () => {
+      byOther({ roles: ['red'] })
+      await openOne()
+      slow = /^PUT /
+      await press('channel-seers-everyone')
+      await save()
+      await press('channel-cancel')
+      await elsewhere({ roles: ['blue'] })
+      puts.length = 0
+      f4Answers(answer)
+      await f4End()
+      await pass(1000)
+      assert.deepEqual([rolePuts().length, inWindow(), stage.shown], [1, '#one visibility not saved: could not reach the server', []])
+    })
+  test(`settings: everyone that waits is not sent once the power over channels is back when another owner kept the channel to a role while it was away, saved by ${by}`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await saveKey()
+    await press('channel-seers-everyone')
+    await save()
+    await mayOrder(false)
+    await elsewhere({ roles: ['blue'] })
+    await mayOrder(true)
+    await answerAll()
+    await pass(600)
+    if (!has('channel-name')) await press('channel-open-one')
+    assert.deepEqual([rolePuts(), f4Lit()], [[], [false, false, true]])
+  })
+}
+test('settings: the form closes at once and nothing is told when the power to save goes after the red that got no answer ended the everyone picked as the answer', async () => {
+  await askedOverRed("everyone's", saveKey)
+  await elsewhere({ roles: ['red'], hidden: false })
+  await powerGone(false)
+  await pass(600)
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '', []])
+})
+for (const [by, save] of BY_BOTH) {
+  test(`settings: everyone stored beside a name that is still out gives way at once to the role another owner keeps the channel to, saved by ${by}`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    type('channel-name', 'news')
+    await save()
+    await pass(300)
+    byOther({ roles: [], hidden: false })
+    waits.splice(0, 1)[0]!.go()
+    await pass(300)
+    puts.length = 0
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual([puts.filter((put) => ROLES_PUT.test(put)), lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [[], [false, false, true], ''])
+  })
+  test(`settings: a refused everyone gives way at once to the role another owner keeps the channel to, and the next save sends nothing for who sees it, saved by ${by}`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    await press('channel-seers-everyone')
+    type('channel-name', 'news')
+    lost = [/^PUT /, REFUSED]
     await save()
     await pass(600)
-    assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), stage.shown], [['one/roles []'], by === 'the keys', '', []])
+    lost = null
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+    puts.length = 0
+    await save()
+    await pass(600)
+    assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue')], [[], by === 'the keys' && [false, false, true]])
   })
+}
 
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
   test(`settings: a refused role another owner gives while nobody is lit is lit, and the save takes off only the one pressed off, saved by ${by}`, async () => {
