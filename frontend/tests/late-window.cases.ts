@@ -4534,8 +4534,8 @@ const LEFT_BEHIND: [string, ByOther, (last: () => Promise<void>) => Promise<void
     await elsewhere({ roles: ['blue'], hidden: false })
     slow = /^PUT /
     await press('channel-role-red')
-    await elsewhere({ roles: [] })
     await saveKey()
+    await elsewhere({ roles: [] })
     await press('channel-role-red')
     await last()
   }, ({ add, remove }) => remove?.includes('red') === true && add?.includes('blue') === true],
@@ -4721,9 +4721,9 @@ const LEFT_TO_THEM: [string, ByOther, (last: () => Promise<void>) => Promise<voi
   }, 'one/roles ["blue"]', [false, true, false], 'role-red', { add: ['red'], remove: [] }],
   ['a role put in the place of hers', { roles: ['blue'] }, async (last) => {
     await press('channel-role-red')
-    await elsewhere({ roles: ['red'] })
     slow = /^PUT /
     await saveKey()
+    await elsewhere({ roles: ['red'] })
     await press('channel-role-red')
     await last()
   }, 'one/roles ["blue","red"]', [true, false, false], 'role-blue', { add: ['blue'], remove: [] }],
@@ -27180,7 +27180,7 @@ test('who sees a channel, saved with the keys: what another manager picked is re
   assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-60'), keys.save!.dirty], [[false, true, true], false])
   await press('channel-role-red')
   await elsewhere({ roles: [], cooldown: 15 })
-  assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-15'), keys.save!.dirty], [[true, true, true], true])
+  assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-15'), keys.save!.dirty], [[true, false, true], true])
 })
 
 test('what I choose in a channel while its save is out stays over what another manager changed', async () => {
@@ -28166,6 +28166,179 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
       await save()
       await answerAll()
       assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+    })
+
+  const redBlueGreen = () => lit('role-red', 'role-blue', 'role-green')
+  const savesAlone = async (sent: unknown, closes = by === 'the button') => {
+    parts.length = 0
+    slow = null
+    await save()
+    await answerAll()
+    assert.deepEqual([parts, has('channel-name') && !keys.save!.dirty], [sent ? [sent] : [], closes ? false : true])
+  }
+  const keptRed = async () => {
+    withGreen()
+    await elsewhere({ roles: ['red'] })
+    await openOne()
+  }
+  const redStored = async () => {
+    withGreen()
+    await openOne()
+    await picksRole()
+    await save()
+    await elsewhere({ roles: ['red'] })
+    if (!has('channel-name')) await press('channel-open-one')
+  }
+  const addsBlue = { add: ['blue'], remove: [] }
+
+  test(`settings: a role of hers without an answer that the page read only after she ticked another one goes dark when another owner puts one in its place, and is not sent with the one she ticked, saved by ${by}`, async () => {
+    withGreen()
+    await openOne()
+    await picksRole()
+    slow = /^PUT /
+    await save()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await letsGo(BREAKS)
+    await letsGo(BREAKS)
+    await press('channel-role-blue')
+    await elsewhere({ roles: ['red'] })
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual(redBlueGreen(), [false, true, true])
+    parts.length = 0
+    slow = null
+    await save()
+    await answerAll()
+    assert.deepEqual(parts.at(-1), addsBlue)
+  })
+
+  test(`settings: a role another owner takes off goes dark beside the one she ticked when the channel is everyone's then, and her save adds hers, saved by ${by}`, async () => {
+    await keptRed()
+    await press('channel-role-blue')
+    await elsewhere({ roles: [] })
+    assert.deepEqual([lit('seers-everyone'), redBlueGreen()], [[false], [false, true, false]])
+    await savesAlone(addsBlue)
+  })
+
+  if (by === 'the keys')
+    test('settings: a stored role of hers goes dark in the same form when another owner puts another one in its place, which lights, and her save adds the one she ticked since', async () => {
+      await redStored()
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['green'] })
+      assert.deepEqual(redBlueGreen(), [false, true, true])
+      await savesAlone(addsBlue)
+    })
+
+  for (const [whose, starts] of [['the channel was kept to', keptRed], ['she had stored', redStored]] as const)
+    test(`settings: a role another owner gives beside the one ${whose} lights next to the role she ticked, and her save leaves it, saved by ${by}`, async () => {
+      await starts()
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['red', 'green'] })
+      assert.deepEqual(redBlueGreen(), [true, true, true])
+      await savesAlone(addsBlue)
+    })
+
+  test(`settings: nothing is left to send when another owner puts the role she ticked in the place of the one that was there, saved by ${by}`, async () => {
+    await keptRed()
+    await press('channel-role-blue')
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual([redBlueGreen(), keys.save!.dirty], [[false, true, false], false])
+    await savesAlone(null)
+  })
+
+  test(`settings: nothing is unsaved after a role that waited behind a cooldown is stored beside the one another owner put in the place of theirs, saved by ${by}`, async () => {
+    await keptRed()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await save()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await press('channel-role-blue')
+    await save()
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual(redBlueGreen(), [false, true, true])
+    storing = true
+    parts.length = 0
+    await answeredInOrder()
+    await pass(1000)
+    assert.deepEqual([parts, keptInOne(), has('channel-name')], [[addsBlue], ['blue', 'green'], by === 'the keys'])
+    if (by === 'the button') return
+    assert.deepEqual([redBlueGreen(), keys.save!.dirty], [[false, true, true], false])
+    await savesAlone(null)
+  })
+
+  if (by === 'the button')
+    test('settings: a form with a role that waited stays when the cooldown before it got no answer, after another owner put a role in the place of theirs', async () => {
+      await keptRed()
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await save()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-role-blue')
+      await save()
+      await elsewhere({ roles: ['green'] })
+      storing = true
+      lost = [COOLDOWN_PUT, () => says(502, { error: 'no answer here' })]
+      await answeredInOrder()
+      await pass(12_000)
+      assert.deepEqual([keptInOne(), has('channel-name'), stage.shown, inWindow()], [['blue', 'green'], true, [], 'channel cooldown not saved: no answer here'])
+    })
+
+  if (by === 'the button')
+    test('settings: a cooldown pressed while a role waits keeps the form open when that role is stored beside the one another owner put in the place of theirs', async () => {
+      await keptRed()
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await save()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-role-blue')
+      await save()
+      await press('channel-cooldown-30')
+      await elsewhere({ roles: ['green'] })
+      storing = true
+      await answeredInOrder()
+      await pass(1000)
+      assert.deepEqual([keptInOne(), has('channel-name') && lit('cooldown-30'), keys.save?.dirty], [['blue', 'green'], [true], true])
+    })
+
+  test(`settings: a role she took off lights when another owner gives it back after another one, and her save leaves it, saved by ${by}`, async () => {
+    await keptRed()
+    await press('channel-role-blue')
+    await press('channel-role-red')
+    await elsewhere({ roles: ['green'] })
+    assert.deepEqual(redBlueGreen(), [false, true, true])
+    await elsewhere({ roles: ['red', 'green'] })
+    assert.deepEqual(redBlueGreen(), [true, true, true])
+    await savesAlone(addsBlue)
+  })
+
+  test(`settings: a role another owner gives lights beside her pick while one she took off stays dark, saved by ${by}`, async () => {
+    withGreen()
+    room = { ...room, roles: [...room.roles, role('yellow')] }
+    await elsewhere({ roles: ['red', 'yellow'] })
+    await openOne()
+    await press('channel-role-yellow')
+    await press('channel-role-blue')
+    await elsewhere({ roles: ['red', 'yellow', 'green'] })
+    assert.deepEqual([...redBlueGreen(), ...lit('role-yellow')], [true, true, true, false])
+    await savesAlone({ add: ['blue'], remove: ['yellow'] })
+  })
+
+  for (const beside of ['cooldown', 'name'])
+    test(`settings: a role another owner puts in the place of theirs lights at once while a ${beside} of the same form is out, and her save adds only the one she ticked, saved by ${by}`, async () => {
+      await keptRed()
+      slow = /^PUT /
+      if (beside === 'cooldown') await press('channel-cooldown-15')
+      else type('channel-name', 'news')
+      await save()
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['green'] })
+      assert.deepEqual(redBlueGreen(), [false, true, true])
+      await answerAll()
+      assert.deepEqual(redBlueGreen(), [false, true, true])
+      await savesAlone(addsBlue)
     })
 
   const withYellow = () => (room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'yellow', name: 'yellow', channels: [] as never }] })
