@@ -1594,6 +1594,8 @@ interface ChannelDraft {
   onList?: string[];
   wasShut?: boolean;
   takenByThem?: string[];
+  leftList?: string[];
+  gaveBack?: string[];
   heardOwn?: number;
   behindOwn?: boolean;
   carriedIn?: string[];
@@ -2495,7 +2497,7 @@ function withLost(draft: ChannelDraft, sent: ChannelDraft, change: SeersChange |
 
 const isTheirs = (draft: ChannelDraft, room: GroupRoom, id: string): boolean => watched.get(channelLine(room.name, draft))?.theirs.has(id) === true;
 
-const isFromOthers = ({ atOpen = [], answers = [], pressedRoles = [], ...draft }: ChannelDraft, room: GroupRoom, id: string): boolean => (answers.includes(id) || (pressedRoles.includes(id) && !atOpen.includes(id))) && !isOwnStored(draft, room, id);
+const isFromOthers = ({ atOpen = [], answers = [], pressedRoles = [], gaveBack = [], ...draft }: ChannelDraft, room: GroupRoom, id: string): boolean => gaveBack.includes(id) || ((answers.includes(id) || (pressedRoles.includes(id) && !atOpen.includes(id))) && !isOwnStored(draft, room, id));
 
 function withTheirGift(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   if (!draft.asksWho || draft.picked?.seers !== true || draft.roles.length > 0 || item.hidden) return draft;
@@ -2516,7 +2518,9 @@ function withList(draft: ChannelDraft, room: GroupRoom, item: Channel, out: Chan
   const isStored = stored !== undefined && stored.n !== draft.heardOwn && brings(stored.press);
   const isHers = isStored || out.some(brings) || draft.tried.seers.includes(seersWord(kept, item.hidden));
   const takenByThem = [...(draft.takenByThem ?? []), ...(isHers ? [] : removed)].filter((id) => !kept.includes(id));
-  return { ...draft, onList: kept, takenByThem, heardOwn: isStored ? stored.n : draft.heardOwn, byThem: isHers ? draft.byThem?.filter((id) => kept.includes(id)) : kept };
+  const leftList = withIds(draft.leftList, removed);
+  const gaveBack = withIds(draft.gaveBack, isStored ? [] : added.filter((id) => draft.leftList?.includes(id))).filter((id) => kept.includes(id));
+  return { ...draft, onList: kept, takenByThem, leftList, gaveBack, heardOwn: isStored ? stored.n : draft.heardOwn, byThem: isHers ? draft.byThem?.filter((id) => kept.includes(id)) : kept };
 }
 
 function withOwnTakeOff(draft: ChannelDraft, id: string, room: GroupRoom, isOlderDue: boolean): ChannelDraft {
@@ -5147,7 +5151,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     (['seers', 'seers', 'cooldown', 'name'] as const).forEach((field, i) => {
       const end = ends[i];
       if (end?.status !== 'rejected') return;
-      press.failed(end.reason, field);
+      const isAsked = i === 1 && asks && !isUnasked && !refusedForSure(end.reason) && asksNow(asking);
+      press.failed(isAsked ? whyAsked(open) : end.reason, field);
       if (i === 1 && end.reason !== asksPick) noteUnanswered(open, end.reason);
     });
     if (isUnasked) endsGone(press, open, asksNow(open));
