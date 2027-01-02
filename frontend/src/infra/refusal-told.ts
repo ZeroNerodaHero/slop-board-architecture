@@ -68,6 +68,7 @@ export interface LineUnit {
 interface NoticeUp {
   errors: readonly PressError[];
   unsaved: Unsaved | null;
+  isNamed?: true;
 }
 
 export interface Told {
@@ -121,7 +122,7 @@ const withTitle = (error: PressError, title: string): PressError => {
 
 const toldInForm = (error: PressError, inForm: boolean): PressError => (error.title === undefined ? error : { ...error, inForm });
 
-export const errorLead = (error: PressError | null, phone = false): string | undefined => (!phone && error?.what && error.about?.ask !== undefined ? error.named : error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
+export const errorLead = (error: PressError | null, isNamed = false): string | undefined => (isNamed && error?.what ? error.named : error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
 
 export const byChannel = (error: PressError): PressError => (error.title === undefined ? error : { ...error, why: deleteText(error) });
 
@@ -362,10 +363,15 @@ function withoutTries(now: Told, isOver: (one: Unsaved) => boolean): Told {
 export const withoutLanded = (now: Told, phone: boolean): Told =>
   phone || now.where.unsaved === 'notice' || now.form?.where === 'notice' || !allParts(now).some(hasLanded) ? now : withoutTries(now, hasLanded);
 
+export const withoutPress = (told: Told, press: string): Told => withoutErrors(told, (error) => error?.channel === undefined && error?.press === press);
+
 export function withoutGone(told: Told, isHere: (channel: string) => boolean, isGone: (about: About) => boolean = () => false): Told {
-  const isOver = (error: PressError | null | undefined) => (error?.channel !== undefined && !isHere(error.channel)) || (error?.about !== undefined && isGone(error.about));
   const isLost = (one: Unsaved) => one.late !== undefined && keysOf(one).every((channel) => channel !== '' && !isHere(channel));
   if (allParts(told).some(isLost)) return withoutGone(withoutTries(told, isLost), isHere, isGone);
+  return withoutErrors(told, (error) => (error?.channel !== undefined && !isHere(error.channel)) || (error?.about !== undefined && isGone(error.about)));
+}
+
+function withoutErrors(told: Told, isOver: (error: PressError | null | undefined) => boolean): Told {
   const { errorInForm, ...rest } = told;
   const { deletes = [], line, laterErrors = [] } = told;
   if (![errorInForm?.error, line.error, ...deletes.map((one) => one.error), ...laterErrors].some(isOver)) return told;
@@ -570,20 +576,24 @@ function toTell(now: Told, phone: boolean): NoticeUp {
   const placeOf = (error: PressError) => all.deletes?.find((one) => one.error === error)?.where ?? where.error;
   const errors = [...laterErrors, ...lineUnits(all, true).flatMap(({ error }) => (error && isUp(placeOf(error)) ? [error] : []))];
   const inForm = errorInForm && !errorInForm.error.mayLand && isUp(errorInForm.where) && errors.length === 0 ? [errorInForm.error] : [];
-  return { errors: [...errors, ...inForm], unsaved: form && isUp(form.where) ? joined(unsaved, form.unsaved) : unsaved };
+  const [only, ...others] = [...errors, ...inForm];
+  const units = lineUnits(all);
+  const isBeside = units.length > 1 || units.some(({ parts }) => parts.length > 0);
+  const isNamed = !phone && only?.named !== undefined && others.length === 0 && (isBeside || only.about?.ask !== undefined);
+  return { errors: [...errors, ...inForm], unsaved: form && isUp(form.where) ? joined(unsaved, form.unsaved) : unsaved, ...(isNamed && { isNamed }) };
 }
 
-export function noticeOf(now: Told, phone: boolean): Refusal {
-  const { errors, unsaved } = now.up ?? toTell(now, phone);
-  return { error: oneError(errors), unsaved };
+export function noticeOf(now: Told, phone: boolean): Refusal & Pick<NoticeUp, 'isNamed'> {
+  const { errors, unsaved, isNamed } = now.up ?? toTell(now, phone);
+  return { error: oneError(errors), unsaved, ...(isNamed && { isNamed }) };
 }
 
 export function withNoticeUp(now: Told, phone: boolean): Told {
   if (now.up) return now;
-  const { errors, unsaved } = toTell(now, phone);
+  const { errors, unsaved, isNamed } = toTell(now, phone);
   if (errors.length === 0 && unsaved === null) return now;
   const { laterErrors: _, ...rest } = now;
-  return { ...rest, up: { errors, unsaved: errors.length > 0 ? null : unsaved } };
+  return { ...rest, up: { errors, unsaved: errors.length > 0 ? null : unsaved, ...(isNamed && { isNamed }) } };
 }
 
 export interface LeftRefusal {

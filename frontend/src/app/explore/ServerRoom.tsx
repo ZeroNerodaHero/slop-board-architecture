@@ -171,6 +171,7 @@ import {
   withNoticeUp,
   withFormChanged,
   withoutGone,
+  withoutPress,
   withoutLanded,
   withoutOwn,
   withoutUnsaved,
@@ -2294,6 +2295,8 @@ function saidOf(one: PressError | Unsaved, alone = false): { key: string; text: 
   return { key: `part ${keysOf(one).join(' ')}`, text: what ? `${what} ${text}` : text };
 }
 
+const isOfRole = (error: PressError | null, part: Unsaved | undefined): boolean => error?.about?.role !== undefined && error.about.member === undefined && part?.role === error.about.role;
+
 const drawn = (said: readonly { key: string; text: string; parts: string; isRead?: boolean }[]) =>
   said.flatMap(({ key, text, parts, isRead }) => [...(parts ? [<span key={`before ${key}`}>{parts}</span>] : []), <span key={key} aria-live={isRead ? 'off' : undefined}>{text}</span>]);
 
@@ -2424,13 +2427,13 @@ function ManageDialog({
   const titled = withTitles(told, titles);
   const withUp = waits ? titled : withNoticeUp(titled, phone);
   if (withUp !== told) setTold(withUp);
-  const notice = waits ? NOTHING_TOLD.line : noticeOf(withUp, phone);
+  const notice: ReturnType<typeof noticeOf> = waits ? NOTHING_TOLD.line : noticeOf(withUp, phone);
   const named = toldNow(told, titles);
   const shown = inPlace(named, openForm);
   const units = lineUnits(shown);
   const isAlone = units.length === 1 && units[0]?.error === null && units[0].parts.length === 1;
   const lineSaid = units.flatMap(({ error, parts }, unit) =>
-    [...(error ? [{ ...saidOf(units.length > 1 || parts.length > 0 || error.about?.ask !== undefined ? byPart(error) : error.channel !== openForm?.key ? byChannel(error) : error), isRead: isReadError(shown, error) }] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : i === 1 && error?.channel !== undefined ? ', ' : '; ' }))
+    [...(error ? [{ ...saidOf(units.length > 1 || parts.length > 0 || error.about?.ask !== undefined ? byPart(error) : error.channel !== openForm?.key ? byChannel(error) : error), isRead: isReadError(shown, error) }] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : i === 1 && (error?.channel !== undefined || isOfRole(error, parts[0])) ? ', ' : '; ' }))
   );
   const formSaid = [shown.errorInForm?.error, shown.form?.unsaved].flatMap((one) => (one ? [saidOf(one, true)] : [])).map((said, i) => ({ ...said, parts: i > 0 ? ', ' : '' }));
   const hasFormText = formSaid.length > 0;
@@ -2458,10 +2461,12 @@ function ManageDialog({
 
   const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, isTried, part, about } = {}) => {
     const same = sameAccount();
+    const tried = isTried ? asks?.replaceAll(': ', ':\u00a0') : undefined;
     const pressed = (pressCount.current += 1);
     const [own = press] = Object.keys(afterClose?.(new Error()).of ?? {});
     const member = room.roster?.find(({ name }) => name === about?.member);
     const hadMark = member !== undefined && about?.mark !== undefined && !markGone(room, member.name, about.mark, memberNews);
+    if (!work) return setTold((now) => withoutPress(now, own));
     setTold((now) => pressedBeside(now, form.current, own));
     try {
       await work();
@@ -2469,13 +2474,13 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         if (about?.invite) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
         setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
-      } else onUnsaved(afterClose ? afterClose(err) : ofPart(undone(doing, what, err), part));
+      } else onUnsaved(afterClose ? afterClose(err) : ofPart(undone(doing, what, tried && !(err instanceof Unknown) ? new Unknown(tried, err) : err), part));
     }
   };
 
@@ -2639,7 +2644,7 @@ function ManageDialog({
           </div>
         )}
       </div>
-      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} lead={errorLead(notice.error, phone)} onGone={goneOf('error')} onClose={heardOf('error')} />
+      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} lead={errorLead(notice.error, notice.isNamed)} onGone={goneOf('error')} onClose={heardOf('error')} />
       {!notice.error && <TextNotice key={`unsaved ${told.turn ?? 0}`} id={noticeId} text={inNotice.text} what={inNotice.what} onGone={goneOf('unsaved')} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm

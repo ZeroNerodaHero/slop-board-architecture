@@ -5178,7 +5178,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
     const same = sameAccount();
     wantedOf.current.set(open.opening, open);
     const pressed = roleEdits(open.edits).map(([field, { value }]): [RoleField, RoleValue] => [field, typeof value === 'string' ? value.trim() : value]);
-    void saveInTurn(turnKey(server, `role ${open.id}`), tell, roleParts(open.id, pressed, room), open.opening, (press, waited, turn: Turn<RoleOwed>) =>
+    void saveInTurn(turnKey(server, `role ${open.id}`), (unsaved, by) => tell(unsaved && { ...unsaved, role: open.id }, by), roleParts(open.id, pressed, room), open.opening, (press, waited, turn: Turn<RoleOwed>) =>
       same() ? send(open, stay, waited, press, turn) : Promise.resolve(), {
         holds: () => {
           const role = roomNow(room).roles.find((one) => one.id === open.id);
