@@ -157,7 +157,7 @@ const neverWritten = (box, prepare) => async (at) => {
   same([await at.crossed(), await at.stays()], [false, false], 'words on the device during and after the reload');
 };
 
-const comesBackAnd = (then, want) => async (at) => {
+const comesBackAnd = (want) => async (at) => {
   const { page, net } = at;
   await page.evaluate(() => {
     history.pushState(null, '', '/groups/club');
@@ -180,8 +180,12 @@ const comesBackAnd = (then, want) => async (at) => {
   await until(null, () => at.box(), 'the group is left');
   await wait(300);
   await page.evaluate(() => history.forward());
-  await until('', () => at.box(), 'the box after coming back', 20000);
-  await then(at);
+  await until(WORDS, () => at.box(), 'the box after coming back', 20000);
+  await page.locator(BOX).first().click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await until('', () => at.box(), 'the emptied box');
+  if (want) await at.type(want);
   same(await page.evaluate(() => window.here), true, 'the page before the reload');
   go();
   await at.reloaded();
@@ -193,12 +197,9 @@ const CASES = {
   'words emptied after leaving and coming back': {
     wide: true,
     path: '/groups',
-    run: comesBackAnd(async (at) => {
-      await at.type('x');
-      await at.page.keyboard.press('Backspace');
-    }, '')
+    run: comesBackAnd('')
   },
-  'words typed again after leaving and coming back': { wide: true, path: '/groups', run: comesBackAnd((at) => at.type('newer words'), 'newer words') },
+  'words typed again after leaving and coming back': { wide: true, path: '/groups', run: comesBackAnd('newer words') },
   'a group on a phone': { run: back },
   'a group on a computer': { wide: true, run: back },
   'another account after the reload': { wide: true, run: nothingFor('bob') },

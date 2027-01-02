@@ -617,8 +617,8 @@ const TESTS = {
     const top = () => topOf(page, '#pin-sheet');
     await page.locator('#pin-sheet-open').click();
     await page.locator('#pin-sheet-list li').nth(2).waitFor();
-    let rest = NaN;
-    await reaches(top, (now) => now === rest || ((rest = now), false), 'down');
+    const rest = await page.evaluate(() => document.querySelector('#pin-sheet').parentElement.getBoundingClientRect().top);
+    await reaches(top, (now) => now === rest, 'down');
     const [px, py] = await middle(page, '#pin-sheet-list li:nth-child(2)');
     await page.finger.down(px, py);
     for (const by of [20, 30, 40]) await page.finger.move(px, py - by);
@@ -649,8 +649,8 @@ const TESTS = {
     const top = () => topOf(page, '#pin-sheet');
     await page.locator('#pin-sheet-open').click();
     await page.locator('#pin-sheet-list li').nth(2).waitFor();
-    let rest = NaN;
-    await reaches(top, (now) => now === rest || ((rest = now), false), 'down');
+    const rest = await page.evaluate(() => document.querySelector('#pin-sheet').parentElement.getBoundingClientRect().top);
+    await reaches(top, (now) => now === rest, 'down');
     const [x, y] = await middle(page, '#pin-sheet-handle');
     await page.finger.down(x, y);
     for (const by of [20, 30, 40]) await page.finger.move(x, y - by);

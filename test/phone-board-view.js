@@ -401,7 +401,7 @@ const TESTS = {
         page.evaluate((columns) => {
           const grid = document.querySelector('#board-skeleton-grid');
           const all = [...(grid.children.length === 1 ? grid.firstElementChild : grid).children].slice(0, 2).map((el) => el.getBoundingClientRect());
-          const bone = grid.querySelector('.animate-pulse, [aria-hidden]').getBoundingClientRect();
+          const bone = grid.querySelector('[aria-hidden]').getBoundingClientRect();
           return { left: all[0].left, top: all[0].top, width: all[0].width, beside: all[1].top === all[0].top, picture: [bone.width, bone.height].map(Math.round).join() };
         });
       await page.locator('#board-skeleton-grid').waitFor();
