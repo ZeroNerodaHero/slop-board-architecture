@@ -2019,10 +2019,22 @@ function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel, n?: nu
   ];
 }
 
+const isBack = ({ roles, was }: ChannelDraft, id: string): boolean => seersWord(roles.includes(id) ? roles.filter((one) => one !== id) : [...roles, id]) === seersWord(was.roles);
+
 const UNTAPPED = { tapped: undefined, tappedWait: undefined };
 
 const isPutBack = (draft: ChannelDraft, item: Channel): boolean =>
   draft.tapped === true && !draft.cleared && (!item.hidden || (draft.roles.length > 0 && !draft.lent && draft.tried.seers.length === 0));
+
+const isStillHidden = ({ was, hidSince, opened, roles, tried, cleared, aside }: ChannelDraft): boolean => was.hidden === true && !hidSince && !opened && !cleared && !aside && roles.length === 0 && tried.seers.length === 0;
+
+function withoutPutBack(draft: ChannelDraft, item: Channel, out: ChannelDraft[]): ChannelDraft {
+  const { picked, tried, was, cooldown } = draft;
+  const isOwn = (field: 'seers' | 'cooldown') => out.some((one) => (one.picked?.[field] !== undefined && !(field === 'seers' && isStillHidden(one))) || one.onItsWay?.[field] !== undefined || (field === 'seers' && one.aside === true));
+  const seers = picked?.seers === true && (isPutBack(draft, item) || isStillHidden(draft)) && !seersChanged(draft) && tried.seers.length === 0 && !draft.onItsWay?.seers && !isOwn('seers');
+  const waits = picked?.cooldown === true && draft.tappedWait === true && cooldown === was.cooldown && tried.cooldown.length === 0 && !draft.onItsWay?.cooldown && !isOwn('cooldown');
+  return seers || waits ? { ...draft, picked: { ...picked, ...(seers && { seers: undefined }), ...(waits && { cooldown: undefined }) } } : draft;
+}
 
 const opensTo = ({ closed }: ChannelDraft, item: Channel, roles: string[]): boolean => closed === true && !item.hidden && roles.length === 0;
 
@@ -3031,10 +3043,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     setDraft(closes ? null : { ...draft, closesAfter: undefined });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
-    const stood = settledOf(draft);
     const isOut = saving?.draft.opening === draft.opening;
-    const isListOut = isOut && (saving.draft.picked?.seers !== undefined || saving.draft.onItsWay?.seers !== undefined || saving.draft.onItsWay?.isPast === true);
-    const next = isListOut ? hiddenSince(stood, room, draftItem) : isOut ? hiddenSince(stood.picked?.seers || stood.tried.seers.length > 0 || draftItem.hidden || keptIds(room, draftItem).length === 0 ? besideTheirs(stood, room, draftItem) : renewed(stood, room), room, draftItem) : followed(besideTheirs(withPickOverAll(withTakeOffOver(stood, room), room), room, draftItem), room);
+    const outNow = allHeld<ChannelDraft>(lineOf(draft)).map(({ held }) => held);
+    const isNoneLost = ![...lostLists.values()].flat().some(({ line }) => line === lineOf(draft));
+    const stood = outNow.length > 0 && isNoneLost ? withoutPutBack(settledOf(draft), draftItem, outNow) : settledOf(draft);
+    const isListOut = isOut && ((saving.draft.picked?.seers !== undefined && !(isStillHidden(saving.draft) && isNoneLost)) || saving.draft.onItsWay?.seers !== undefined || saving.draft.onItsWay?.isPast === true);
+    const next = isListOut ? hiddenSince(stood, room, draftItem) : isOut ? hiddenSince(stood.picked?.seers || stood.tried.seers.length > 0 || draftItem.hidden || (keptIds(room, draftItem).length === 0 && !isNoneLost) ? besideTheirs(stood, room, draftItem) : renewed(stood, room), room, draftItem) : followed(besideTheirs(withPickOverAll(withTakeOffOver(stood, room), room), room, draftItem), room);
     const isSent = next.picked?.seers !== undefined && ((isOut && saving.draft.picked?.seers !== undefined) || next.isSent === true);
     const isOver = next.cleared !== undefined && !next.picked?.seers && keptIds(room, draftItem).length > 0;
     if (next !== draft || isOver || isSent !== (draft.isSent === true) || (isOut && draft.givenOff)) setDraft({ ...next, isSent, ...(isOut && { givenOff: undefined }), ...(isOver && { cleared: undefined }) });
@@ -4307,6 +4321,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     let listLost = false;
     let sentSeers: ChannelOwed['seers'];
     let late: unknown;
+    let isStored = false;
     const orLeft = async (field: ChannelField, sent: () => Promise<unknown>, asksMore = false) => {
       answered = field;
       try {
@@ -4410,6 +4425,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           noteStored('seers', open, turn.pressed.n);
           press.overRefused('seers', leavesOut(open));
           dropOlderDoubts(open);
+          isStored = true;
         });
         if (!same()) return;
         if (!left.includes('seers') && seers !== 'pick' && !turnedDown.includes('seers') && !isUnsent('seers') && !aside)
@@ -4428,6 +4444,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           );
           noteAnswered(open, 'cooldown', turn.pressed.n);
           noteStored('cooldown', open, turn.pressed.n);
+          isStored = true;
         });
         if (!same()) return;
         if (!left.includes('cooldown') && !turnedDown.includes('cooldown') && !isUnsent('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
@@ -4450,6 +4467,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         const after = roomNow(room);
         inOpen((now) => renewed(withPickOverAll({ ...now, from: clean, saved: true, staysOn: left.includes('seers'), isBarred: keepsBarred(), ...(left.length + turnedDown.length === 0 && { isRefused: undefined }), ...(now.name === open.name && { name: clean, ...(open.typed && !mayStillCome(nameAt(after, now), 'name', clean) && { typed: false }) }) }, after), after));
     } catch (err) {
+      if (isStored && left.length === 0 && (answered as ChannelField) === 'name' && refusedForSure(err)) inOpen((now) => ({ ...now, saved: true }));
       if (!cut.aborted) failed(err);
     } finally {
       if (aside && !cut.aborted) {
@@ -4670,7 +4688,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                             aria-describedby={why === null ? undefined : `channel-role-${role.id}-why`}
                             className={cn('gap-1.5 font-semibold', !on && 'text-textTertiary', why !== null && 'cursor-not-allowed opacity-50')}
                             style={on ? { color: roleInk(role.color), borderColor: role.color } : undefined}
-                            onClick={() => why === null && setDraft(withOpenAgain(withOwnTakeOff((savedOver(open) ? pickedAfter : asShown)({ ...withTouched(withNoneStored(open, room), role.id, keptIds(room, item)), pressedRoles: [...(open.pressedRoles ?? []), role.id], tapped: open.picked?.seers ? open.tapped : true, picked: { ...open.picked, seers: true }, opened: false, forAll: false, overOut: isListOut(open), roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] }), role.id, room, mayStillArrive(open, room, item)), room))}
+                            onClick={() => why === null && setDraft(withOpenAgain(withOwnTakeOff((savedOver(open) ? pickedAfter : asShown)({ ...withTouched(withNoneStored(open, room), role.id, keptIds(room, item)), pressedRoles: [...(open.pressedRoles ?? []), role.id], tapped: open.picked?.seers && !(open.isRefused && isBack(open, role.id)) ? open.tapped : true, picked: { ...open.picked, seers: true }, opened: false, forAll: false, overOut: isListOut(open), roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] }), role.id, room, mayStillArrive(open, room, item)), room))}
                           >
                             <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
                             {role.name}
@@ -4699,7 +4717,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                         id={`channel-cooldown-${seconds}`}
                         type="button"
                         aria-pressed={open.cooldown === seconds}
-                        onClick={() => setDraft({ ...open, tappedWait: open.picked?.cooldown ? open.tappedWait : true, picked: { ...open.picked, cooldown: true }, cooldown: seconds, cooldownPick: opened() })}
+                        onClick={() => setDraft({ ...open, tappedWait: open.picked?.cooldown && !(open.isRefused && seconds === open.was.cooldown) ? open.tappedWait : true, picked: { ...open.picked, cooldown: true }, cooldown: seconds, cooldownPick: opened() })}
                         className={cn(
                           'py-1.5 text-sm font-semibold slim:min-h-10 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
                           open.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'

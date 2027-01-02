@@ -26966,3 +26966,112 @@ for (const by of ['the keys', 'the button'])
         await pass(500)
         assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "second"'], false, ''])
       })
+
+const redOffAndOn = async () => {
+  for (let i = 0; i < 2; i += 1) await press('channel-role-red')
+}
+const sendsOnlyName = async (name: string) => {
+  slow = null
+  lost = null
+  puts.length = 0
+  await nameAndSave(name)
+  await pass(600)
+  assert.deepEqual(puts.map((put) => put.replace(/^\w+ /, '')), [`"${name}"`])
+}
+for (const [what, more, theirs, shown] of [
+  ['pressed off and on', 0, { roles: [] }, [true, false, false, false]],
+  ['pressed off and on once more after the save', 1, { roles: ['blue'] }, [false, false, true, false]]
+] as [string, number, ByOther, boolean[]][])
+  test(`settings: a stored role ${what} follows another owner at once while the name is out`, async () => {
+    withThree({ roles: ['red'] })
+    await openOne()
+    await redOffAndOn()
+    slow = /^PUT /
+    await nameAndSave('news')
+    if (more) await redOffAndOn()
+    await elsewhere(theirs)
+    assert.deepEqual(litAll(), shown)
+  })
+test('settings: a cooldown put back follows another owner at once while the name is out', async () => {
+  await openOne()
+  for (const id of ['channel-cooldown-15', 'channel-cooldown-0']) await press(id)
+  slow = /^PUT /
+  await nameAndSave('news')
+  await elsewhere({ cooldown: 60 })
+  assert.deepEqual(lit('cooldown-0', 'cooldown-60'), [false, true])
+})
+for (const ends of ['refused', 'stored'])
+  test(`settings: a stored role pressed off and on while another name is out follows another owner at once, the names ${ends}`, async () => {
+    withThree({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await nameAndSave('first')
+    await redOffAndOn()
+    await nameAndSave('second')
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual(litAll(), [false, false, true, false])
+    if (ends === 'stored') return
+    lost = REFUSES_NAME
+    await answerAll()
+    assert.deepEqual(litAll(), [false, false, true, false])
+    await sendsOnlyName('third')
+  })
+test('settings: a cooldown put back after it was refused with a name follows another owner', async () => {
+  await openOne()
+  await press('channel-cooldown-15')
+  lost = [/^PUT /, () => says(403, { error: 'not allowed' })]
+  await nameAndSave('news')
+  await pass(600)
+  lost = null
+  await press('channel-cooldown-0')
+  await elsewhere({ cooldown: 60 })
+  assert.deepEqual(lit('cooldown-0', 'cooldown-60'), [false, true])
+  await sendsOnlyName('third')
+})
+test('settings: a stored role follows another owner after a role beside it was refused with a name and unticked', async () => {
+  withThree({ roles: ['red'] })
+  await openOne()
+  await press('channel-role-blue')
+  lost = [/^PUT /, () => says(403, { error: 'not allowed' })]
+  await nameAndSave('news')
+  await pass(600)
+  lost = null
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['green'] })
+  assert.deepEqual(litAll(), [false, false, false, true])
+  await sendsOnlyName('third')
+})
+test('settings: a role stored beside a refused name follows another owner', async () => {
+  withThree({ roles: ['red'] })
+  storing = true
+  await openOne()
+  await press('channel-role-green')
+  await press('channel-role-red')
+  lost = REFUSES_NAME
+  await nameAndSave('news')
+  await pass(600)
+  assert.deepEqual(litAll(), [false, false, false, true])
+  await elsewhere({ roles: ['blue'] })
+  assert.deepEqual(litAll(), [false, false, true, false])
+  await sendsOnlyName('third')
+})
+test('settings: a cooldown stored beside a refused name follows another owner', async () => {
+  await openOne()
+  await press('channel-cooldown-15')
+  lost = REFUSES_NAME
+  await nameAndSave('news')
+  await pass(600)
+  byOther({ cooldown: 15 })
+  await elsewhere({ cooldown: 60 })
+  assert.deepEqual(lit('cooldown-15', 'cooldown-60'), [false, true])
+  await sendsOnlyName('third')
+})
+test('settings: a role pressed on and off in a hidden channel follows another owner at once while the name is out', async () => {
+  withThree({ hidden: true })
+  await openOne()
+  await redOffAndOn()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await elsewhere({ roles: ['blue'], hidden: false })
+  assert.deepEqual(litAll(), [false, false, true, false])
+})
