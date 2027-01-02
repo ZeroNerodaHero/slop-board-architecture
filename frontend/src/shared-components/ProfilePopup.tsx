@@ -1,4 +1,4 @@
-import { RiArrowRightLine, RiCloseLine } from '@remixicon/react';
+import { RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -33,10 +33,14 @@ import { useTabTitle } from '@/infra/use-tab-title';
 const WORDS = 'text-sm font-semibold text-primaryBlue underline-offset-2 hover:underline';
 const NAME = 'min-w-0 max-w-full truncate text-[1.375rem] font-[650] leading-8 max-md:text-xl max-md:leading-7';
 const NAME_LINK = cn(
-  'group relative -ml-2 -mr-1 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-control border border-transparent px-2 outline-none transition-colors duration-150 max-md:h-7',
+  'relative -ml-2 -mr-1 inline-flex h-8 min-w-0 items-center rounded-control border border-transparent px-2 outline-none transition-colors duration-150 max-md:h-7',
   'hover:border-secondaryStroke hover:bg-backgroundTertiary hover:text-primaryBlueHover focus-visible:border-primaryBlue',
   "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-bottom-1 max-md:after:-top-3 max-md:after:content-['']"
 );
+const FACE = 'h-20 w-20 text-3xl max-md:h-14 max-md:w-14 max-md:text-2xl';
+const FACE_LINK =
+  'group/face flex shrink-0 cursor-pointer self-start rounded-avatar outline-none transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+const FACE_LIT = 'transition-colors duration-150 group-hover/face:border-primaryBlue group-has-[#profile-popup-page:focus-visible]/head:border-primaryBlue';
 const PAD = 'px-6 pb-8 pt-5 max-md:px-4 max-md:pb-[calc(2.5rem+env(safe-area-inset-bottom))] max-md:pt-[1.125rem]';
 const MIDDLE = 'absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center text-sm text-textSecondary max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]';
 const SIZE = {
@@ -275,11 +279,19 @@ export function ProfileCard({
     <>
       <header
         className={cn(
-          'relative flex shrink-0 gap-4 border-b px-5 py-[1.125rem] max-md:grid max-md:grid-cols-[3.5rem_minmax(0,1fr)] max-md:gap-3.5 max-md:px-4 max-md:pb-4 max-md:pt-0',
+          'group/head relative flex shrink-0 gap-4 border-b px-5 py-[1.125rem] max-md:grid max-md:grid-cols-[3.5rem_minmax(0,1fr)] max-md:gap-3.5 max-md:px-4 max-md:pb-4 max-md:pt-0',
           short ? 'border-transparent' : 'border-primaryStroke'
         )}
       >
-        <Face name={name} version={avatar} className="h-20 w-20 text-3xl max-md:h-14 max-md:w-14 max-md:text-2xl" />
+        {openedOn === page ? (
+          <Face name={name} version={avatar} className={FACE} />
+        ) : (
+          <Tooltip content={goWords}>
+            <Link id="profile-popup-face" to={page} onClick={close} draggable={false} tabIndex={-1} aria-hidden className={FACE_LINK}>
+              <Face name={name} version={avatar} className={cn(FACE, FACE_LIT)} />
+            </Link>
+          </Tooltip>
+        )}
         <div className={cn('flex min-w-0 flex-1 flex-col gap-2.5 max-md:contents', mine ? 'justify-center' : 'justify-between')}>
           <div className="flex min-w-0 items-center gap-2.5 pr-11 max-md:flex-col max-md:items-stretch max-md:gap-1 max-md:pr-[3.25rem]">
             <h2 className="flex min-w-0 items-center gap-2.5 text-base">
@@ -293,11 +305,6 @@ export function ProfileCard({
                     <span id="profile-popup-title" className={NAME}>
                       {name}
                     </span>
-                    <RiArrowRightLine
-                      aria-hidden
-                      size={18}
-                      className="shrink-0 text-primaryBlue transition-transform duration-150 group-hover:translate-x-[3px] motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
-                    />
                   </Link>
                 </Tooltip>
               )}
