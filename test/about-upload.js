@@ -116,8 +116,8 @@ const waiting = async ({ page }) => {
   const [busy, off] = await page.locator('#about-done').evaluate((el) => [el.getAttribute('aria-busy'), el.disabled]);
   expect(busy === 'true' && off, `publish can be pressed again: busy ${busy}, off ${off}`);
 };
-const showsNew = async ({ page, phone }) => {
-  if (phone) await page.goto(`${BASE}/profile/billy`);
+const showsNew = async ({ page }, left) => {
+  if (left) await page.goto(`${BASE}/profile/billy`);
   await page.locator('#profile-billy').waitFor();
   const words = (await page.locator('#profile-billy').innerText()).split('words').length - 1;
   expect(words === 1, `the page from before is shown: ${words} texts, not 1`);
@@ -207,7 +207,7 @@ const tests = {
     await closed(at);
     expect(at.api.sent.filter((what) => what === 'publish').length === 1, `sent ${at.api.sent}`);
     expect(files(at.api.live) === '0,77' && at.api.draft === null, `live ${files(at.api.live)}, draft ${files(at.api.draft)}`);
-    await showsNew(at);
+    await showsNew(at, at.phone);
   },
   'turning while publish is on its way shows the new page': async (at) => {
     at.api.publishMs = HELD_MS;
@@ -216,7 +216,7 @@ const tests = {
     await until(() => at.api.sent.includes('publishing'), 'publish went out');
     await turn(at);
     await closed(at);
-    await showsNew(at);
+    await showsNew(at, at.phone);
     await at.page.locator('#about-edit').click();
     await at.page.locator('#about-canvas [data-block]').first().waitFor();
     expect((await at.page.locator('#about-done').textContent()) === 'done', 'the next edit does not start fresh');
@@ -237,7 +237,7 @@ const tests = {
     await at.page.locator('#about-done').click();
     await closed(at);
     expect(files(at.api.live) === '0,0', `live ${files(at.api.live)}`);
-    await showsNew(at);
+    await showsNew(at, !at.phone);
   },
   'a loaded preset drops the picture on its way': async (at) => {
     await upload(at);
