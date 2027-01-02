@@ -1,6 +1,5 @@
 const { join } = require('node:path');
 const playwright = require('./browser');
-const scrollBarsOfAnIphone = require('./browser/iphone-bars');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -111,7 +110,6 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
   page.on('console', (line) => line.type() === 'error' && !/^(Failed to load resource|ResizeObserver loop)/.test(line.text()) && errors.push(line.text().slice(0, 200)));
   page.setDefaultTimeout(15000);
   await page.goto(`${BASE}/profile/ann`, { waitUntil: 'domcontentloaded' });
-  if (touch && browser.browserType().name() === 'webkit') await scrollBarsOfAnIphone(page);
   if (edit) {
     await page.locator('#about-edit').click();
     await page.locator('#about-undo').waitFor();
@@ -171,6 +169,7 @@ const toRefused = async ({ page, press }) => {
   await wait(300);
 };
 
+const apart = (a, b) => Math.max(b.x - a.right, a.x - b.right, b.y - a.bottom, a.y - b.bottom);
 const overlap = (a, b) => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom;
 const spot = (page, what) =>
   page.evaluate((one) => {
@@ -1042,6 +1041,8 @@ const CASES = {
       await press('#about-preview-publish');
       const label = await one(page, NOTHING);
       for (const what of ['#about-preview-publish', '#about-preview-save-preset', '#about-preview-copy', '#about-preview-open', '#about-preview-close']) same(overlap(label, await spot(page, what)), false, `the words lie on ${what}`);
+      const gap = apart(label, await spot(page, '#about-preview-publish'));
+      same(gap >= 4, true, `${gap.toFixed(2)} px between the words and publish are 4 or more`);
       same(await places(page, FOOT), before, 'places with the words');
       await wait(1500);
       await one(page, NOTHING);

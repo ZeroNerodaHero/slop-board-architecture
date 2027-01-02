@@ -20,6 +20,11 @@ right margin. it is a width and not a margin on `html`, because Safari lays the 
 gone, and a page that is too narrow for that moment can lose its place. the dark cover is drawn over the whole window,
 so no strip is left. a phone's bar takes no room, so nothing is held there.
 
+the 6px of `::-webkit-scrollbar` in `globals.css` are left out only where the window is under 768px and the main pointer
+is a finger, by the same `(pointer: coarse)` that `bar-room.ts` asks. so a phone keeps no room for a bar, whether its
+browser knows the rule or not. a tablet or touch laptop from 768px up and every computer with a mouse keep the 6px: without
+them Windows would draw its own wide bar. a Windows tablet in a window under 768px may still get that one (not measured).
+
 Safari counts the page's width without the bar in `@media`, Chrome with it. so in Safari a window that opens could also
 change the layout. there the bar takes only the room left over at the widths where a layout begins: 768, 1024, 1200 and
 1280px, and up to 5px above each. a new breakpoint of a page goes in that rule too.

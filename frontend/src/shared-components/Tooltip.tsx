@@ -107,6 +107,16 @@ const LINES = { maxWidth: '', width: 'max-content', whiteSpace: 'normal', overfl
 
 function oneLine(tip: HTMLElement) {
   for (const key of Object.keys(LINES) as (keyof typeof LINES)[]) tip.style[key] = '';
+  tip.style.paddingInline = '';
+}
+
+function keepOff(tip: HTMLElement, room: number) {
+  const over = tip.getBoundingClientRect().width - room;
+  if (over <= 0) return false;
+  const padding = parseFloat(getComputedStyle(tip).paddingLeft);
+  tip.style.maxWidth = `${Math.max(0, room)}px`;
+  tip.style.paddingInline = `${Math.max(EDGE, padding - over / 2 - 0.1)}px`;
+  return true;
 }
 
 function keepInWindow(tip: HTMLElement, vw: number) {
@@ -302,7 +312,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       const vh = document.documentElement.clientHeight;
       const card = beside && asked === undefined;
       const wraps = !card && keepInWindow(el, vw);
-      const h = el.offsetHeight;
+      let h = el.offsetHeight;
       if (card) {
         const side = wrapper.current?.closest<HTMLElement>(`[${CARD_SIDE_ATTR}]`) ?? null;
         const line = side && wrapper.current?.closest<HTMLElement>('p');
@@ -321,21 +331,23 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       const w = el.offsetWidth;
       const full = wraps ? Math.max(w, el.getBoundingClientRect().width) : w;
       const midX = sides ? box.left : (box.left + box.right - w) / 2;
-      const midY = sides ? box.top : (box.top + box.bottom - h) / 2;
+      const midY = () => (sides ? box.top : (box.top + box.bottom - h) / 2);
       const spot = (side: TooltipAt): [number, number] =>
         side === 'top'
           ? [midX, box.top - GAP - h]
           : side === 'bottom'
             ? [midX, box.bottom + GAP]
             : side === 'left'
-              ? [box.left - GAP - w, midY]
-              : [box.right + GAP, midY];
+              ? [box.left - GAP - w, midY()]
+              : [box.right + GAP, midY()];
       const room = (side: TooltipAt) => {
         const [x, y] = spot(side);
         return side === 'top' || side === 'bottom' ? y >= EDGE && y + h <= vh - EDGE : x >= EDGE && x + w <= vw - EDGE;
       };
       const tried = sides ?? [at, OPPOSITE[at]];
-      const [x, y] = spot(tried.find(room) ?? tried[0] ?? at);
+      const side = tried.find(room) ?? tried[0] ?? at;
+      if (wraps && side === 'left' && keepOff(el, box.left - 2 * EDGE)) h = el.offsetHeight;
+      const [x, y] = spot(side);
       const clip = sides ? wrapper.current?.closest('[data-tip-clip]')?.getBoundingClientRect() : null;
       el.style.visibility = clip && (box.bottom <= clip.top + 1 || box.top >= clip.bottom - 1) ? 'hidden' : '';
       const top = Math.max(EDGE, Math.min(y, vh - h - EDGE));
