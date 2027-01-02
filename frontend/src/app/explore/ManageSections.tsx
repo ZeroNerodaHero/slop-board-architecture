@@ -85,7 +85,7 @@ import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/gro
 import { forgetDoubt, isOwnShown, isOwnWord, mayStillCome, mayStillLand, ownPress, stillWaits, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
-import { type OpenForm } from '@/infra/refusal-told';
+import { type OpenForm, READ_MS } from '@/infra/refusal-told';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
@@ -444,7 +444,7 @@ interface ManageProps {
 type FieldProps = Omit<ManageProps, 'run'> & { tell: Tell };
 
 interface FormLineProps {
-  keepForm: (form: OpenForm | null) => void;
+  keepForm: (form: OpenForm | null, isCancel?: boolean) => void;
   lineIn: ((longest: string) => ReactNode) | null;
 }
 
@@ -2952,7 +2952,7 @@ const storedParts = new Map<string, StoredParts>();
 const lostLists = new Map<number, LostList[]>();
 const answeredAt = new Map<string, Partial<Record<'cooldown' | 'name', number>>>();
 const refusedIn = new Map<number, Set<string>>();
-type ToldRefusal = { told: Unsaved; why: string; press: ChannelDraft; isLine: boolean; isAsked?: boolean; form?: number; isRead?: boolean; isSeen?: boolean; toldIn?: ChannelDraft[]; until?: ChannelDraft };
+type ToldRefusal = { told: Unsaved; why: string; press: ChannelDraft; isLine: boolean; isAsked?: boolean; form?: number; isRead?: boolean; isSeen?: boolean; toldIn?: ChannelDraft[]; until?: ChannelDraft; shownAt?: number; wasRead?: boolean };
 const toldRefusals = new Map<string, ToldRefusal>();
 const settingsUp = new Set<{ server: string }>();
 const formsUp = new Set<() => ChannelDraft | null>();
@@ -3852,8 +3852,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     lineAsks.current = null;
     tell({ ...QUESTION, of, over: true });
     if (isBack && !isStored) {
-      toldRefusals.set(key, { ...refused, isAsked: false, isLine: true, isSeen: true, form: undefined });
-      return tell(refused.told);
+      toldRefusals.set(key, { ...refused, isAsked: false, isLine: true, isSeen: true, form: undefined, shownAt: Date.now() });
+      return tell({ ...refused.told, ...(!open && refused.wasRead && { wasRead: true as const }) });
     }
     const why = open && isAsked && isPastOwn(open, room) ? whyLost(lineOf(open)) : undefined;
     if (open && isAsked && draftItem && why === undefined && !open.picked?.seers && !hasEndedAll(open) && open.pressedRoles?.length === pressed?.pressedRoles?.length && (isOpenToAll(room, draftItem) || hasArrivedSince)) return endsQuestion(lineOf(open), open, of, draftItem);
@@ -4027,7 +4027,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const next = isSeersTold ? withoutPart(unreachedBeside(all), SEERS_PART) : all && (isRefusalTold || isQuestionLeft || isQuestionTold || isAskedOver) ? withoutPart(all, SEERS_PART) : all;
       if (all && !next) return;
       if (refused && !refused.isRead && asker !== undefined && !isQuestionLeft && (refused.form === undefined || refused.form === asker)) {
-        toldRefusals.set(key, { ...refused, isAsked: true });
+        toldRefusals.set(key, { ...refused, isAsked: true, wasRead: refused.wasRead || (refused.shownAt !== undefined && Date.now() - refused.shownAt >= READ_MS) });
         tell({ ...refused.told, over: true });
       }
       const asking = next?.whys.includes(PICK_WHO) ? by?.seers : undefined;
@@ -4085,6 +4085,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         tell({ whats: [COOLDOWN_PART], whys: [why], each: [why], alone: false, of, isRange: true });
       }
       const rest = isBeside ? withoutPart(told, COOLDOWN_PART) : told;
+      const shown = toldRefusals.get(key);
+      if (shown && shown.shownAt === undefined && told.each?.[told.whats.indexOf(SEERS_PART)] === shown.why) toldRefusals.set(key, { ...shown, shownAt: Date.now() });
       if (rest) tell(isApart ? namedByChannel(rest) : rest);
     };
     const sends = (press: Press, waited: boolean, turn: Turn<ChannelDraft>) => {
@@ -4481,12 +4483,17 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     void readAgain(room).then((after) => same() && inOpen((now) => withStored(now, sent, left, after, false)));
   }
 
+  function cancels() {
+    keepForm(null, true);
+    setDraft(null);
+  }
+
   function closeForm({ opening }: ChannelDraft, edit: (now: ChannelDraft | null) => ChannelDraft | null) {
     const before = openNow.current;
     setDraft(edit);
     if (before?.opening !== opening || openNow.current !== null) return;
     closed.add(opening);
-    keepForm(null);
+    keepForm(null, true);
   }
 
   function showKept(press: ChannelDraft, isStored = false): ChannelDraft | null {
@@ -4716,7 +4723,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const toldIn = isNoted && isSettingsUp() ? allHeld<ChannelDraft>(key).filter(asks).map(({ held }) => held) : [];
     const isHeld = toldIn.length > 0;
     const page = !isShown.current && { page: true as const };
-    toldRefusals.set(key, { told, why: messageOf(err), press, isLine: isTold || isShown.current, isRead: isNoted, ...(isHeld && { toldIn }) });
+    toldRefusals.set(key, { told, why: messageOf(err), press, isLine: isTold || isShown.current, shownAt: isNoted ? undefined : Date.now(), isRead: isNoted, ...(isHeld && { toldIn }) });
     if (isHeld) return tell({ ...QUESTION, each: [PICK_WHO], of: told.of, ...page });
     if (!isTold) tell({ ...told, ...page });
   }
@@ -5949,7 +5956,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                   size="sm"
                   onClick={(e) => {
                     spendPress(e.nativeEvent);
-                    setDraft(null);
+                    cancels();
                   }}
                 >
                   cancel

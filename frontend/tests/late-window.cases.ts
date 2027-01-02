@@ -9397,6 +9397,32 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([added(), rolesKept(), inWindow()], [[[['blue'], []], [['blue', 'green'], []]], ['blue', 'green'], here(REFUSED)])
   })
 
+  for (const pageAway of [true, false])
+    test(`settings: ${pageAway ? 'of two refusals in a form that is cancelled the notice names only the one that stood for less than a second' : 'two refusals in a form that is cancelled, one of them younger than a second, are spoken once at the top as one line'}, saved by ${by}`, async () => {
+      await hangs(['red'])
+      await press('channel-role-blue')
+      type('channel-name', 'news')
+      await save()
+      await pass(300)
+      scrolled = pageAway
+      formLineAt = 200
+      await refuses()
+      await pass(2500)
+      assert.deepEqual([stage.shown, inWindow()], [[], REFUSED])
+      lost = [/^PUT .*\/channels\/[\w-]+$/, () => says(403, { error: 'not allowed' })]
+      storing = true
+      slow = null
+      for (const { go } of waits.splice(0)) go()
+      await settle()
+      for (let i = 0; i < 60 && inWindow() === REFUSED; i++) await pass(50)
+      lost = null
+      assert.deepEqual([stage.shown, inWindow()], [[], 'channel visibility and name not saved: not allowed'])
+      whats.length = 0
+      await press('channel-cancel')
+      assert.deepEqual([has('channel-name'), inWindow()], [false, '#one visibility and name not saved: not allowed'])
+      assert.deepEqual([stage.shown, whats.at(-1), isSpoken('group-manage-error')], pageAway ? [['group-manage-notice: not saved: not allowed'], '#one name', false] : [[], undefined, true])
+    })
+
   const PICKS = 'channel visibility not saved: pick everyone or a role'
   const darkAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
   for (const isSaved of [true, false])
@@ -10465,6 +10491,18 @@ for (const by of ['the keys', 'the button']) {
     await pass(500)
     assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, TOP('not allowed'), []])
   })
+
+  for (const [which, starts, isNews] of [['she never read', questionUp, true], ['she had read', readThenAsked, false]] as const)
+    test(`cancel over the question with the top line out of sight ${isNews ? 'tells' : 'leaves'} the refusal ${which} ${isNews ? 'by a notice' : 'in the line, silent, and no notice comes'}, saved by ${by}`, async () => {
+      await starts()
+      scrolled = true
+      formLineAt = 200
+      whats.length = 0
+      await press('channel-cancel')
+      await pass(500)
+      assert.deepEqual([has('channel-name'), inWindow(), isSpoken('group-manage-error')], [false, TOP('not allowed'), false])
+      assert.deepEqual([stage.shown, whats.at(-1)], isNews ? [['group-manage-notice: not saved: not allowed'], '#one visibility'] : [[], undefined])
+    })
 
   for (const ends of ['a later save of who sees the channel is stored', 'she ticks the refused role again and that is answered', 'she closes settings', 'she opens another part'])
     test(`cancel over the question leaves the refusal she had read as the line at the top, no notice comes, and the line goes when ${ends}, saved by ${by}`, async () => {
@@ -26808,6 +26846,134 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
     })
 
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const [where, pageAway] of [['in sight', false], ['out of sight', true]] as const) {
+    const refusedInForm = async (ms: number, closes = () => press('channel-cancel')) => {
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-30')
+      await save()
+      scrolled = pageAway
+      formLineAt = 200
+      slow = null
+      lost = COOLDOWN_REFUSED
+      for (const { go } of waits.splice(0)) go()
+      await settle()
+      lost = null
+      assert.deepEqual([stage.shown, inWindow()], [[], 'channel cooldown not saved: not allowed'])
+      await pass(ms)
+      whats.length = 0
+      await closes()
+      assert.deepEqual([has('channel-name'), inWindow()], [false, '#one cooldown not saved: not allowed'])
+    }
+    const silentAfter = async () => {
+      assert.deepEqual([stage.shown, isSpoken('group-manage-error')], [[], false])
+      await press('channel-open-two')
+      await press('channel-cancel')
+      await press('channel-open-one')
+      await press('channel-cancel')
+      await pass(1000)
+      assert.deepEqual([stage.shown, isSpoken('group-manage-error'), inWindow()], [[], false, '#one cooldown not saved: not allowed'])
+    }
+
+    for (const [when, ms] of [['before its words are drawn', 0], ['after its words stood for less than a second', 950]] as const)
+      test(`settings: a refused cooldown whose form is cancelled ${when} is told once, the top line ${where}, saved by ${by}`, async () => {
+        await refusedInForm(ms)
+        assert.deepEqual([stage.shown, whats.at(-1)], pageAway ? [['group-manage-notice: not saved: not allowed'], '#one cooldown'] : [[], undefined])
+        assert.equal(isSpoken('group-manage-error'), !pageAway)
+        if (pageAway) closeNotice()
+        else {
+          await press('channel-open-one')
+          await press('channel-cancel')
+        }
+        await pass(100)
+        await silentAfter()
+      })
+
+    test(`settings: a refused cooldown whose form is cancelled after its words stood for a second is not told again, the top line ${where}, saved by ${by}`, async () => {
+      await refusedInForm(1000)
+      await silentAfter()
+    })
+
+    for (const [when, ms] of [['less than a second', 950], ['a second', 1000]] as const)
+      if (by === 'the button')
+        test(`settings: a refused cooldown that stood for ${when} when her save button sends nothing and closes the form is ${ms < 1000 ? 'told once' : 'not told again'}, the top line ${where}`, async () => {
+          await refusedInForm(ms, async () => {
+            await press('channel-cooldown-0')
+            puts.length = 0
+            await submit('channel-name')
+            assert.deepEqual(puts, [])
+          })
+          const isNews = ms < 1000
+          assert.deepEqual([stage.shown, whats.at(-1)], isNews && pageAway ? [['group-manage-notice: not saved: not allowed'], '#one cooldown'] : [[], undefined])
+          assert.equal(isSpoken('group-manage-error'), isNews && !pageAway)
+        })
+
+    for (const [why, answer] of [
+      ['changed somewhere else', [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]],
+      ['could not reach the server', [/^(PUT|GET) /, noLink]]
+    ] as [string, [RegExp, () => Response]][])
+      test(`settings: ${why} in a form that is cancelled in less than a second is told once, the top line ${where}, saved by ${by}`, async () => {
+        await openOne()
+        await press('channel-cooldown-30')
+        scrolled = pageAway
+        formLineAt = 200
+        lost = answer
+        await save()
+        for (let i = 0; i < 1000 && inWindow() === ''; i++) await pass(50)
+        assert.deepEqual([stage.shown, inWindow()], [[], `channel cooldown not saved: ${why}`])
+        await pass(500)
+        whats.length = 0
+        await press('channel-cancel')
+        lost = null
+        assert.deepEqual([has('channel-name'), inWindow()], [false, `#one cooldown not saved: ${why}`])
+        assert.deepEqual([stage.shown, whats.at(-1), isSpoken('group-manage-error')], pageAway ? [[`group-manage-notice: not saved: ${why}`], '#one cooldown', false] : [[], undefined, true])
+      })
+
+    if (!pageAway) continue
+    test(`settings: a refused cooldown that was scrolled away in its form and is cancelled after two seconds is not told again, saved by ${by}`, async () => {
+      await refusedInForm(0, async () => {
+        formLineAt = 900
+        await pass(2000)
+        await press('channel-cancel')
+      })
+      await silentAfter()
+    })
+
+    test(`settings: a cooldown refused as the cancel comes up is told by a notice, the top line out of sight, saved by ${by}`, async () => {
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-30')
+      await save()
+      scrolled = true
+      formLineAt = 200
+      await press('channel-cancel')
+      whats.length = 0
+      await refusedNow()
+      assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], '#one cooldown', '#one cooldown not saved: not allowed'])
+    })
+  }
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  test(`settings: words told at the top by a cancel do not come back in the notice of another channel, saved by ${by}`, async () => {
+    await openOne()
+    await savedLate(picksCooldown(30))
+    await press('channel-cancel')
+    await press('channel-open-two')
+    type('channel-name', 'news')
+    formLineAt = 200
+    slow = null
+    lost = TWO_REFUSED
+    await save()
+    lost = null
+    await press('channel-cancel')
+    assert.deepEqual([stage.shown, inWindow(), isSpoken('group-manage-error')], [[], '#two name not saved: name taken', true])
+    scrolled = true
+    whats.length = 0
+    await refusedNow()
+    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], '#one cooldown', '#two name not saved: name taken; #one cooldown not saved: not allowed'])
+  })
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
   test(`settings: words read in a channel's form do not come back in the notice of another channel after that form was cancelled, saved by ${by}`, async () => {
     await openOne()
     await savedLate(picksCooldown(30))
@@ -26820,6 +26986,7 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
     await save()
     lost = null
     assert.deepEqual([stage.shown, inWindow()], [[], 'channel name not saved: name taken'])
+    await pass(1000)
     await press('channel-cancel')
     scrolled = true
     whats.length = 0
@@ -28667,6 +28834,7 @@ for (const [what, answer, says7] of [
         await deletesIt(false)
         await answers()
         await refusesTwo(save)
+        await pass(500)
         assert.deepEqual([inWindow(), inFormLine()], [says7, 'channel cooldown not saved: not allowed'])
         await press('channel-cancel')
         assert.deepEqual([inManage(), propsAt('group-manage-error')['aria-live'], stage.shown], [`${says7}; ${TWO_REFUSED}`, 'off', []])

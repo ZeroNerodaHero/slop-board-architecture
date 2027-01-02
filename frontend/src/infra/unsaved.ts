@@ -19,6 +19,7 @@ export interface Unsaved {
   page?: true;
   inSettings?: true;
   isRange?: true;
+  wasRead?: true;
   late?: Late;
   kept?: true;
 }

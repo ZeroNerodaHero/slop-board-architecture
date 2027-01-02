@@ -132,6 +132,7 @@ import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import {
+  cancelledTold,
   closeTold,
   byChannel,
   byPart,
@@ -174,7 +175,9 @@ import {
   withErrorInForm,
   withNotBanned,
   withNoticeUp,
+  withFormCancelled,
   withFormChanged,
+  withReadAgain,
   withoutGone,
   withoutPress,
   withoutLanded,
@@ -2495,7 +2498,7 @@ function ManageDialog({
     if (next.inSettings && !here.current) return;
     if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const alone = next.alone && shownTab.current === tab;
-    setTold((now) => withUnsaved(now, { ...next, alone }, open, sights));
+    setTold((now) => (next.wasRead && !phone ? withReadAgain(now, { ...next, alone, wasRead: undefined }) : withUnsaved(now, { ...next, alone }, open, sights)));
   };
   const heardOf = (kind: keyof Refusal) => () => setTold((now) => (now.up && now.up !== told.up ? now : noticeClosed(now, kind, phone)));
   const goneOf = (kind: keyof Refusal) => () => {
@@ -2521,12 +2524,15 @@ function ManageDialog({
   const formSaid = [shown.errorInForm?.error, shown.form?.unsaved].flatMap((one) => (one ? [saidOf(one, true)] : [])).map((said, i) => ({ ...said, parts: i > 0 ? ', ' : '' }));
   const hasFormText = formSaid.length > 0;
   const isInFormAlone = hasFormText && lineSaid.length === 0;
-  const keepForm = useCallback((next: OpenForm | null) => {
+  const keepForm = useCallback((next: OpenForm | null, isCancel = false) => {
     const was = form.current;
     form.current = next;
     setOpenForm(next);
-    setTold((now) => withFormChanged(now, was, next));
+    setTold((now) => (isCancel ? withFormCancelled(now, was) : withFormChanged(now, was, next)));
   }, []);
+  useLayoutEffect(() => {
+    if (told.cancelled) setTold((now) => cancelledTold(now, lineInSight(line.current)));
+  }, [told.cancelled]);
   const lineIn = (longest: string) => (
     <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : hasFormText ? 'group-manage-form-error' : undefined} aria-live={(shown.form ?? shown.errorInForm)?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
       {drawn(formSaid)}

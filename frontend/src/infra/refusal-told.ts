@@ -42,6 +42,17 @@ export interface Refusal {
 type Kind = keyof Refusal;
 type Place = 'line' | 'notice' | 'closed';
 
+interface ToldPart {
+  what: string;
+  why: string;
+  at: number;
+}
+
+interface Since {
+  opening: number;
+  parts: readonly ToldPart[];
+}
+
 interface InForm {
   opening: number;
   unsaved: Unsaved;
@@ -82,6 +93,10 @@ export interface Told {
   unread?: Unsaved;
   over?: readonly Unsaved[];
   form?: InForm;
+  cancelled?: { form: InForm; unread: readonly ToldPart[] };
+  since?: Since;
+  isRead?: true;
+  readErrors?: readonly PressError[];
   errorInForm?: ErrorInForm;
   deletes?: readonly OpenDelete[];
   errorAfter?: readonly string[];
@@ -108,6 +123,8 @@ const NONE: Refusal = { error: null, unsaved: null };
 export const LONGEST_WAIT_MS = 2 ** 31 - 1;
 const ROUNDING = 1;
 const GATHER_MS = 300;
+export const READ_MS = 1000;
+const LONG_AGO = -Infinity;
 const ASKS: Record<string, string> = { joined: 'join', left: 'leave' };
 
 export const NOTHING_TOLD: Told = { line: NONE, where: { error: 'line', unsaved: 'line' }, quiet: false };
@@ -397,7 +414,7 @@ export const aboutsTold = ({ line, deletes = [], laterErrors = [] }: Told): read
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
   [was, open].some((one) => one && (now.line.error?.channel === one.key || lineParts(now).some(({ of = {} }) => Object.hasOwn(of, one.key)))) ? { ...now, quiet: true } : now;
 
-export const isReadError = (now: Told, error: PressError): boolean => error === now.line.error && error.channel !== undefined && channelsTold(now).some((channel) => channel !== error.channel && !now.errorAfter?.includes(channel));
+export const isReadError = (now: Told, error: PressError): boolean => now.readErrors?.includes(error) || error === now.line.error && error.channel !== undefined && channelsTold(now).some((channel) => channel !== error.channel && !now.errorAfter?.includes(channel));
 
 function placedErrors({ line: { error }, deletes = [], errorAfter = [] }: Told): readonly Omit<OpenDelete, 'where'>[] {
   if (error?.channel === undefined) return deletes;
@@ -437,11 +454,58 @@ function withNext(now: Told, { isRange, ...one }: Unsaved, open: OpenForm | null
     const more = withParts(left, withPart(parts, next));
     const after = told(more, { ...at.line, unsaved: more.line.unsaved }, 'unsaved', sights.line);
     const isBesideKept = parts.some(({ kept }) => kept);
-    const hasRead = (at !== now || isBesideKept) && left.where.unsaved !== 'notice';
+    const hasRead = (at !== now || isBesideKept || left.isRead) && left.where.unsaved !== 'notice';
     return after.where.unsaved === 'notice' && (hasRead || at.unread) ? { ...after, unread: joined(left.unread ?? null, next) } : after;
   }
   const noticed = !sights.form || at.form?.where === 'notice' || at.up !== undefined;
-  return { ...withParts(left, parts), where: at.where, quiet: at.quiet, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line', quiet: !sights.form } };
+  const since = toldSince(left, parts, next, open, noticed);
+  return { ...withParts(left, parts), since, where: at.where, quiet: at.quiet, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line', quiet: !sights.form } };
+}
+
+const whyOf = ({ whats, whys, each = [] }: Unsaved, what: string): string => each[whats.indexOf(what)] ?? whys[0] ?? '';
+
+function toldSince({ since }: Told, atTop: readonly Unsaved[], next: Unsaved, { opening }: OpenForm, noticed: boolean): Since {
+  const before = since?.opening === opening ? since.parts : [];
+  const isAtTop = (what: string, why: string) => atTop.some((one) => isAbout(one, next) && one.whats.includes(what) && (one.each ? whyOf(one, what) === why : one.whys.includes(why)));
+  const told = next.whats.map((what) => {
+    const why = whyOf(next, what);
+    const was = before.find((one) => one.what === what && one.why === why);
+    return { what, why, at: isAtTop(what, why) ? LONG_AGO : (was?.at ?? Date.now()) };
+  });
+  const parts = [...before.filter((one) => !told.some(({ what, why }) => one.what === what && one.why === why)), ...told];
+  return { opening, parts: noticed ? parts.map((one) => ({ ...one, at: LONG_AGO })) : parts };
+}
+
+export function withFormCancelled(now: Told, was: OpenForm | null): Told {
+  const at = withFormChanged(now, was, null);
+  const { form, ...rest } = at;
+  if (!form || form.where !== 'line' || form.opening !== was?.opening || at.since?.opening !== form.opening) return at;
+  const { parts } = at.since;
+  const unread = form.unsaved.whats.flatMap((what) => parts.findLast((one) => one.what === what) ?? []).filter((one) => Date.now() - one.at < READ_MS);
+  return unread.length > 0 ? { ...rest, cancelled: { form, unread } } : at;
+}
+
+export function cancelledTold(now: Told, inSight: boolean): Told {
+  const { cancelled, toldOver, ...rest } = now;
+  if (!cancelled) return now;
+  const { form, ...left } = withoutEnded({ ...rest, form: cancelled.form });
+  if (!form) return left;
+  const unread = cancelled.unread.filter(({ what }) => form.unsaved.whats.includes(what));
+  if (unread.length === 0) return inPlace({ ...left, form }, null);
+  const each = unread.map(({ why }) => why);
+  const news = named({ ...form.unsaved, whats: unread.map(({ what }) => what), whys: [...new Set(each)], each, named: undefined });
+  const placed = inPlace(left, null);
+  const before = placed.unread ?? (placed.where.unsaved === 'notice' ? placed.line.unsaved : null);
+  const at = isUnsavedUp(placed) ? { ...placed, later: withPart(placed.later ?? [], news) } : placed;
+  const readErrors = [placed.line.error, ...(placed.deletes ?? []).map(({ error }) => error)].filter((error) => error !== null);
+  const next = { ...withNext(at, form.unsaved, null, { line: inSight, form: false }), isRead: true as const, readErrors, ...(left.up && toldOver && { toldOver }) };
+  return next.where.unsaved === 'notice' ? { ...next, unread: joined(before, news) } : next;
+}
+
+export function withReadAgain(now: Told, one: Unsaved): Told {
+  const left = withoutEnded(closedInPlace(now, null));
+  const unread = left.unread ?? (left.where.unsaved === 'notice' ? left.line.unsaved : null);
+  return { ...withParts(left, withPart(lineParts(left), one)), quiet: true, isRead: true, ...(unread && { unread }) };
 }
 
 const isOver = (one: Unsaved, over: Unsaved): boolean => !over.of || !one.of || isAbout(one, over);
@@ -478,9 +542,10 @@ export function pressedOver(now: Told, { of = {}, stays }: Unsaved, open: OpenFo
   const left = withoutOwn(now, of, open);
   const stood = stays && allParts(now).some((one) => isAbout(one, stays) && stays.whats.every((what) => one.whats.includes(what)) && stays.whys.every((why) => one.whys.includes(why)));
   if (!stood) return left;
+  const again = { ...left, ...(now.since && { since: now.since }) };
   const isClosed = now.where.unsaved === 'closed' || now.form?.where === 'closed';
-  if (!isClosed) return withUnsaved(left, stays, open, sights);
-  const next = withUnsaved(left, stays, open, { line: true, form: true });
+  if (!isClosed) return withUnsaved(again, stays, open, sights);
+  const next = withUnsaved(again, stays, open, { line: true, form: true });
   return { ...next, where: { ...next.where, ...(next.where.unsaved === 'line' && { unsaved: 'closed' as const }) }, ...(next.form?.where === 'line' && { form: { ...next.form, where: 'closed' as const } }) };
 }
 
@@ -495,7 +560,11 @@ function withoutArrived(now: Told, over: Unsaved): Told {
   return { ...withoutOver(now, over), ...(up && left && { up: { ...up, unsaved: left } }) };
 }
 
-export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
+export function withoutUnsaved({ cancelled, ...now }: Told, over: Unsaved, phone: boolean): Told {
+  if (cancelled) {
+    const { form, ...left } = withoutUnsaved({ ...now, form: cancelled.form }, over, phone);
+    return { ...left, ...(form && { cancelled: { ...cancelled, form } }) };
+  }
   const later = now.later && lessOver(now.later, over);
   if (phone && over.hasLanded) return withoutArrived({ ...now, ...(later && { later }) }, over);
   if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return { ...now, ...(later && { later }), over: [...(now.over ?? []), over] };

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { afterEach, test } from 'node:test'
+import { afterEach, test, type TestContext } from 'node:test'
 
 import './alias.ts'
 
@@ -217,6 +217,101 @@ for (const [what, sights, noticed, quiet] of WHERE)
 test('words that move from the form into the line are not spoken again', () => {
   const now = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: true })
   assert.deepEqual([told.inPlace(now, null).line.unsaved?.whats, told.inPlace(now, null).quiet], [['channel name'], true])
+})
+
+const cancelledAfter = (t: TestContext, ms: number, now: Parameters<typeof told.withFormCancelled>[0], inSight: boolean, between = (at: typeof now) => at) => {
+  t.mock.timers.tick(ms)
+  return told.cancelledTold(between(told.withFormCancelled(now, MUSIC)), inSight)
+}
+const inSights = { line: true, form: true }
+
+for (const [ms, inSight, quiet, noticed] of [
+  [0, true, false, undefined],
+  [999, true, false, undefined],
+  [999, false, true, ['music name']],
+  [1000, true, true, undefined],
+  [1000, false, true, undefined]
+] as const)
+  test(`words that stood in a form for ${ms} ms before it is cancelled, the line ${inSight ? 'in sight' : 'out of sight'}: ${noticed ? 'a notice' : quiet ? 'silent' : 'spoken'}`, (t) => {
+    t.mock.timers.enable({ apis: ['Date'] })
+    const now = told.inPlace(cancelledAfter(t, ms, told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, inSights), inSight), null)
+    assert.deepEqual([now.quiet, noticeOf(now, false).unsaved?.named, now.line.unsaved?.whats], [quiet, noticed, ['channel name']])
+  })
+
+test('a form cancelled with one part read and one not tells only the unread one in the notice', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const first = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, inSights)
+  t.mock.timers.tick(2000)
+  const both = told.withUnsaved(first, { ...inForm, whats: ['channel cooldown'] }, MUSIC, inSights)
+  const now = cancelledAfter(t, 100, both, false)
+  assert.deepEqual([noticeOf(now, false).unsaved?.named, now.line.unsaved?.whats], [['music cooldown'], ['channel name', 'channel cooldown']])
+})
+
+test('words told at the top before the form opened are not told again when the same ones stand in the form and it is cancelled', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const atTop = told.withUnsaved(NOTHING_TOLD, inForm, null, inSights)
+  const again = told.withUnsaved(atTop, inForm, { ...MUSIC, besideRange: true }, inSights)
+  assert.ok(again.form)
+  const now = told.inPlace(cancelledAfter(t, 0, again, false), null)
+  assert.deepEqual([now.quiet, noticeOf(now, false)], [true, NONE])
+})
+
+test('words that were read stay read when they are told again with more, or taken off and told again, in the same form', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const first = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, inSights)
+  t.mock.timers.tick(5000)
+  const more = { ...inForm, whats: ['channel name', 'channel cooldown'], whys: ['name taken', 'not allowed'], each: ['name taken', 'not allowed'] }
+  assert.deepEqual(noticeOf(cancelledAfter(t, 0, told.withUnsaved(first, more, MUSIC, inSights), false), false).unsaved?.named, ['music cooldown'])
+  const again = told.withUnsaved(withoutUnsaved(first, inForm, false), inForm, MUSIC, inSights)
+  assert.deepEqual(noticeOf(cancelledAfter(t, 0, again, false), false), NONE)
+  const pressed = told.pressedOver(first, { whats: [], whys: [], alone: false, of: inForm.of, stays: inForm }, MUSIC, inSights)
+  assert.ok(pressed.form)
+  assert.deepEqual(noticeOf(cancelledAfter(t, 0, pressed, false), false), NONE)
+})
+
+test('words read in the notice of a form are not told again when more is refused there and it is cancelled', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const away = told.withNoticeUp(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: false }), false)
+  const more = told.withUnsaved(noticeClosed(away, 'unsaved', false), { ...inForm, whats: ['channel cooldown'] }, MUSIC, inSights)
+  assert.deepEqual(noticeOf(cancelledAfter(t, 0, more, false), false).unsaved?.named, ['music cooldown'])
+})
+
+test('the cancel of another form does not tell the words of a form that closed before it', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const now = told.withUnsaved(NOTHING_TOLD, inForm, { ...MUSIC, opening: 7 }, inSights)
+  assert.deepEqual(noticeOf(cancelledAfter(t, 0, now, false), false), NONE)
+})
+
+test('a failed delete read in the form is not spoken again when the refusal beside it is told at the cancel', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const gone = { what: null, why: 'delete #music: no answer here', reason: 'no answer here', channel: 'music', title: '#music', mayLand: true, pressed: 1 }
+  const both = told.withUnsaved(told.withErrorInForm(NOTHING_TOLD, gone, MUSIC, true), inForm, MUSIC, inSights)
+  const now = told.inPlace(cancelledAfter(t, 0, both, true), null)
+  const errors = told.lineUnits(now).flatMap(({ error }) => error ?? [])
+  assert.deepEqual([now.quiet, errors.map((error) => told.isReadError(now, error))], [false, [true]])
+})
+
+test('a question that ends with the cancel is not told by it, and the refusal beside it is', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const asks = { whats: ['channel visibility'], whys: ['pick everyone or a role'], alone: false, of: inForm.of }
+  const ends = (at: Parameters<typeof withoutUnsaved>[0]) => withoutUnsaved(at, asks, false)
+  const asked = told.withUnsaved(NOTHING_TOLD, asks, MUSIC, inSights)
+  const alone = cancelledAfter(t, 0, asked, false, ends)
+  assert.deepEqual([noticeOf(alone, false), alone.line.unsaved], [NONE, null])
+  const beside = { ...asks, whats: ['channel visibility', 'channel name'], whys: [asks.whys[0]!, inForm.whys[0]!], each: [asks.whys[0]!, inForm.whys[0]!] }
+  const now = cancelledAfter(t, 0, told.withUnsaved(NOTHING_TOLD, beside, MUSIC, inSights), false, ends)
+  assert.deepEqual([noticeOf(now, false).unsaved?.named, now.line.unsaved?.whys], [['music name'], inForm.whys])
+})
+
+test('words of a cancelled form wait behind a notice that is up, and come once with their channel', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const read = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, inSights)
+  const up = told.withNoticeUp(told.withUnsaved(read, ofNews, MUSIC, { line: false, form: true }), false)
+  const now = cancelledAfter(t, 100, up, false)
+  assert.deepEqual(noticeOf(now, false).unsaved?.whats, ['channel cooldown'])
+  const next = told.withNoticeUp(noticeClosed(now, 'unsaved', false), false)
+  assert.deepEqual(noticeOf(next, false).unsaved?.named, ['music name'])
+  assert.deepEqual(noticeOf(noticeClosed(next, 'unsaved', false), false), NONE)
 })
 
 const ofGarden = { whats: ['channel cooldown'], whys: ['server trouble'], alone: false, of: { garden: '#garden' } }
