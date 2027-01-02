@@ -7396,6 +7396,7 @@ for (const by of ['the keys', 'the button']) {
     breaksOnce()
     waits.splice(0, 1)[0]!.go()
     await pass(500)
+    assert.deepEqual([lit('role-red', 'role-blue'), waits.length, inWindow(), stage.shown], [[true, true], 1, '', []])
     storing = true
     await answerAll()
     assert.deepEqual([rolePuts().slice(2), parts.at(-1)], [['one/roles ["red","blue"]'], { add: ['red', 'blue'], remove: [] }])
