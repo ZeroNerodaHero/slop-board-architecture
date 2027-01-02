@@ -3168,11 +3168,17 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isShort = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
     const isLess = isShort && orders;
     const gone = isLess && losesHers(open, room) ? { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE), closes: true } : undefined;
-    const shown: ChannelDraft = { ...(isLess ? { ...left, gone } : open), ...UNTAPPED, nameShown: undefined, isRefused: undefined, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
+    const isQuiet = allHeld(lineOf(open)).length === 0;
+    const putsBack = {
+      seers: isQuiet && isPutBack(open, draftItem) && !seersChanged(open) && open.tried.seers.length === 0 && seersOwed(open, room, draftItem) === null && !mayStillArrive(open, room, draftItem),
+      cooldown: isQuiet && open.tappedWait === true && !cooldownChanged(open) && open.tried.cooldown.length === 0 && !cooldownOwed(open, draftItem)
+    };
+    const ownPicks = { ...open.picked, ...(putsBack.seers && { seers: undefined }), ...(putsBack.cooldown && { cooldown: undefined }) };
+    const shown: ChannelDraft = { ...(isLess ? { ...left, gone } : open), ...UNTAPPED, nameShown: undefined, isRefused: undefined, ...(savesName && { nameTouched: undefined }), ...(open.picked && { picked: ownPicks }), ...(isPick && { rests: undefined, picked: { ...ownPicks, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
     if (isPick || isGone || isLess || open.tapped || open.tappedWait || savesName) setDraft(isGone ? { ...shown, rests: undefined } : shown);
     const held: ChannelDraft = isAside
-      ? { ...shown, aside: true, picked: { ...open.picked, seers: undefined } }
+      ? { ...shown, aside: true, picked: { ...ownPicks, seers: undefined } }
       : isAnswer(shown)
         ? { ...shown, forAll: true }
         : { ...shown };
