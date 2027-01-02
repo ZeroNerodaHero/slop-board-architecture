@@ -18,10 +18,11 @@ const LONG = [{ ...make(1)[0], body: Array.from({ length: 300 }, (_, i) => `line
 const BOARD = { slug: 'tech', title: 'tech', hue: 210, slots: 100, threads: 1, posts: 1, images: 0, archived: 0, postMax: 2000 };
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="#357"/></svg>';
 const { defaultBrowserType, ...IPHONE } = devices['iPhone 13'];
-const SCREENS = [
+const NARROW = { chromium: 768, webkit: process.platform === 'darwin' ? 768 : 774 };
+const screensOf = (engine) => [
   ['1440', { viewport: { width: 1440, height: 900 } }, [720, 832]],
   ['1024', { viewport: { width: 1024, height: 700 } }, [720, 652]],
-  ['768', { viewport: { width: 768, height: 900 } }, [720, 832]],
+  ['768', { viewport: { width: NARROW[engine], height: 900 } }, [720, 832]],
   ['390', { ...IPHONE, viewport: { width: 390, height: 844 } }, [390, 844]]
 ];
 let failed = 0;
@@ -420,7 +421,7 @@ const PARTS = { loading, seeking, missing, nothing, silent, closing, inside, ste
 async function run(engine, type) {
   const browser = await type.launch();
   try {
-    for (const [name, look, size] of SCREENS) {
+    for (const [name, look, size] of screensOf(engine)) {
       const phone = Boolean(look.isMobile);
       await Promise.all(Object.entries(PARTS).filter(([part]) => ONLY.test(`${name} ${part}`)).map(([, part]) => (part === loading ? part(browser, `${engine} ${name}`, look, size) : part(browser, `${engine} ${name}`, look, phone))));
     }

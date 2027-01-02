@@ -3809,7 +3809,7 @@ for (const [how, acts] of REPLACED.filter(([, , left]) => left === ' dog'))
 const nearlyFull = (head, free) => `${head}${'xxxx xxxx'.repeat(1200).slice(0, 10000 - free - head.length - 1)}x`;
 const CUT_TO_FIT = '\nwarm wet end of summer days\n[https://x.example/a]!';
 for (const phone of [false, true])
-  for (const key of ['Backspace', 'Alt+Backspace'])
+  for (const key of ['Backspace', WORD_BACK])
     CASES.push([
       `${phone ? 'phone' : 'desktop'}: letters deleted over a line break with ${key.toLowerCase()} come back with undo after a paste with a link was cut to fit`,
       async (browser, user) => {

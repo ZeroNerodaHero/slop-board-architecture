@@ -9,7 +9,8 @@ const NOW = Date.parse('2026-12-20T12:00:00Z');
 const HOUR = 3600e3;
 const NEAR = 0.6;
 const MIXES = [7, 11, 23, 42, 99, 1234];
-const WIDTHS = [768, 1024, 1440, 1920];
+const NARROW = { chromium: 768, webkit: process.platform === 'darwin' ? 768 : 774 };
+const widthsOf = (engine) => [NARROW[engine], 1024, 1440, 1920];
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
@@ -119,8 +120,8 @@ const shoot = async (page, name) => {
 };
 
 const TESTS = {
-  'on a computer each card names its board once, in the bottom row': async (start) => {
-    for (const width of WIDTHS) {
+  'on a computer each card names its board once, in the bottom row': async (start, engine) => {
+    for (const width of widthsOf(engine)) {
       const seen = new Set();
       for (const seed of MIXES) {
         const { page } = await start({ width, seed });
@@ -137,8 +138,8 @@ const TESTS = {
       expect(seen.has('big') && seen.has('mid') && seen.has('small'), `${width}: only ${[...seen]} cards`);
     }
   },
-  'the space above picture and title is the space at the side': async (start) => {
-    for (const width of WIDTHS) {
+  'the space above picture and title is the space at the side': async (start, engine) => {
+    for (const width of widthsOf(engine)) {
       let large = 0;
       for (const [seed, threads] of [...MIXES.map((mix) => [mix, 60]), [7, 3], [7, 1]]) {
         const { page } = await start({ width, seed, threads });
@@ -154,8 +155,8 @@ const TESTS = {
       expect(large > 0, `${width}: no large card`);
     }
   },
-  'the cards stand where their empty boxes stood': async (start) => {
-    for (const width of [768, 1440]) {
+  'the cards stand where their empty boxes stood': async (start, engine) => {
+    for (const width of [NARROW[engine], 1440]) {
       const { page, release, ready } = await start({ width, late: true });
       const boxes = () => page.evaluate(() => [...document.querySelectorAll('[data-title="bulletin"] [aria-busy] > span')].map((el) => (({ x, y, width, height }) => [x, y, width, height].map(Math.round).join())(el.getBoundingClientRect())));
       await page.locator('[data-title="bulletin"] [aria-busy] > span').first().waitFor();

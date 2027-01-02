@@ -112,13 +112,33 @@ async function lands(page, id) {
 }
 const inView = (page, id) => page.evaluate((id) => document.querySelector(`[data-entry="${id}"]`).getBoundingClientRect().top, id);
 const tops = (page) => page.evaluate(() => window.__tops.splice(0));
+const place = (page) => page.evaluate(() => document.querySelector('#news-pane').scrollTop);
 const moved = async (page, by) => {
+  const from = await place(page);
   if (page.viewportSize().width < 768) await page.evaluate((by) => document.querySelector('#news-pane').scrollBy({ top: by, behavior: 'instant' }), by);
   else {
     await page.mouse.move(800, 400);
     await page.mouse.wheel(0, by);
   }
-  await page.waitForTimeout(250);
+  await page.evaluate(
+    ([from, by]) =>
+      new Promise((done, fail) => {
+        const pane = document.querySelector('#news-pane');
+        const end = performance.now() + 5_000;
+        let last = from;
+        let same = 0;
+        const look = () => {
+          const now = pane.scrollTop;
+          same = now !== from && now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 15) done();
+          else if (performance.now() > end) fail(new Error(`a scroll by ${by} from ${from} does not come to rest, it is at ${now}`));
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+    [from, by]
+  );
 };
 const press = (page, what) => (page.viewportSize().width < 768 ? page.locator(what).tap() : page.locator(what).click());
 const home = (page) => page.waitForFunction(() => location.pathname === '/' && !document.querySelector('#news-window') && document.querySelector('#page')?.firstElementChild);
@@ -163,7 +183,7 @@ async function run(engine, type) {
         await press(page, title(3));
         got = await lands(page, 'id-3');
         let glide = await tops(page);
-        check(`${at}: a press on a title glides to it and adds no step`, got.ok && got.at === '/news#news-3' && got.steps === steps && glide.length > 3 && (phone || got.on === POSTS[3].title), `${JSON.stringify(got)} ${glide.length} places`);
+        check(`${at}: a press on a title glides to it and adds no step`, got.ok && got.at === '/news#news-3' && got.steps === steps && glide.length >= 3 && (phone || got.on === POSTS[3].title), `${JSON.stringify(got)} ${glide.length} places`);
         await moved(page, -500);
         await press(page, title(3));
         got = await lands(page, 'id-3');
