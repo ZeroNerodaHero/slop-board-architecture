@@ -8,7 +8,7 @@
     "build": "([ ! -e ../.git ] || node ../scripts/word-guard.mjs) && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && node scripts/shape-audit.mjs && tsc --noEmit && vite build && node scripts/no-inline-script.mjs && node scripts/precompress.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "test": "node --test --experimental-strip-types ${TEST_PART:+--test-shard=$TEST_PART} tests/*.test.ts",
     "lint": "node ../scripts/word-guard.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && sh scripts/permissions-policy.sh && node scripts/shape-audit.mjs && oxlint --quiet",
     "format": "oxfmt ./src",
     "format:check": "oxfmt --check ./src"
