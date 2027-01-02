@@ -385,6 +385,13 @@ function withoutErrors(told: Told, isOver: (error: PressError | null | undefined
   return { ...left, ...(isUp && { up }), ...(later.length > 0 && { laterErrors: later }), quiet: true, ...(isOver(line.error) && { line: { ...line, error: null } }) };
 }
 
+const notDoneNow = (error: PressError, what: string): PressError => ({ ...error, what, why: `${what}: ${error.reason}`, named: `${error.about?.unlisted?.name} ${what}`, about: { ...error.about, isBan: false, power: 'ban' } });
+
+export function withNotBanned(told: Told, about: About): Told {
+  const now = <T extends PressError | null>(error: T) => (error?.about === about ? notDoneNow(error, 'not banned') : error);
+  return { ...told, line: { ...told.line, error: now(told.line.error) }, ...(told.laterErrors && { laterErrors: told.laterErrors.map(now) }) };
+}
+
 export const aboutsTold = ({ line, deletes = [], laterErrors = [] }: Told): readonly About[] => [line.error, ...deletes.map(({ error }) => error), ...laterErrors].flatMap((error) => error?.about ?? []);
 
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>

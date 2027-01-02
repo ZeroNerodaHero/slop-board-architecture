@@ -172,6 +172,7 @@ import {
   tellPageError,
   withError,
   withErrorInForm,
+  withNotBanned,
   withNoticeUp,
   withFormChanged,
   withoutGone,
@@ -2432,7 +2433,8 @@ function ManageDialog({
         (holds) => {
           if (holds === null) return again(null);
           ends();
-          if (unban === undefined || !holds) setLookedUp((now) => new Set(now).add(about));
+          if (unlisted && !holds) setTold((now) => withNotBanned(now, about));
+          else if (unban === undefined || !holds) setLookedUp((now) => new Set(now).add(about));
         },
         again
       );

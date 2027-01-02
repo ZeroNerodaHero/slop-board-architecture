@@ -2006,7 +2006,7 @@ for (const press of ['kick', 'ban'])
 const isLabelled = (label: string) => nodes.some((node) => (propsOf(node) as Record<string, unknown> | undefined)?.['aria-label'] === label)
 const asMod = async (tab = 'members', more: object = {}) => {
   const rows = [{ name: 'ann', roles: [] }, { name: 'bob', roles: [role('red')], ...more }, { name: 'cat', roles: [] }]
-  room = { ...room, owner: false, roster: rows.map((one) => ({ owner: false, avatar: null, ...one })) as never }
+  room = { ...room, owner: false, holders: { red: ['bob'] }, roster: rows.map((one) => ({ owner: false, avatar: null, ...one })) as never }
   await inTab(tab)
 }
 const ownerNow = async (who: string) => {
@@ -2071,11 +2071,12 @@ const powerTaken = async (perms: object) => {
   heard({ what: 'seers' })
   await pass(500)
 }
-for (const [what, label, work, power, more] of [
+const POWER_PRESSES: typeof MOD_PRESSES = [
   ['a refused kick', 'kick cat', kicks('cat'), 'kick'],
   ['a refused ban', 'ban cat', () => pressWith('aria-label', 'ban cat'), 'ban'],
   ...MOD_PRESSES
-] as typeof MOD_PRESSES)
+]
+for (const [what, label, work, power, more] of POWER_PRESSES)
   test(`settings: ${what} goes when the power for it is taken from her`, async () => {
     await asMod('members', more)
     await refusesNext(work, 'broke')
@@ -2083,6 +2084,19 @@ for (const [what, label, work, power, more] of [
     assert.deepEqual([inManage(), isLabelled(label)], ['broke', true])
     await powerTaken({ [power]: false })
     assert.deepEqual([inManage(), stage.shown, isLabelled(label), has('manage-members')], ['', [], false, true])
+  })
+
+const NO_ANSWERS = ['kick cat', 'ban cat', 'lift timeout bob', 'time out bob', 'give role blue', 'take role red']
+for (const [i, [, label, work, power, more]] of POWER_PRESSES.entries())
+  test(`settings: ${NO_ANSWERS[i]} without an answer stays when the power for it is taken from her`, async () => {
+    await asMod('members', more)
+    lost = [/^(POST|PUT|PATCH|DELETE|GET) /, timesOut]
+    await work()
+    await pass(30_000)
+    lost = null
+    assert.equal(inManage(), `${NO_ANSWERS[i]}: no answer`)
+    await powerTaken({ [power]: false })
+    assert.deepEqual([inManage(), isLabelled(label), has('manage-members')], [`${NO_ANSWERS[i]}: no answer`, false, true])
   })
 
 test('settings: a refused role given goes when a power of that role is taken from her', async () => {
@@ -2205,6 +2219,54 @@ for (const how of ['somebody else bans that name', 'the connection comes back an
     lost = null
     assert.deepEqual([inManage(), stage.shown, looks], ['', [], how === 'somebody else bans that name' ? 0 : 1])
   })
+
+for (const ends of ['somebody else bans that name', 'the ban power is taken from her'])
+  test(`settings: a ban without an answer of a name that is no member says it was not done when the bans do not hold it, and goes when ${ends}`, async () => {
+    await bansDan()
+    slow = null
+    lost = [/^(POST .*\/ban|GET .*\/bans)$/, timesOut]
+    waits.splice(0).forEach(({ go }) => go())
+    await pass(30_000)
+    assert.equal(inManage(), 'ban dan: no answer')
+    let looks = 0
+    lost = [/^GET .*\/bans/, () => ((looks += 1), noBans())]
+    link(false)
+    link(true)
+    await pass(3000)
+    assert.equal(inManage(), 'not banned: no answer')
+    link(false)
+    link(true)
+    await pass(3000)
+    lost = null
+    assert.deepEqual([inManage(), looks], ['not banned: no answer', 1])
+    if (ends === 'the ban power is taken from her') {
+      await powerTaken({ ban: false })
+      assert.deepEqual([inManage(), stage.shown, has('manage-tab-bans'), has('manage-members')], ['', [], false, true])
+      return
+    }
+    heard({ what: 'banned', who: 'dan', members: 2, reason: '' })
+    await settle()
+    assert.deepEqual([inManage(), stage.shown], ['', []])
+    lost = [/^GET .*\/bans/, danBanned]
+    await toTab('bans')
+    type('ban-name', 'dan')
+    await pass(1000)
+    lost = null
+    assert.deepEqual([has('bans-unban-dan'), propsAt('ban-submit').disabled], [true, true])
+  })
+
+test('settings: a refused lift pressed in timeouts and told in members goes when that member becomes an owner', async () => {
+  await asMod('timeouts', { timeout: timedUntil })
+  slow = /^DELETE /
+  await press('timeouts-lift-bob')
+  await toTab('members')
+  await failsWith('broke')
+  slow = null
+  await ownerNow('cat')
+  assert.equal(inManage(), 'broke')
+  await ownerNow('bob')
+  assert.deepEqual([inManage(), stage.shown], ['', []])
+})
 
 for (const [tries, work] of [['lift', () => press('timeouts-lift-bob')], ['extend', async () => {
   flushSync(() => propsWith('aria-label', 'extend bob').onPointerEnter!({ pointerType: 'mouse' }))
