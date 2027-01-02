@@ -317,14 +317,18 @@ const INSIDE: [string, string][] = [
   ['the link on the picture', 'a'],
   ['the ×', 'button']
 ]
+const UNDER: [string, () => Part][] = [
+  ...INSIDE.map(([what, mark]): [string, () => Part] => [`${what} that came under the pointer`, () => new Part(['svg'], new Part([mark], personWindow()))]),
+  ['the dark area around it', personWindow]
+]
 
-for (const [what, mark] of INSIDE)
-  test(`a name opens the person window: a second press on ${what} that came under the pointer is not heard, a later one is`, () => {
+for (const [what, make] of UNDER)
+  test(`a name opens the person window: a second press on ${what} is not heard, a later one is`, () => {
     for (const pointer of ['mouse', 'touch', 'pen'])
       for (const gap of [30, 120, 400, 490]) {
         assert.equal(press(new Part(['a']), SPOT, pointer), true)
         openPerson()
-        const inside = new Part(['svg'], new Part([mark], personWindow()))
+        const inside = make()
         at += gap
         assert.equal(press(inside, SPOT, pointer), false, `${pointer}, ${gap} ms`)
         at += 300
@@ -337,12 +341,14 @@ for (const [what, mark] of INSIDE)
       }
   })
 
-test('a name opens the person window: a press half a second later, in another place or beside the window is heard', () => {
+test('a name opens the person window: a press half a second later or in another place is heard, in the window and on the dark area', () => {
   for (const [gap, spot, target] of [
     [500, SPOT, buttonIn(personWindow())],
     [700, SPOT, buttonIn(personWindow())],
     [100, FAR, buttonIn(personWindow())],
-    [100, SPOT, personWindow()]
+    [500, SPOT, personWindow()],
+    [700, SPOT, personWindow()],
+    [100, FAR, personWindow()]
   ] as const) {
     assert.equal(press(new Part(['a'])), true)
     openPerson()

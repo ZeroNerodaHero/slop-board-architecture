@@ -167,7 +167,7 @@ if (typeof window !== 'undefined') {
       const again = rows.down(e.clientX, e.clientY, pressTime(e));
       const at = e.target instanceof Element ? e.target : null;
       fingerAgain = again && e.pointerType !== 'mouse';
-      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(SHUTS) !== null) || (rows.personOpened && !at.matches(PERSON) && at.closest(PERSON) !== null)));
+      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(SHUTS) !== null) || (rows.personOpened && at.closest(PERSON) !== null)));
       rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null, (at?.closest(SHUTS) ?? null) !== null);
     },
     { capture: true }
