@@ -11,7 +11,7 @@ FAIL=0
 D="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$NET-api" "$NET-cache" "$NET-caddy" >/dev/null 2>&1 || true
+  docker rm -f "$NET-senders" "$NET-api" "$NET-cache" "$NET-caddy" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "${D:?}"
 }
@@ -150,6 +150,30 @@ is_eq "a busy api's 429 leaves the head to nginx's last copy" "$(field "$(direct
 r="$(page /groups/busy)"
 is_eq "so the page keeps its og tags" "$(grep -c 'og:title' "$D/page.b")" 1
 is_eq "and stays shared" "$(field "$r" cache-control)" "public, max-age=0, s-maxage=60, must-revalidate"
+
+echo "== the api is told who asked, on a page head as on every other route"
+OUTSIDE=198.51.100.7
+CLOUDFLARE=173.245.48.9
+VISITOR=203.0.113.5
+RELAYED=104.28.1.1
+docker run -d --name "$NET-senders" --network "container:$NET-caddy" --cap-add NET_ADMIN "$NGINX_IMAGE" \
+  sh -c "ip addr add $OUTSIDE/32 dev lo && ip addr add $CLOUDFLARE/32 dev lo && touch /tmp/ready && exec sleep 600" >/dev/null
+for _ in $(seq 1 40); do
+  docker exec "$NET-senders" test -f /tmp/ready 2>/dev/null && break
+  sleep 0.5
+done
+told() {
+  docker exec "$NET-senders" curl -sk --max-time 20 --interface "$1" --resolve nodentity.xyz:443:127.0.0.1 "https://nodentity.xyz$2" "${@:3}" \
+    | sed -n 's/.*<meta name="sender" content="\([^"]*\)">.*/\1/p'
+}
+for p in /sender /groups/sender /api/og/head/sender /api/sender; do
+  is_eq "$p through cloudflare: the visitor" "$(told "$CLOUDFLARE" "$p" -H "CF-Connecting-IP: $VISITOR")" "$VISITOR"
+  is_eq "$p asked directly: the sender" "$(told "$OUTSIDE" "$p")" "$OUTSIDE"
+  is_eq "$p asked directly with the header: the sender" "$(told "$OUTSIDE" "$p" -H "CF-Connecting-IP: $VISITOR")" "$OUTSIDE"
+done
+for p in /sender /groups/sender /api/og/head/sender; do
+  is_eq "$p through cloudflare from one of its own addresses: that address" "$(told "$CLOUDFLARE" "$p" -H "CF-Connecting-IP: $RELAYED")" "$RELAYED"
+done
 
 echo "== takedown: a gone profile is gone after the list ttl, and stays gone"
 is_eq "a profile is a miss first" "$(edge /api/users/gone)" MISS

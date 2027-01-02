@@ -27,6 +27,7 @@ HEADS = {
     "/api/og/head/board/linux/why-debian-is": "public, max-age=0, s-maxage=300",
     "/api/og/head/board/linux/why-debian-is/44": "public, max-age=0, s-maxage=300",
 }
+SENDER = ("/api/sender", "/api/og/head/sender", "/api/og/head/groups/sender")
 
 
 class Origin(BaseHTTPRequestHandler):
@@ -56,6 +57,9 @@ class Origin(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in BUSY:
             return self.send(429, "application/json", "private, no-store", None, b'{"error":"busy"}')
+        if path in SENDER:
+            sender = self.headers.get("X-Forwarded-For") or "nobody"
+            return self.send(200, "text/html; charset=utf-8", "private, no-store", None, f'<meta name="sender" content="{sender}">'.encode())
         if path in HEADS:
             return self.send(200, "text/html; charset=utf-8", HEADS[path], None, HEAD)
         if path == "/api/og/head/login":
