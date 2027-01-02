@@ -5,7 +5,7 @@ import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import type { Mark } from '@/infra/room-changes';
 import { store } from '@/infra/store';
-import { lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
+import { isSaid, lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
 
 export interface About {
   role?: string;
@@ -123,7 +123,7 @@ const withTitle = (error: PressError, title: string): PressError => {
 
 const toldInForm = (error: PressError, inForm: boolean): PressError => (error.title === undefined ? error : { ...error, inForm });
 
-export const errorLead = (error: PressError | null, isNamed = false): string | undefined => (isNamed && error?.what ? error.named : error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
+export const errorLead = (error: PressError | null, isNamed = false): string | undefined => (isNamed && error?.named ? error.named : error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
 
 export const byChannel = (error: PressError): PressError => (error.title === undefined ? error : { ...error, why: deleteText(error) });
 
@@ -665,7 +665,7 @@ function gathered(id: number): void {
 export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
   change((now) => {
     const up = store.get(frontAtom);
-    const was = now.filter(isRefusal).find((one) => one !== up && one.group === group && endingOf(one) === endingOf({ unsaved }));
+    const was = now.filter(isRefusal).find((one) => one !== up && one.group === group && (endingOf(one) === endingOf({ unsaved }) || (isSaid(one.unsaved) && isSaid(unsaved))));
     const title = store.get(pageUpAtom) === group ? null : titleOf(group);
     if (was) return replaced(now, was, { ...was, unsaved: withMore(was.unsaved, unsaved) });
     const id = ++notices;

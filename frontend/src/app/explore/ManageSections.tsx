@@ -503,7 +503,7 @@ function PicturesSection({ server, room, run, draft, about, pictures }: ManagePr
   async function pick(file: File, kind: 'icon' | 'banner') {
     const jpeg = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
     if (!jpeg) return;
-    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg, late('saved', kind === 'icon' ? 'picture' : 'banner'));
+    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg, late('saved', kind === 'icon' ? 'picture' : 'banner', { asks: kind === 'icon' ? 'save picture' : 'save banner' }));
   }
 
   return (

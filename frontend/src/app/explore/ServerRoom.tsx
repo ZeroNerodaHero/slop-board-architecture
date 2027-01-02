@@ -180,7 +180,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, namedByChannel, namesOf, ofPart, partsTold, refusalWords, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
+import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, saidAs, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
 import { inTurn, pressedNow } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -2485,7 +2485,7 @@ function ManageDialog({
   const inNotice = wordsOf(unsavedUp && withNames(unsavedUp, names), false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
-  const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, isTried, part, about } = {}) => {
+  const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, isTried, about } = {}) => {
     const same = sameAccount();
     const tried = isTried ? asks?.replaceAll(': ', ':\u00a0') : undefined;
     const pressed = (pressCount.current += 1);
@@ -2499,15 +2499,16 @@ function ManageDialog({
       await work();
     } catch (err) {
       if (!same() || err instanceof Overtaken) return;
+      const said = err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(wasUnbanned && { unban: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(wasUnbanned && { unban: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: said }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         if (about?.invite) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
         setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
-      } else onUnsaved(afterClose ? afterClose(err) : ofPart(undone(doing, what, tried && !(err instanceof Unknown) ? new Unknown(tried, err) : err), part));
+      } else onUnsaved(afterClose ? afterClose(err) : saidAs(undone(doing, what, tried && !(err instanceof Unknown) ? new Unknown(tried, err) : err), said, whyAlone(err)));
     }
   };
 
