@@ -146,9 +146,10 @@ function overtakenIn(at: string[], fields: string[], n: number, queued: boolean,
         if (unanswered.some(([, { isShown }]) => isShown())) return;
         if (!left || !others || !readName || unanswered.length === 0) throw NOT_OVERTAKEN;
         const own = [...unanswered, ...of.mayLand].flatMap(([asked, { value }]) => (asked > n ? [value] : []));
-        if (read === null || own.includes(read ?? beside ?? '')) return;
+        if (own.includes(read ?? beside ?? '')) return;
         if (read !== undefined) {
           of.reading = undefined;
+          if (read === null) return;
           throw NOT_OVERTAKEN;
         }
         if (!isAlone) {
