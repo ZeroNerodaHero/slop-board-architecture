@@ -44,6 +44,10 @@ export const POWERS: { key: keyof RolePerms; label: string; description: string;
   { key: 'filter', label: 'bypass filter', description: 'skip the chat filter', Icon: RiFilterOffLine }
 ];
 
+export function reaches(room: GroupRoom, perms: RolePerms): boolean {
+  return room.owner || room.admin === true || POWERS.every((power) => !perms[power.key] || room.perms[power.key]);
+}
+
 export function cooldownWords(seconds: number): string {
   if (seconds === 0) return 'off';
   return seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)}m`;

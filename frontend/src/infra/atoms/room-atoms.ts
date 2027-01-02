@@ -41,6 +41,8 @@ import {
   type EarlyChannel,
   isOutside,
   type MemberNews,
+  type ModFact,
+  type ModNews,
   missedRenames,
   isBeforeRead,
   isOlder,
@@ -58,7 +60,8 @@ import {
   withSeq,
   withoutKept,
   withPin,
-  withMemberNews
+  withMemberNews,
+  withModNews
 } from '@/infra/room-changes';
 import { sortMembers } from '@/infra/member-list';
 import { listenTopic, rtFill } from '@/infra/rt/client';
@@ -79,6 +82,9 @@ export const roomOwedAtom = atom((get) => {
 export const roomInDoubtAtom = atom(false);
 export const linkReturnsAtom = atom(0);
 export const memberNewsAtom = atom<MemberNews>(new Map());
+export const modNewsAtom = atom<ModNews>(new Map());
+export const missedReadsAtom = atom(0);
+let missedFrom = Infinity;
 export const revokedInvitesAtom = atom<ReadonlySet<string>>(new Set<string>());
 export const channelRenamesAtom = atom<{ server: string; renames: ChannelRename[] } | null>(null);
 
@@ -159,6 +165,8 @@ export function enterRoom(server: string): void {
   store.set(roomGoneAtom, false);
   store.set(channelRenamesAtom, null);
   store.set(memberNewsAtom, new Map());
+  store.set(modNewsAtom, new Map());
+  missedFrom = Infinity;
   watchPresence(groupTopic(server));
   void loadRoom();
   void loadLines();
@@ -237,6 +245,7 @@ function askMissed(): void {
     dropTold();
     if (all && told.to === (store.get(meAtom) ?? null)) {
       roomNeeded = Math.min(roomNeeded, roomLanded);
+      missedFrom = Infinity;
       store.set(roomInDoubtAtom, false);
     } else void loadRoom([], false, told.id);
   };
@@ -344,17 +353,13 @@ function samePins(a: GroupRoom['pins'] = {}, b: GroupRoom['pins'] = {}): boolean
 
 export const timeoutsTickAtom = atom(0);
 
-export type ModListEvent =
-  | { seq: number; what: 'timeout'; who: string; until: number | null }
-  | { seq: number; what: 'banned'; who: string; reason: string }
-  | { seq: number; what: 'unbanned'; who: string }
-  | { seq: number; what: 'late'; at: number };
+type ModListChange = ModFact | { what: 'late'; at: number };
+export type ModListEvent = ModListChange & { seq: number };
 
 export const modListEventAtom = atom<ModListEvent | null>(null);
 
-type ModListChange = { what: 'timeout'; who: string; until: number | null } | { what: 'banned'; who: string; reason: string } | { what: 'unbanned'; who: string } | { what: 'late'; at: number };
-
 function tellModLists(change: ModListChange): void {
+  if (change.what !== 'late') store.set(modNewsAtom, withModNews(store.get(modNewsAtom), change));
   store.set(modListEventAtom, { ...change, seq: (store.get(modListEventAtom)?.seq ?? 0) + 1 });
 }
 
@@ -837,6 +842,11 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     findServerChat(server)?.mayRead(reads(room));
     findServerChat(server)?.maySay(room.mine);
     store.set(roomAtom, room);
+    if (ask > missedFrom) {
+      missedFrom = Infinity;
+      store.set(missedReadsAtom, store.get(missedReadsAtom) + 1);
+      store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
+    }
     for (const one of room.channels ?? []) nameHeard(server, one.uid ?? one.name, seenOf(one, 'name'));
     store.set(roomErrorAtom, '');
     if (before?.name === server && nameReused(before, room)) store.set(roomGoneAtom, false);
@@ -1144,6 +1154,7 @@ onEvents((event) => {
   } else if (event.type === 'link' && event.phase === 'open') {
     if (store.get(roomAtom)) {
       store.set(roomInDoubtAtom, true);
+      missedFrom = roomAsk;
       store.set(linkReturnsAtom, store.get(linkReturnsAtom) + 1);
       askMissed();
     } else {
