@@ -3720,6 +3720,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   const dropsBarred = (press: ChannelDraft, fields: readonly ('seers' | 'cooldown')[]) => setDraft((now) => (now && sameOpening(now, press) ? withoutBarred(now, press, fields, roomNow(room)) : now));
 
+  const endsBarred = (press: ChannelDraft, fields: readonly ('seers' | 'cooldown')[]) => {
+    dropsBarred(press, fields);
+    const item = channelOf(roomNow(room).channels, press);
+    if (fields.length > 0 && item && !canEditChannel(item)) closeForm(press, (now) => (now && sameOpening(now, press) ? null : now));
+  };
+
   function showStored(sent: ChannelDraft, left: ChannelField[]) {
     const same = sameAccount();
     const inOpen = inOpening(sent);
@@ -4396,7 +4402,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         return { ...next, ...(isWholeList(from('seers')) && { gave: gaveBy(from('seers'), seersEnd.reason) }), tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
       }));
       inOpen(withName);
-      if (isEditable(open)) dropsBarred(open, barred);
+      endsBarred(open, barred);
       if (asks && !isLeft && open.picked?.seers) showKept(open, seers !== undefined && seersEnd.status === 'fulfilled');
       if (orders) showTheirs(open);
       const late = followsPastDoubt(asked, isOwnLost || seers !== undefined || turnedDown.includes('seers'), !asks);
@@ -4422,7 +4428,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const held = isAllStored && turnedDown.length === 0 ? { ...next, isRefused: undefined } : next;
       return isAllStored && alikeChannel(now, open) ? { ...held, saved: true } : held;
     });
-    if (isEditable(open)) dropsBarred(open, barred);
+    endsBarred(open, barred);
     if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 && !tellsGone };
     if (orders) showTheirs(open);
@@ -4702,7 +4708,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (!cut.aborted) {
         for (const [field, err] of whys) press.failed(err, field);
         tellUnsent(press, open, unsent);
-        dropsBarred(open, barred);
+        endsBarred(open, barred);
         if (open.gone && !whys.has('seers') && !listLost) tellGone(press, open, item, live);
       }
       await gone;
