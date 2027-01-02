@@ -191,13 +191,18 @@ function resize(root: HTMLElement, level: number, full: () => void): boolean {
   return false;
 }
 
+const ACCEPTED_MAX = 1000;
 const keepable = (md: string) => md.length <= MD_MAX || [...md].length <= MD_MAX;
 
-function takeBack(root: HTMLElement, html: string, further: boolean, pickBack: (() => void) | null, finish: () => void, asStep: (change: () => boolean) => void) {
+function takeBack(root: HTMLElement, html: string, further: false | ((md: string) => boolean), pickBack: (() => void) | null, finish: () => void, asStep: (change: () => boolean) => void) {
   const restore = pickBack ?? keptSpot(root);
-  document.execCommand('undo');
-  finish();
-  if (further && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return;
+  let was = '';
+  do {
+    was = root.innerHTML;
+    document.execCommand('undo');
+    finish();
+    if (further && further(htmlToMarkdown(root.innerHTML))) return;
+  } while (further && root.innerHTML !== was);
   if (root.innerHTML === html) return restore();
   asStep(() => {
     root.innerHTML = html;
@@ -693,6 +698,7 @@ export function RichText({
   const good = useRef('');
   const opened = useRef('');
   const stored = useRef('');
+  const accepted = useRef(new Set<number>());
   const composing = useRef(false);
   const undoing = useRef(false);
   const splits = useRef<Split[]>([]);
@@ -726,8 +732,15 @@ export function RichText({
   const [pastes] = useState(pastedSizes);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
-  const longer = (next: string, than: string) => next.length > MD_MAX && next.length > htmlToMarkdown(than).length;
-  const tooLong = (next: string) => longer(next, good.current);
+  const tooLong = (next: string) => next.length > MD_MAX && next.length > htmlToMarkdown(good.current).length;
+  const isOpened = (next: string) => next === htmlToMarkdown(opened.current);
+  const wasAccepted = (next: string) => next.length <= MD_MAX || isOpened(next) || accepted.current.has(shotOf(next));
+  const accept = (next: string) => {
+    if (next.length <= MD_MAX) return;
+    accepted.current.add(shotOf(next));
+    const [oldest] = accepted.current;
+    if (accepted.current.size > ACCEPTED_MAX && oldest !== undefined) accepted.current.delete(oldest);
+  };
   const told = useRef<{ what: Full; size: number } | null>(null);
   const ended = useRef(new Map<number, Full>());
   const numbers = useRef<HTMLStyleElement>(null);
@@ -756,7 +769,8 @@ export function RichText({
     let html = read ?? el.innerHTML;
     let next = htmlToMarkdown(html);
     const step = what === 'step' || what === 'redo';
-    const refused = tooLong(next) && (what !== 'step' || longer(next, opened.current));
+    const refused = (what !== 'step' && tooLong(next)) || (step && !wasAccepted(next));
+    if (!step && !refused) accept(next);
     refusedAt.current = refused ? next.length : 0;
     if (composing.current) {
       if (refused) return;
@@ -770,13 +784,13 @@ export function RichText({
         const tried = wordsOf(el);
         undoing.current = true;
         try {
-          takeBack(el, good.current, further, origin.current, finishStep, (change) => ownStep(el, change));
+          takeBack(el, good.current, further && wasAccepted, origin.current, finishStep, (change) => ownStep(el, change));
         } finally {
           undoing.current = false;
         }
         html = el.innerHTML;
         next = htmlToMarkdown(html);
-        look = !keepable(next) || wordsOf(el) === tried;
+        look = (!keepable(next) && !isOpened(next)) || wordsOf(el) === tried;
       }
       origin.current = null;
       good.current = html;
@@ -790,7 +804,7 @@ export function RichText({
       }
       keepSpaces(el, html, lost.current, times.current);
     }
-    if (!keepable(next) && next === htmlToMarkdown(opened.current)) next = stored.current;
+    if (!keepable(next) && isOpened(next)) next = stored.current;
     if (next === last.current) return;
     if (!keepable(next)) {
       if (!composing.current && !refused) tellFull('look');
@@ -930,16 +944,16 @@ export function RichText({
       document.execCommand(back ? 'undo' : 'redo');
     }
     views.show(undone);
-    emit(false, false, undone ? 'step' : 'redo');
+    emit(false, undone, undone ? 'step' : 'redo');
   };
   const putSizesOn = () => {
     const el = ref.current;
     if (el) sameSpot(el, () => pastes.putOn(el));
   };
   const ownStep = (el: HTMLElement, change: () => boolean) =>
-    (steps.current ??= ownSteps(el, () => {
+    (steps.current ??= ownSteps(el, (back) => {
       putSizesOn();
-      latest.current(false, false, 'step');
+      latest.current(false, back, 'step');
     })).press(change);
   const sizeTo = (el: HTMLElement, level: number) => {
     if (ownStep(el, () => resize(el, level, () => tellFull('look')))) emit();
@@ -1020,6 +1034,7 @@ export function RichText({
     pastes.forget();
     hasRoom();
     ended.current.clear();
+    accepted.current.clear();
     el.innerHTML = editable ? openedHtml(html) || FIRST_LINE : html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
