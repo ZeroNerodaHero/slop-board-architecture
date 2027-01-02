@@ -4,6 +4,7 @@ import { presses } from '@/infra/atoms/group-presses';
 import { revokedInvitesAtom } from '@/infra/atoms/room-atoms';
 import { store } from '@/infra/store';
 import { withFirst } from '@/app/explore/mod-lists';
+import { LONGEST_WAIT_MS } from '@/infra/refusal-told';
 import { copyText } from '@/infra/copy-text';
 import { rowPressedTwice } from '@/infra/double-press';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
@@ -39,7 +40,7 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
   const [expiry, setExpiry] = useState<Expiry>('7');
   const [approve, setApprove] = useState<Approve>('ask');
   const [copied, setCopied] = useState<string | null>(null);
-  const [now] = useState(Date.now);
+  const [now, setNow] = useState(Date.now);
   const loaded = useRef(false);
   const [failed, setFailed] = useState(false);
   const [asking, setAsking] = useState(true);
@@ -64,6 +65,13 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
   }, [server, asks]);
 
   const shown = (invites ?? []).filter((i) => !i.revoked && (i.expires_at === null || i.expires_at > now));
+
+  const ends = Math.min(...shown.map(({ expires_at }) => expires_at ?? Infinity));
+  useEffect(() => {
+    if (ends === Infinity) return;
+    const over = setTimeout(() => setNow(Date.now()), Math.min(Math.max(ends - Date.now(), 0), LONGEST_WAIT_MS));
+    return () => clearTimeout(over);
+  }, [ends, now]);
 
   return (
     <section id="manage-invites-section" className="flex flex-col gap-3">

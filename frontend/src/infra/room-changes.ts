@@ -105,7 +105,33 @@ function withinLoaded(room: GroupRoom, member: GroupMember): boolean {
   return order === 'newest' ? later >= 0 : later <= 0;
 }
 
-export const memberGone = (room: GroupRoom, member: GroupMember): boolean => !!room.roster && !room.roster.some(({ name }) => name === member.name) && withinLoaded(room, member);
+export type MemberNews = ReadonlyMap<string, 'left' | 'banned' | 'demoted'>;
+
+const rowOf = (room: GroupRoom, name: string): GroupMember | undefined => room.roster?.find((member) => member.name === name);
+
+export function memberGone(room: GroupRoom, member: GroupMember, news: MemberNews): boolean {
+  if (!room.roster || rowOf(room, member.name)) return false;
+  const last = news.get(member.name);
+  return last === 'left' || last === 'banned' || (withinLoaded(room, member) && withinLoaded(room, { ...member, owner: false }));
+}
+
+export type Mark = 'timeout' | 'owner' | { role: string } | { lacksRole: string } | { timeoutWas: number | null };
+
+export function markGone(room: GroupRoom, name: string, mark: Mark, news: MemberNews): boolean {
+  const row = rowOf(room, name);
+  if (!row) return mark === 'owner' && news.get(name) === 'demoted';
+  if (mark === 'owner') return !row.owner;
+  if (mark === 'timeout') return !row.timeout;
+  if ('timeoutWas' in mark) return !!row.timeout && row.timeout !== mark.timeoutWas;
+  return 'role' in mark ? !row.roles.some(({ id }) => id === mark.role) : row.roles.some(({ id }) => id === mark.lacksRole);
+}
+
+export function withMemberNews(news: MemberNews, change: GroupChange): MemberNews {
+  if (change.what === 'left' || change.what === 'banned') return new Map(news).set(change.who, change.what);
+  if (change.what !== 'joined' && change.what !== 'owner') return news;
+  if (change.what === 'owner' && !change.owner) return new Map(news).set(change.who, 'demoted');
+  return new Map([...news].filter(([name]) => name !== change.who));
+}
 
 function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: string) => boolean, add?: string): GroupRoom['holders'] {
   if (!holders) return holders;

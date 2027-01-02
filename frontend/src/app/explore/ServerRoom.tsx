@@ -107,13 +107,14 @@ import {
   roomAtom,
   roomErrorAtom,
   roomGoneAtom,
+  memberNewsAtom,
   revokedInvitesAtom,
   rosterMoreAtom,
   setChannelMuted,
   setPinned
 } from '@/infra/atoms/room-atoms';
 import { mayStillLand } from '@/infra/own-saves';
-import { type ChannelRename, channelAfter, memberGone, seenOf } from '@/infra/room-changes';
+import { type ChannelRename, channelAfter, markGone, memberGone, seenOf } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
@@ -140,6 +141,7 @@ import {
   invitesTold,
   keysOf,
   lineUnits,
+  LONGEST_WAIT_MS,
   lineInSight,
   leftPart,
   nameGroup,
@@ -204,7 +206,7 @@ import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { RefusalNotice } from '@/shared-components/RefusalNotice';
-import { useJoinAsks } from '@/shared-components/shield/join-asks';
+import { askIsGone, useJoinAsks } from '@/shared-components/shield/join-asks';
 import { PHONE_PANE, PhoneHead, PhoneRail, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
@@ -2295,8 +2297,6 @@ const drawn = (said: readonly { key: string; text: string; parts: string; isRead
 
 const FORM_LINE = 'flow-root text-sm text-decrease before:invisible before:float-left before:-mr-[100%] before:w-full before:content-[attr(data-room)]';
 
-const LONGEST_WAIT_MS = 2 ** 31 - 1;
-
 function ManageDialog({
   server,
   channel,
@@ -2320,6 +2320,7 @@ function ManageDialog({
   const [told, setTold] = useState(NOTHING_TOLD);
   const [clock, setClock] = useState(Date.now);
   const revoked = useAtomValue(revokedInvitesAtom);
+  const memberNews = useAtomValue(memberNewsAtom);
   const line = useRef<HTMLParagraphElement | null>(null);
   const formLine = useRef<HTMLParagraphElement | null>(null);
   const form = useRef<OpenForm | null>(null);
@@ -2339,8 +2340,11 @@ function ManageDialog({
   const asksTab = withBans ? 'bans' : 'requests';
   const answers = tabs.some((item) => item.id === asksTab);
   const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab, withBans);
-  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), ({ role, member, invite, ask }) =>
-    (role !== undefined && !room.roles.some(({ id }) => id === role)) || (member !== undefined && memberGone(room, member)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) || (ask !== undefined && !phone && asks.list?.some(({ name }) => name === ask) === false));
+  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), ({ role, member, invite, ask, mark, isBan }) =>
+    (role !== undefined && !room.roles.some(({ id }) => id === role)) ||
+    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || memberNews.get(member.name) === 'banned')) ||
+    (member !== undefined && mark !== undefined && markGone(room, member.name, mark, memberNews)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) ||
+    (ask !== undefined && asks.list?.some(({ name }) => name === ask) === false));
   if (left !== told) setTold(left);
   const wasListed = useRef(listed);
   const phoneTabs = useMemo(
@@ -2455,6 +2459,7 @@ function ManageDialog({
     const pressed = (pressCount.current += 1);
     const [own = press] = Object.keys(afterClose?.(new Error()).of ?? {});
     const member = room.roster?.find(({ name }) => name === about?.member);
+    const hadMark = member !== undefined && about?.mark !== undefined && !markGone(room, member.name, about.mark, memberNews);
     setTold((now) => pressedBeside(now, form.current, own));
     try {
       await work();
@@ -2462,7 +2467,7 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         if (about?.invite) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;

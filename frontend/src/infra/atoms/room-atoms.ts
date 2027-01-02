@@ -40,6 +40,7 @@ import {
   type ChannelRename,
   type EarlyChannel,
   isOutside,
+  type MemberNews,
   missedRenames,
   isBeforeRead,
   isOlder,
@@ -56,7 +57,8 @@ import {
   seenOf,
   withSeq,
   withoutKept,
-  withPin
+  withPin,
+  withMemberNews
 } from '@/infra/room-changes';
 import { sortMembers } from '@/infra/member-list';
 import { listenTopic, rtFill } from '@/infra/rt/client';
@@ -75,6 +77,7 @@ export const roomOwedAtom = atom((get) => {
   return !!chat && get(chat.owedAtom).size > 0;
 });
 export const roomInDoubtAtom = atom(false);
+export const memberNewsAtom = atom<MemberNews>(new Map());
 export const revokedInvitesAtom = atom<ReadonlySet<string>>(new Set<string>());
 export const channelRenamesAtom = atom<{ server: string; renames: ChannelRename[] } | null>(null);
 
@@ -154,6 +157,7 @@ export function enterRoom(server: string): void {
   store.set(roomErrorAtom, '');
   store.set(roomGoneAtom, false);
   store.set(channelRenamesAtom, null);
+  store.set(memberNewsAtom, new Map());
   watchPresence(groupTopic(server));
   void loadRoom();
   void loadLines();
@@ -1060,6 +1064,7 @@ function applyNow(change: GroupChange): void {
   const next = withGroupChange(room, change, me);
   const opens = change.what === 'access' && change.public && isOutside(room);
   if (opens) awaitLines(room);
+  if (!older) store.set(memberNewsAtom, withMemberNews(store.get(memberNewsAtom), change));
   if (next !== room) store.set(roomAtom, next);
   const chat = findServerChat(room.name);
   chat?.mayRead(reads(next));
