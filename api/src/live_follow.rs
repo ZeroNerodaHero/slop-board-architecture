@@ -49,6 +49,7 @@ impl Watch {
 
     pub(crate) fn step(&mut self, beta: &Beta, now: DateTime<Utc>) -> Step {
         let gap = self.last.is_some_and(|t| (now - t).num_seconds() > GAP_SECS);
+        let back = self.last.is_some_and(|t| now < t);
         self.last = Some(now);
         let trouble = match (&beta.version, &beta.trouble) {
             (_, Some(why)) => Some(why.clone()),
@@ -57,15 +58,16 @@ impl Watch {
         };
         if gap {
             self.arrivals.clear();
+        }
+        if gap || back {
             self.kept.clear();
             self.trouble.clear();
             self.bad_since = None;
-        }
-        if self.kept.is_empty() {
+        } else if self.kept.is_empty() {
             self.kept.clone_from(&self.arrivals);
         }
         let more = beta.restarts > self.restarts;
-        let restarted = more || (!beta.replacing && beta.started > self.started);
+        let restarted = more || if beta.replacing { self.unsettled(now) > 0 } else { beta.started > self.started };
         if let Some(why) = trouble {
             let replacing = beta.replacing && !gap;
             if !replacing {
@@ -142,9 +144,20 @@ impl Watch {
         }
     }
 
+    fn unsettled(&self, now: DateTime<Utc>) -> i64 {
+        if self.bad_since.is_some() {
+            return SETTLE_SECS;
+        }
+        self.trouble.last().map_or(0, |(_, end)| SETTLE_SECS - (now - *end).num_seconds())
+    }
+
     fn left(&self, landed: DateTime<Utc>, now: DateTime<Utc>, secs: i64) -> i64 {
-        let steady = self.arrivals.first().map_or(0, |(_, t)| (now - *t).num_seconds());
-        (secs - (now - landed).num_seconds()).max(SETTLE_SECS - steady)
+        let left = secs - (now - landed).num_seconds();
+        if secs > WINDOW_SECS {
+            left.max(self.unsettled(now))
+        } else {
+            left
+        }
     }
 
     pub(crate) fn passed(&self, now: DateTime<Utc>, secs: i64) -> Option<String> {
@@ -609,9 +622,37 @@ mod tests {
         w.step(&boot(0), at(1820));
         w.step(&Beta { replacing: true, started: Some(at(1900)), ..healthy("v903") }, at(1910));
         assert_eq!(w.kept, vec![("v902".to_owned(), at(0)), ("v903".to_owned(), at(1910))], "containers made by a deploy are no crash");
+        for deploy in [1820, 1840] {
+            let mut w = known();
+            w.step(&down(), at(1810));
+            w.step(&boot(0), at(1820));
+            w.step(&Beta { replacing: true, started: Some(at(deploy)), ..healthy("v903") }, at(deploy + 10));
+            assert_eq!(w.kept[0], ("v902".to_owned(), at(1820)), "a deploy that starts right after trouble may hide a restart");
+        }
         let mut w = known();
         w.step(&down(), at(1800 + GAP_SECS + 1));
         assert_eq!((since(&w), w.trouble.len()), (None, 0));
+    }
+
+    #[test]
+    fn a_clock_set_back_neither_stops_the_trains_nor_changes_the_hotfix_minute() {
+        let mut w = long_clock(30);
+        for t in (1800..1870).step_by(10) {
+            w.step(&down(), at(t));
+        }
+        w.step(&healthy("v902"), at(1870));
+        let day = 86_400;
+        for t in (1880..=3080).step_by(10) {
+            w.step(&healthy("v902"), at(t - day));
+        }
+        assert_eq!(train(&w, 3080 - day).as_deref(), Some("v902"), "twenty minutes after the clock changed");
+        let mut w = long_clock(30);
+        w.step(&healthy("v902"), at(1800 + day));
+        w.step(&healthy("v902"), at(1810));
+        for t in (1900..=1960).step_by(10) {
+            w.step(&healthy("v903"), at(t));
+        }
+        assert_eq!(w.passed(at(1960), WINDOW_SECS).as_deref(), Some("v903"));
     }
 
     #[test]
