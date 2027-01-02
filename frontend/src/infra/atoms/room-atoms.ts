@@ -33,7 +33,7 @@ import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, hearPin, marksNow, pinPlace, pressMark, pressPin, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
-import { ownSave, shownAsStored } from '@/infra/own-saves';
+import { isReadFor, ownSave, shownAsStored } from '@/infra/own-saves';
 import { kept, looked, Overtaken, press } from '@/infra/press';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
@@ -445,6 +445,7 @@ export async function savedInRoom<T>(
 
 export async function editChannel(server: string, from: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn, sent: (send: () => Promise<SavedChannel>) => Promise<SavedChannel> = (send) => send()): Promise<SavedChannel> {
   const { uid, ...fields } = edit;
+  if (turn && isReadFor([server, uid ?? from], 'name', turn.pressed.n)) throw new Overtaken();
   const heard: GroupChange[] = [];
   edits.add(heard);
   const sending = sent(() => api.editChannel(server, from, edit, givesUp, turn));

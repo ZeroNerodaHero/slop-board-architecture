@@ -120,6 +120,8 @@ export const asMe = async (server: string): Promise<GroupRoom> => {
   return room;
 };
 
+export const storedName = (server: string, now: Edited, edit: Partial<Words>) => () => asMe(server).then((room) => editedOf(room, now, edit)?.name);
+
 const orDeleted = async (reading: Promise<GroupRoom>): Promise<GroupRoom | null> => {
   try {
     return await reading;
@@ -269,8 +271,8 @@ export const presses = {
     const fields = (Object.keys(edit) as (keyof Words)[]).sort();
     const at = [server, now.uid ?? now.name];
     let missing: string[] = fields;
-    const orOvertaken = turn && unlessOvertaken(at, fields, turn.pressed.n, true, () => missing);
     const own = (room: GroupRoom) => editedOf(room, now, edit);
+    const orOvertaken = turn && unlessOvertaken(at, fields, turn.pressed.n, true, () => missing, storedName(server, now, edit));
     const room = roomHere(server);
     const called = channelTitle(now.name, room ? own(room) : undefined);
     const lastWords = () => {

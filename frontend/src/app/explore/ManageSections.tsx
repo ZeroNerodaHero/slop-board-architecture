@@ -69,7 +69,7 @@ import { AltChip } from '@/shared-components/FlagChip';
 import { NO_ANSWER } from '@/infra/ask-beside';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
-import { channelTitle, presses } from '@/infra/atoms/group-presses';
+import { channelTitle, presses, storedName } from '@/infra/atoms/group-presses';
 import { loadMoreMembers, editChannel, followChannelName, hearChannelName, missedReadsAtom, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom, timesNameHeard } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
@@ -5378,7 +5378,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   const rename = (from: string, name: string, uid: string | undefined, turn: SaveTurn) =>
-    editChannel(server, from, { name, uid }, true, turn).catch(unlessCut(turn.cut, unlessOvertaken([server, uid ?? from], ['name'], turn.pressed.n, false)));
+    editChannel(server, from, { name, uid }, true, turn).catch(unlessCut(turn.cut, unlessOvertaken([server, uid ?? from], ['name'], turn.pressed.n, false, undefined, storedName(server, { uid, name: from }, { name }))));
 
   const settled = (open: ChannelDraft) => setSaving((now) => (now?.draft === open ? null : now));
 
