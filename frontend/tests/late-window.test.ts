@@ -18644,6 +18644,46 @@ for (const [what, away, back] of [
     await pass(1000)
     assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '#one visibility not saved: changed somewhere else', []])
   })
+for (const [how, hears, away, lostAt] of [
+  ['the page hears that red', true, 'cancel', 'once'],
+  ['the page hears that red, lost when it was sent once more', true, 'cancel', 'twice'],
+  ['red may still arrive', false, 'cancel', 'once'],
+  ['red may still arrive, lost when it was sent once more', false, 'cancel', 'twice'],
+  ['red may still arrive and settings were closed in between', false, 'settings', 'once']
+] as const)
+  test(`settings: a pick of what is stored leaves no line about a red from before cancel that got no answer, once everyone saved after it is stored, when ${how}`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-role-red')
+    if (lostAt === 'twice') {
+      breaksOnce()
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+    }
+    await pickAndSave('channel-role-red')
+    await press('channel-cancel')
+    await elsewhere({ roles: [], hidden: false })
+    await press('channel-open-one')
+    await press('channel-role-blue')
+    await press('channel-seers-everyone')
+    await nameAndSave('news')
+    lost = [ROLES_PUT, () => (lost = null, says(502, { error: 'no answer here' }))]
+    waits.splice(0, 1)[0]!.go()
+    await pass(300)
+    if (hears) await elsewhere({ roles: ['red'] })
+    if (away === 'settings') await LEFT_BETWEEN[1]![1]()
+    else await press('channel-cancel')
+    await press('channel-open-one')
+    const id = hears ? 'channel-role-red' : 'channel-role-blue'
+    await press(id)
+    await press(id)
+    await submit('channel-name')
+    await answerAll()
+    await pass(1000)
+    assert.deepEqual(rolePuts().at(-1), 'one/roles []')
+    assert.deepEqual([stage.shown, inWindow()], [[], ''])
+  })
 type LeftWaiting = { start?: ByOther; mine?: string[]; news?: ByOther; meanwhile?: () => unknown; stored: ByOther; gap?: () => unknown }
 const litAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
 const pressing = (...ids: string[]) => async () => {
