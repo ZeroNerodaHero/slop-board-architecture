@@ -16813,6 +16813,151 @@ for (const [how, answer] of NO_ANSWER)
       assert.equal(keys.save!.dirty, false)
     })
 
+const savesNews = async () => {
+  await openOne()
+  slow = PUT_ONE
+  type('channel-name', 'news')
+  await saveKey()
+}
+const renameEnds = async (how: string, done = () => says(200, channelOf('news', { uid: 'one' }))) => {
+  if (how === 'no answer') await pass(25_000)
+  else {
+    lost = [PUT_ONE, how === 'a 502' ? () => says(502, { error: 'bad gateway' }) : done]
+    waits.splice(0).forEach((one) => one.go())
+  }
+  await pass(12_000)
+  slow = null
+  lost = null
+  waits.length = 0
+  windowSent()
+}
+const savesOldName = async (byKey: boolean) => {
+  type('channel-name', 'one')
+  assert.equal(keys.save!.dirty, true)
+  await (byKey ? saveKey() : submit('channel-name'))
+  await pass(1000)
+  assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow(), has('channel-name')], [['one'], [], '', byKey])
+  if (byKey) assert.equal(propsAt('channel-name').value, 'one')
+}
+
+for (const [how, order] of [['the answer', 'before'], ['a 502', 'before'], ['no answer', 'before'], ['a 502', 'after'], ['no answer', 'after'], ['the answer', 'after']] as const)
+  for (const byKey of [false, true])
+    test(`settings: the old name typed over her own new name is sent, the news of her rename heard ${order} ${how}${byKey ? ', by key' : ''}`, async () => {
+      await savesNews()
+      if (order === 'before') await heardRenamed('one', 'news')
+      await renameEnds(how)
+      if (order === 'after') await heardRenamed('one', 'news')
+      assert.equal(propsAt('channel-name').value, 'news')
+      await savesOldName(byKey)
+    })
+
+for (const typed of ['newsx', 'on'])
+  for (const byKey of [false, true])
+    test(`settings: the old name typed over her own new name is sent, with ${typed} in the box as the news of her rename are heard${byKey ? ', by key' : ''}`, async () => {
+      await savesNews()
+      type('channel-name', typed)
+      await heardRenamed('one', 'news')
+      await renameEnds('the answer')
+      assert.equal(propsAt('channel-name').value, typed)
+      await savesOldName(byKey)
+    })
+
+for (const typed of ['nothing', 'a letter'])
+  for (const byKey of [false, true])
+    test(`settings: the old name typed over her own new name in a form opened again while that rename is out is sent, with ${typed} typed before its news${byKey ? ', by key' : ''}`, async () => {
+      await savesNews()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      enterBox('channel-name')
+      assert.equal(propsAt('channel-name').value, 'news')
+      if (typed === 'a letter') type('channel-name', 'newsx')
+      await heardRenamed('one', 'news')
+      await renameEnds('the answer')
+      await savesOldName(byKey)
+    })
+
+for (const how of ['a 502 before', 'the answer after'])
+  for (const byKey of [false, true])
+    test(`settings: the old name typed over her own new name before the news of her rename stays her change with a letter typed and taken away after them, ${how} them${byKey ? ', by key' : ''}`, async () => {
+      await savesNews()
+      if (how === 'a 502 before') await renameEnds('a 502')
+      type('channel-name', 'one')
+      await heardRenamed('one', 'news')
+      if (how === 'the answer after') await renameEnds('the answer')
+      type('channel-name', 'ones')
+      await savesOldName(byKey)
+    })
+
+const renamedAt = async (from: string, name: string, seq: number) => {
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name, save_seq: seq } : one)) } as never
+  heard({ what: 'channel_renamed', channel: from, name, uid: 'one', seq })
+  await pass(300)
+}
+const newsThenGarden = async (order: string) => {
+  room = counted()
+  await savesNews()
+  const ends = () => renameEnds('the answer', () => says(200, channelOf('news', { uid: 'one', save_seq: 9 })))
+  if (order === 'before her answer') await renamedAt('one', 'news', 9)
+  if (order === 'after garden') await renamedAt('one', 'garden', 14)
+  await ends()
+  if (order === 'after her answer') await renamedAt('one', 'news', 9)
+  if (order !== 'after garden') await renamedAt('news', 'garden', 14)
+  assert.equal(propsAt('channel-name').value, 'news')
+}
+
+for (const order of ['before her answer', 'after her answer', 'after garden'])
+  for (const byKey of [false, true])
+    test(`settings: the old name typed over her own new name is sent over the name another owner gave since, with that name's number, her rename heard ${order}${byKey ? ', by key' : ''}`, async () => {
+      await newsThenGarden(order)
+      type('channel-name', 'one')
+      assert.equal(keys.save!.dirty, true)
+      lost = [PUT_ONE, () => says(200, channelOf('one', { uid: 'one', save_seq: 15 }))]
+      await (byKey ? saveKey() : submit('channel-name'))
+      await pass(1000)
+      lost = null
+      assert.deepEqual([wholePuts.splice(0).map(({ body }) => [body.name, (body as { turn: { seen: number } }).turn.seen]), stage.shown, inWindow(), has('channel-name')], [[['one', 14]], [], '', byKey])
+    })
+
+for (const byKey of [false, true])
+  test(`settings: a letter typed on her own stored name and taken away after another owner renamed the channel sends no name, and the box follows${byKey ? ', by key' : ''}`, async () => {
+    await newsThenGarden('before her answer')
+    type('channel-name', 'newsx')
+    type('channel-name', 'news')
+    assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['news', false])
+    await (byKey ? saveKey() : submit('channel-name'))
+    await pass(1000)
+    assert.deepEqual([windowSent(), stage.shown, inWindow(), has('channel-name')], [[], [], '', byKey])
+    if (!byKey) return
+    leaveBox()
+    await settle()
+    assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, windowSent()], ['garden', false, []])
+  })
+
+for (const typed of ['after', 'before'] as const)
+  for (const byKey of [false, true])
+    test(`settings: a letter typed ${typed} the news of her own lost rename and taken away in a form opened again sends no name${byKey ? ', by key' : ''}`, async () => {
+      await openOne()
+      type('channel-name', 'news')
+      await saveLost('one', () => says(502, { error: 'bad gateway' }))
+      await pass(12_000)
+      await press('channel-cancel')
+      await press('channel-open-one')
+      enterBox('channel-name')
+      if (typed === 'before') type('channel-name', 'ones')
+      await heardRenamed('one', 'news')
+      if (typed === 'after') type('channel-name', 'ones')
+      type('channel-name', 'one')
+      assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['one', false])
+      windowSent()
+      await (byKey ? saveKey() : submit('channel-name'))
+      await pass(1000)
+      assert.deepEqual([windowSent(), stage.shown, inWindow(), has('channel-name')], [[], [], '', byKey])
+      if (!byKey) return
+      leaveBox()
+      await settle()
+      assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, windowSent()], ['news', false, []])
+    })
+
 const shownAgainLost = async () => {
   const second = await secondAtOnce()
   lost = [/^PUT .*\/channels\/\w+$/, () => says(502, { error: 'no answer here' })]
