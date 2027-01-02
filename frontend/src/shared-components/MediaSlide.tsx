@@ -22,6 +22,7 @@ const HIGH_OVER_STRIP = `(${100 - EDGE}cqh - var(--strip))`;
 const PRESS = 'active:scale-[0.97] motion-reduce:active:scale-100';
 const WIDE = 16 / 9;
 const TILE = 4 / 3;
+const AT_END = 0.1;
 
 function shapeOf(item: MediaItem): number | undefined {
   if (item.kind === 'picture') return item.ratio;
@@ -224,8 +225,10 @@ function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high
   const toggle = () => {
     const el = video.current;
     if (!el) return;
-    if (el.paused) void el.play().catch(() => setPlaying(false));
-    else el.pause();
+    if (!el.paused) return el.pause();
+    const end = el.duration || length;
+    if (end > 0 && el.currentTime > end - AT_END) el.currentTime = 0;
+    void el.play().catch(() => setPlaying(false));
   };
   const keys = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== ' ' && e.key !== 'k') return;

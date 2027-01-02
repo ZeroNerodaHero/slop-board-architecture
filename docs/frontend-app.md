@@ -766,7 +766,8 @@ or below it (`firstInView`), else the first of the thread. A press on a picture 
 - Closed, it leaves its place behind in `BoardStage` (`GallerySpot` in `post-media.ts`: the shot's key, its post and, for a video, the second and
   whether it played), and the button opens it there again. It is words and numbers only, no picture or element. When the shot is gone
   `keptSpot` takes the next one of the thread, else the last. Another thread, the board, another page or a reload forgets it, and a picture
-  pressed in a post neither reads nor changes it.
+  pressed in a post neither reads nor changes it. A video left at its end opens there paused. WebKit sets it a few ms before the end and
+  then does not count it as ended, so `toggle` in `MediaSlide.tsx` goes to 0 itself when less than `AT_END` (0.1 s) is left.
 - When the account leaves (`onAccountLeft`) the open viewer closes and the place is forgotten. That close keeps no new place
   (`sameAccount`). A picture opened from a post or from a row of the board's list closes too.
 - `MediaView` tells the second in `onClose` and takes it back as `left`. It counts for that one opening: a step away and back starts the video
