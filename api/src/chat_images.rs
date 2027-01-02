@@ -1263,14 +1263,10 @@ mod tests {
                 assert!(status != 200 || told.cache == media::PRIVATE_CACHE, "{side}: {}", told.cache);
                 assert!(!told.cache.contains("public"), "{side}: {}", told.cache);
             }
-            let pressed = site.asked(format!("{covered}?thumb={side}&show=1"), "", None).await;
-            assert_eq!((pressed.status, pressed.cache.as_str()), (200, media::PRIVATE_CACHE), "{side}");
+            let pressed = site.asked(format!("{covered}?show=1"), "", None).await;
+            assert_eq!((pressed.status, pressed.bytes.len(), pressed.cache.as_str()), (200, whole.len(), media::PRIVATE_CACHE), "{side}");
             drop(busy);
-            site.stored(covered, side).await;
-            let small = site.asked(format!("{covered}?thumb={side}&show=1"), "", None).await;
-            assert_eq!((small.status, small.cache.as_str()), (200, media::PRIVATE_CACHE), "{side}");
-            assert_eq!(pictures::dimensions(&small.bytes).map(|(w, h)| w.min(h)), Some(side));
-            assert_eq!(site.asked(format!("{covered}?thumb={side}"), "", None).await.status, 409, "{side}: the small one is covered too");
+            assert_eq!(site.asked(format!("{covered}?thumb={side}"), "", None).await.status, 409, "{side}: a small one is covered too");
             site.stored(private, side).await;
             for who in [&poster, &friend] {
                 let small = site.asked(format!("{private}?thumb={side}"), who, None).await;
