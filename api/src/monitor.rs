@@ -3223,6 +3223,13 @@ async fn hotfixes(app: &App, after: &[(u32, String)], now: DateTime<Utc>) -> Vec
     known(&c)
 }
 
+fn known_before(prs: Vec<crate::live_train::Waits>, kept: &[crate::live_train::Waits], live: &str) -> (Vec<crate::live_train::Waits>, Option<String>) {
+    use crate::live_follow::newer;
+    let prs = if prs.is_empty() { kept.iter().filter(|p| p.version.is_empty() || newer(&p.version, live)).cloned().collect() } else { prs };
+    let newest = prs.iter().map(|p| &p.version).filter(|v| !v.is_empty()).fold(None, |best: Option<&String>, v| if best.is_none_or(|b| newer(v, b)) { Some(v) } else { best }).cloned();
+    (prs, newest)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn train_check(app: &App, watch: &crate::live_follow::Watch, step: &crate::live_follow::Step, state: &crate::slot_ctl::Live, from: &str, floor: &str, now: DateTime<Utc>, cfg: crate::live_train::Cfg) -> Result<(String, &'static str), (String, String)> {
     use crate::live_follow::newer;
@@ -3243,6 +3250,7 @@ async fn train_check(app: &App, watch: &crate::live_follow::Watch, step: &crate:
     let hot = |pr: u32, version: &str| labelled.contains(&pr) && (version.is_empty() || newer(version, floor));
     let prs: Vec<Waits> = after.iter().map(|(pr, version)| Waits { pr: *pr, version: version.clone(), waits: !hot(*pr, version), hotfix: labelled.contains(pr) }).collect();
     let hotfix = prs.iter().filter(|p| !p.waits && !p.version.is_empty()).map(|p| p.version.clone()).next_back();
+    let (prs, released) = if read { (prs, released) } else { known_before(prs, &train.board.prs, from) };
     let secs = cfg.min_beta_secs();
     let on_beta = watch.newest().filter(|v| newer(v, floor));
     let long = watch.passed(now, secs).filter(|v| newer(v, floor));
@@ -3285,13 +3293,12 @@ async fn train_check(app: &App, watch: &crate::live_follow::Watch, step: &crate:
     };
     let board = Board { changes: changes(&prs, &board.next_version), prs, ..board };
     let (waiting, next_version) = (board.waiting.clone(), board.next_version.clone());
-    let no_train = read && matches!(decided, Next::Nothing);
-    if no_train && !train.due.is_empty() {
+    if matches!(decided, Next::Nothing) && !train.due.is_empty() {
         log::info!("live train: nothing newer than {from}, no train");
     }
     app.slots.change_train(|t| {
         t.board = board;
-        if no_train {
+        if matches!(decided, Next::Nothing) {
             t.due.clear();
         }
     });
@@ -7198,7 +7205,7 @@ mod tests {
             r.restart();
             let kept = if read_at_once { None } else { Some(std::mem::take(&mut *r.app.versions.lock().await)) };
             r.tick(10).await;
-            assert_eq!(r.late_since(), "2027-01-01T20:00:00Z", "first look, list read: {read_at_once}");
+            assert_eq!((r.late_since().as_str(), r.board()["waiting"].as_str()), ("2027-01-01T20:00:00Z", Some("waits for a healthy beta")), "first look, list read: {read_at_once}");
             if let Some(kept) = kept {
                 *r.app.versions.lock().await = kept;
             }
@@ -7213,18 +7220,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_hour_with_nothing_new_is_over_once_the_version_list_is_read() {
-        let mut r = Rail::new("rail-list-later").await;
-        r.run(89).await;
-        r.restart();
-        let kept = std::mem::take(&mut *r.app.versions.lock().await);
-        r.run(3).await;
-        assert_eq!(r.late_since(), "2027-01-01T20:00:00Z", "not known yet whether there was anything to take");
-        *r.app.versions.lock().await = kept;
-        assert_eq!(r.tick(10).await, "current v901, nothing new");
-        assert_eq!(r.late_since(), "");
+    async fn a_version_merged_after_an_hour_with_nothing_new_waits_for_the_next_also_when_the_list_was_not_read() {
+        for unread_from in [20, 80] {
+            let mut r = Rail::new(&format!("rail-list-later-{unread_from}")).await;
+            r.run(unread_from).await;
+            r.restart();
+            let kept = std::mem::take(&mut *r.app.versions.lock().await);
+            assert_eq!(r.run(130 - unread_from).await, "current v901, nothing new");
+            assert_eq!(r.late_since(), "", "nothing was known to wait");
+            *r.app.versions.lock().await = kept;
+            r.merge("v902", 12).await;
+            assert_eq!(r.run(30).await, "leaves at 4:00 pm with v902");
+            assert_eq!((r.runs(), r.late_since().as_str()), (0, ""));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_train_is_remembered_while_the_version_list_cannot_be_read() {
+        let mut r = Rail::new("rail-list-away").await;
         r.merge("v902", 12).await;
-        assert_eq!(r.run(30).await, "leaves at 4:00 pm with v902");
+        r.run(85).await;
+        r.fake.lock().unwrap().beta_down = true;
+        r.run(1).await;
+        r.restart();
+        *r.app.versions.lock().await = VersionCache::default();
+        assert_eq!(r.run(60).await, "waits for a healthy beta");
+        assert_eq!((r.late_since().as_str(), r.board()["prs"][0]["pr"].as_u64()), ("2027-01-01T20:00:00Z", Some(12)));
+        r.app.slots.put_on_for_test("main", "v902");
+        r.fake.lock().unwrap().live = "v902".into();
+        r.run(5).await;
+        assert_eq!((r.late_since().as_str(), r.board()["prs"].as_array().map(Vec::len)), ("", Some(0)), "live got it another way");
         assert_eq!(r.runs(), 0);
     }
 
