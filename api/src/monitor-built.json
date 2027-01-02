@@ -3821,7 +3821,8 @@
       "how": [
         "It shows the pfp, name, online status, group badge and their about page.",
         "Pressing the name or the pfp opens their full page.",
-        "You can send a friend request there, and friends get a \"message\" button."
+        "You can send a friend request there, and friends get a \"message\" button.",
+        "A double click on a name only opens the window. It presses nothing in it."
       ],
       "also": [
         "profile popup",

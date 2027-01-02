@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 
+import { personOpened } from '@/infra/double-press';
 import { store } from '@/infra/store';
 
 export interface ProfilePopupTarget {
@@ -19,6 +20,7 @@ export function notePage(name: string, has: boolean) {
 export const profilePopupAtom = atom<ProfilePopupTarget | null>(null);
 
 export function openProfilePopup(target: ProfilePopupTarget) {
+  personOpened();
   store.set(profilePopupAtom, target);
 }
 
