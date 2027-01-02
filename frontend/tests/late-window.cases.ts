@@ -41,7 +41,7 @@ const { RefusalsAway } = await import('../src/shared-components/RefusalNotice.ts
 registerHooks({
   load(url, context, next) {
     const got = next(url, context)
-    return url.endsWith('/ManageSections.tsx') ? { ...got, source: `${String(got.source)}\nexport const notes = { lostLists, lostSeers, lostCooldowns, ownStored, storedParts, answeredAt }` } : got
+    return url.endsWith('/ManageSections.tsx') ? { ...got, source: `${String(got.source)}\nexport const notes = { lostLists, lostSeers, lostCooldowns, leftOver, ownStored, storedParts, answeredAt }` } : got
   }
 })
 const { notes } = (await import('../src/app/explore/ManageSections.tsx')) as unknown as { notes: Record<string, Map<unknown, unknown>> }
@@ -26704,7 +26704,7 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
       if (has('channel-name')) assert.deepEqual(lit('role-red', 'role-green'), shown)
     })
 
-  test(`settings: a role another owner gives does not keep the untouched form opened again open once the channel was renamed and hers is stored, saved by ${by}`, async () => {
+  test(`settings: a role another owner gives ${by === 'the keys' ? 'stands beside hers in the untouched form opened again, which stays open on what is stored' : 'does not keep the untouched form opened again open'} once the channel was renamed and hers is stored, saved by ${by}`, async () => {
     withGreen()
     await openOne()
     await picksRole()
@@ -26716,8 +26716,10 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
     assert.deepEqual(lit('role-red', 'role-green'), [true, true])
     await renamedTo('theirs')
     assert.equal(has('channel-name'), true)
+    room = { ...room, roles: room.roles.map((one) => (one.id === 'red' ? { ...one, channels: [...(one.channels ?? []), 'theirs'] } : one)) }
     await letsGo(null)
-    assert.deepEqual([has('channel-name'), stage.shown, inWindow()], [false, [], ''])
+    assert.deepEqual([has('channel-name'), stage.shown, inWindow()], [by === 'the keys', [], ''])
+    if (by === 'the keys') assert.deepEqual([lit('role-red', 'role-green'), keys.save!.dirty], [[true, true], false])
   })
 
   test(`settings: a role another owner gives stays beside the role that waits in the form opened again when the role from before cancel is refused, saved by ${by}`, async () => {
@@ -32076,3 +32078,132 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([cdLit(), inWindow()], [[false, false, false, true], 'channel cooldown not saved: not allowed'])
   })
 }
+
+const savesBy = (by: string) => (by === 'the keys' ? saveKey() : submit('channel-name'))
+test('settings: a name and a role saved by the keys before cancel leave the form opened again open once both are stored', async () => {
+  storing = true
+  await openOne()
+  slow = /^PUT /
+  type('channel-name', 'news')
+  await saveKey()
+  await press('channel-role-red')
+  await saveKey()
+  await fuAgain()
+  await fuGo(PUT_ONE)
+  keptAs('news')
+  await pass(300)
+  await answerAll()
+  await pass(600)
+  assert.deepEqual([has('channel-name') && propsAt('channel-name').value, has('channel-name') && lit('role-red'), inWindow(), stage.shown], ['news', [true], '', []])
+})
+for (const by of ['the button', 'the keys']) {
+  test(`settings: a refused cooldown is not told when a newer one and the name saved before cancel are stored, saved by ${by}`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await savesBy(by)
+    await press('channel-cooldown-30')
+    type('channel-name', 'news')
+    await savesBy(by)
+    await fuAgain()
+    fuFails(COOLDOWN_PUT, () => says(403, { error: 'not allowed' }))
+    await fuGo()
+    byOther({ cooldown: 30 })
+    await answerAll()
+    keptAs('news')
+    await pass(600)
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [by === 'the keys', '', []])
+  })
+  test(`settings: a name another owner's rename left is not told when a newer one saved before cancel is stored, saved by ${by}`, async () => {
+    await openOne()
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await savesBy(by)
+    await renamedTo('theirs')
+    type('channel-name', 'songs')
+    await savesBy(by)
+    await press('channel-cancel')
+    await press('channel-open-theirs')
+    fuFails(PUT_ONE, saveLeft)
+    await fuGo()
+    await answerAll()
+    room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'songs' } : one)) }
+    await elsewhere({})
+    await pass(600)
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [by === 'the keys', '', []])
+  })
+}
+test('settings: the form opened again closes once the cooldown that replaced a refused one is stored', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-cooldown-15')
+  await pickAndSave('channel-cooldown-30')
+  await fuAgain()
+  fuFails(COOLDOWN_PUT, () => says(403, { error: 'not allowed' }))
+  await fuGo()
+  assert.deepEqual([has('channel-name'), lit('cooldown-30'), inWindow()], [true, [true], ''])
+  byOther({ cooldown: 30 })
+  await answerAll()
+  await pass(600)
+  assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, '', []])
+})
+test("settings: another owner's rename leaves the form opened again open while only her name is out, and the line says it was left", async () => {
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await fuAgain()
+  await renamedTo('theirs')
+  assert.deepEqual([has('channel-name'), inWindow()], [true, ''])
+  fuFails(PUT_ONE, saveLeft)
+  await answerAll()
+  await pass(600)
+  assert.deepEqual([has('channel-name') && propsAt('channel-name').value, inWindow(), stage.shown], ['theirs', 'channel name not saved: changed somewhere else', []])
+})
+test('settings: a cooldown left because of another owner is told in the form opened again, which stays when the name is stored', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-cooldown-15')
+  await nameAndSave('news')
+  await fuAgain()
+  await elsewhere({ cooldown: 60 })
+  fuFails(COOLDOWN_PUT, saveLeft)
+  await fuGo()
+  await answerAll()
+  keptAs('news')
+  await pass(600)
+  assert.deepEqual([has('channel-name') && propsAt('channel-name').value, has('channel-name') && lit('cooldown-60'), inWindow(), stage.shown], ['news', [true], 'channel cooldown not saved: changed somewhere else', []])
+})
+test('settings: the line about a name that was left stays when the next save of that form is sent at once, and after the save behind it', async () => {
+  storing = true
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await pickAndSave('channel-role-red')
+  fuFails(PUT_ONE, saveLeft)
+  await fuGo(PUT_ONE)
+  await renamedTo('theirs')
+  breaksOnce()
+  await answerAll()
+  await pass(600)
+  const line = 'channel name not saved: changed somewhere else'
+  assert.deepEqual([has('channel-name') && propsAt('channel-name').value, inWindow(), stage.shown], ['theirs', line, []])
+  await press('channel-cooldown-15')
+  await saveKey()
+  await pass(600)
+  assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [true, line, []])
+  await press('channel-cancel')
+  assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+})
+test('settings: a deleted role is told in the form opened again, which stays when the name of the next save is stored', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await nameAndSave('news')
+  await fuAgain()
+  deletes('red')
+  lost = [ROLES_PUT, () => (lost = null, says(404, { error: 'no such role', code: 'role_gone' }))]
+  await answerAll()
+  keptAs('news')
+  await pass(600)
+  assert.deepEqual([has('channel-name') && propsAt('channel-name').value, inWindow(), stage.shown], ['news', 'channel visibility not saved: no such role', []])
+})
