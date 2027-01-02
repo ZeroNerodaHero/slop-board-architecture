@@ -665,6 +665,31 @@ for (const hidden of [false, true])
     await it.answer();
     same([now(room), it.at.sent, it.at.held.length], [{ name: 'music', cooldown: 30, seers: 'r2' }, [['r1'], 30], 0], 'what is stored and sent');
   };
+for (const hidden of [true, false])
+  for (const [part, picks, sent] of [
+    ['name', (it) => it.write('channel-name', 'news'), 'news'],
+    ['cooldown', (it) => it.press('#channel-cooldown-30'), 30]
+  ])
+    CASES[`channel: everyone is on its way from a channel that was ${hidden ? 'hidden' : 'kept to a role'}, another owner keeps it to a role, a ${part} is saved and the line breaks: the ${part} goes alone and the line stands`] = async (it) => {
+      const { save, now } = FORMS.channel;
+      const { room } = it.at;
+      if (hidden) room.channels[1].hidden = true;
+      else room.roles[0] = { ...room.roles[0], channels: ['music'] };
+      it.at.ends = ['cut'];
+      await openedAs(it, hidden ? 'hidden' : '1 role');
+      await it.press('#channel-seers-everyone');
+      await it.press(save);
+      await it.out(1);
+      it.at.theirs('PUT /api/groups/garden/channels/music/roles', { roles: ['r2'], add: ['r2'], remove: ['r1'] });
+      await it.until(litOf(it), 'false,false,true', 'who sees it');
+      await picks(it);
+      await it.press(save);
+      await it.answer();
+      await it.out(1);
+      await it.answer();
+      await heard(it, /visibility.*could not reach the server$/);
+      same([now(room).seers, it.at.sent, it.at.held.length, await litOf(it)()], ['r2', [[], sent], 0, 'false,false,true'], 'what is stored, sent and lit');
+    };
 const carries = async (it, first, reopened, ends = []) => {
   const { into, again, cancel, save } = FORMS.channel;
   it.at.ends = ['cut', ...ends];
