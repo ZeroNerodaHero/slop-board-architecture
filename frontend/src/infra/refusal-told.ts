@@ -476,9 +476,12 @@ export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told 
 
 export function pressedOver(now: Told, { of = {}, stays }: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
   const left = withoutOwn(now, of, open);
-  const isUp = now.where.unsaved !== 'closed' || now.form !== undefined;
-  const stood = stays && isUp && allParts(now).some((one) => isAbout(one, stays) && stays.whats.every((what) => one.whats.includes(what)) && stays.whys.every((why) => one.whys.includes(why)));
-  return stood ? withUnsaved(left, stays, open, sights) : left;
+  const stood = stays && allParts(now).some((one) => isAbout(one, stays) && stays.whats.every((what) => one.whats.includes(what)) && stays.whys.every((why) => one.whys.includes(why)));
+  if (!stood) return left;
+  const isClosed = now.where.unsaved === 'closed' || now.form?.where === 'closed';
+  if (!isClosed) return withUnsaved(left, stays, open, sights);
+  const next = withUnsaved(left, stays, open, { line: true, form: true });
+  return { ...next, where: { ...next.where, ...(next.where.unsaved === 'line' && { unsaved: 'closed' as const }) }, ...(next.form?.where === 'line' && { form: { ...next.form, where: 'closed' as const } }) };
 }
 
 function withoutEnded({ over = [], ...now }: Told): Told {
