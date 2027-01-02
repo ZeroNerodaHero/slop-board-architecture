@@ -169,7 +169,7 @@ const watch = (page, layer) =>
         if (!el.isConnected) continue;
         const now = place(el);
         const by = Math.max(...['left', 'top', 'right'].map((side) => Math.abs(now[side] - was[side])));
-        if (by <= 0.01) continue;
+        if (by <= 0.01 || getComputedStyle(el).visibility !== 'visible') continue;
         seen.moved.add(el);
         if (el.id === 'notifications') seen.bell = Math.max(seen.bell, by);
         if (by > seen.most) {
