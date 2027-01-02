@@ -110,13 +110,14 @@ import {
   roomInDoubtAtom,
   linkReturnsAtom,
   memberNewsAtom,
+  modNewsAtom,
   revokedInvitesAtom,
   rosterMoreAtom,
   setChannelMuted,
   setPinned
 } from '@/infra/atoms/room-atoms';
 import { mayStillLand } from '@/infra/own-saves';
-import { type ChannelRename, channelAfter, isUnbanned, markGone, memberGone, nextEnd, seenOf, wasBanned } from '@/infra/room-changes';
+import { type ChannelRename, channelAfter, isAbove, isUnbanned, markGone, memberGone, nextEnd, seenOf, timeoutEnd, wasBanned, wasBannedSince } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
@@ -171,6 +172,7 @@ import {
   tellPageError,
   withError,
   withErrorInForm,
+  withNotBanned,
   withNoticeUp,
   withFormChanged,
   withoutGone,
@@ -244,6 +246,7 @@ import {
   cooldownWords,
   timedOut,
   untilWords,
+  reaches,
   ownerRoleOf,
   OwnerMark,
   keptTo,
@@ -2311,6 +2314,12 @@ interface Look {
   is: 'owed' | 'out' | 'missed';
 }
 
+function buttonGone(room: GroupRoom, { power, inRow, role, member }: About): boolean {
+  if (power === undefined) return false;
+  const perms = room.roles.find(({ id }) => id === role)?.perms;
+  return !room.perms[power] || (perms !== undefined && !reaches(room, perms)) || (inRow === true && member !== undefined && isAbove(room, member.name));
+}
+
 const asksBans = ({ isBan, unban }: About): boolean => isBan === true || unban !== undefined;
 
 function ManageDialog({
@@ -2337,6 +2346,7 @@ function ManageDialog({
   const [clock, setClock] = useState(Date.now);
   const revoked = useAtomValue(revokedInvitesAtom);
   const memberNews = useAtomValue(memberNewsAtom);
+  const modNews = useAtomValue(modNewsAtom);
   const inDoubt = useAtomValue(roomInDoubtAtom);
   const [lookedUp, setLookedUp] = useState<ReadonlySet<About>>(new Set());
   const linkReturns = useAtomValue(linkReturnsAtom);
@@ -2370,10 +2380,11 @@ function ManageDialog({
   const answers = tabs.some((item) => item.id === asksTab);
   const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab, withBans);
   const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), (about) => {
-    const { role, member, invite, ask, unban, mark, isBan } = about;
+    const { role, member, invite, ask, unban, mark, isBan, unlisted } = about;
     return (role !== undefined && !room.roles.some(({ id }) => id === role)) ||    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || wasBanned(member.name, memberNews) || lookedUp.has(about))) ||
     (unban !== undefined && (isUnbanned(room, unban, memberNews) || lookedUp.has(about))) ||
     (member !== undefined && mark !== undefined && markGone(room, member.name, mark, memberNews, clock)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) ||
+    buttonGone(room, about) || (unlisted !== undefined && (timeoutEnd(unlisted, modNews) <= clock || wasBannedSince(unlisted, modNews) || lookedUp.has(about))) ||
     (ask !== undefined && asks.list?.some(({ name }) => name === ask) === false);
   });
   if (left !== told) setTold(left);
@@ -2405,8 +2416,8 @@ function ManageDialog({
     if (owed.size === 0) lookAgain.stop();
     if (inDoubt) return;
     for (const [about, { is }] of owed) {
-      const { member, unban } = about;
-      const name = unban ?? (member && memberGone(room, member, memberNews) ? member.name : undefined);
+      const { member, unban, unlisted } = about;
+      const name = unban ?? (member && memberGone(room, member, memberNews) ? member.name : unlisted?.name);
       if (is !== 'owed' || name === undefined) continue;
       const look: Look = { is: 'out' };
       owed.set(about, look);
@@ -2414,15 +2425,18 @@ function ManageDialog({
         if (owed.get(about) === look) owed.delete(about);
         if (owed.size === 0) lookAgain.stop();
       };
+      const again = (err: unknown) => {
+        if (owed.get(about) === look && lookAgain.missed(err)) owed.set(about, { is: 'missed' });
+        else ends();
+      };
       lookAtBan(server, name).then(
         (holds) => {
+          if (holds === null) return again(null);
           ends();
-          if (unban === undefined ? holds !== null : holds === false) setLookedUp((now) => new Set(now).add(about));
+          if (unlisted && !holds) setTold((now) => withNotBanned(now, about));
+          else if (unban === undefined || !holds) setLookedUp((now) => new Set(now).add(about));
         },
-        (err: unknown) => {
-          if (owed.get(about) === look && lookAgain.missed(err)) owed.set(about, { is: 'missed' });
-          else ends();
-        }
+        again
       );
     }
   }, [inDoubt, linkReturns, lookTurn, lookAgain, told, room, memberNews, server]);
@@ -2435,7 +2449,7 @@ function ManageDialog({
     };
   }, [lookAgain]);
 
-  const ends = Math.min(nextEnd(room, clock), ...aboutsTold(told).map(({ invite }) => invite?.expires_at ?? Infinity));
+  const ends = Math.min(nextEnd(room, clock), ...aboutsTold(told).map(({ invite, unlisted }) => invite?.expires_at ?? (unlisted ? timeoutEnd(unlisted, modNews) : Infinity)));
   useEffect(() => {
     if (ends === Infinity) return;
     const over = setTimeout(() => setClock(Date.now()), Math.min(Math.max(ends - Date.now(), 0), LONGEST_WAIT_MS));
@@ -2536,6 +2550,20 @@ function ManageDialog({
     const member = room.roster?.find(({ name }) => name === about?.member);
     const hadMark = member !== undefined && about?.mark !== undefined && !markGone(room, member.name, about.mark, memberNews, clock);
     const wasUnbanned = about?.unban !== undefined && isUnbanned(room, about.unban, memberNews);
+    const aboutOf = ({ until, ...pressedOnIt }: NonNullable<typeof about>, err: unknown): About => {
+      const isRefused = surelyNotDone(err);
+      const isUnlisted = member === undefined && pressedOnIt.member !== undefined && (pressedOnIt.isBan || until !== undefined);
+      return {
+        ...pressedOnIt,
+        member,
+        ...(!hadMark && { mark: undefined }),
+        ...(!isRefused && { power: undefined }),
+        ...(wasUnbanned && { unban: undefined }),
+        ...(phone && askIsGone(err) && { ask: undefined }),
+        ...(pressedOnIt.isBan && { isBan: !isRefused }),
+        ...(isUnlisted && { unlisted: { name: pressedOnIt.member!, until, news: modNews } })
+      };
+    };
     if (!work) return setTold((now) => withoutPress(now, own));
     setTold((now) => pressedBeside(now, form.current, own));
     try {
@@ -2545,10 +2573,10 @@ function ManageDialog({
       const said = err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...((!hadMark || (about.mark === 'below' && !surelyNotDone(err))) && { mark: undefined }), ...(wasUnbanned && { unban: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: said }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: aboutOf(about, err) }), ...(!channel && { named: said }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         if (error.about && asksBans(error.about) && returns !== store.get(linkReturnsAtom)) looks.current.set(error.about, { is: 'owed' });
-        if (about?.invite) setClock(Date.now());
+        if (about?.invite || about?.until !== undefined) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
         setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));

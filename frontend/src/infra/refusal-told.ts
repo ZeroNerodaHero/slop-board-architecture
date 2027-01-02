@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { type GroupMember, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
-import type { Mark } from '@/infra/room-changes';
+import type { Mark, Power, Unlisted } from '@/infra/room-changes';
 import { store } from '@/infra/store';
 import { isSaid, lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
 
@@ -15,6 +15,9 @@ export interface About {
   unban?: string;
   mark?: Mark;
   isBan?: boolean;
+  power?: Power;
+  inRow?: boolean;
+  unlisted?: Unlisted;
 }
 
 export interface PressError {
@@ -380,6 +383,13 @@ function withoutErrors(told: Told, isOver: (error: PressError | null | undefined
   const later = laterErrors.filter((one) => !isOver(one));
   const isUp = up && (up.errors.length === 0 || !up.errors.every(isOver));
   return { ...left, ...(isUp && { up }), ...(later.length > 0 && { laterErrors: later }), quiet: true, ...(isOver(line.error) && { line: { ...line, error: null } }) };
+}
+
+const notDoneNow = (error: PressError, what: string): PressError => ({ ...error, what, why: `${what}: ${error.reason}`, named: `${error.about?.unlisted?.name} ${what}`, about: { ...error.about, isBan: false, power: 'ban' } });
+
+export function withNotBanned(told: Told, about: About): Told {
+  const now = <T extends PressError | null>(error: T) => (error?.about === about ? notDoneNow(error, 'not banned') : error);
+  return { ...told, line: { ...told.line, error: now(told.line.error) }, ...(told.laterErrors && { laterErrors: told.laterErrors.map(now) }) };
 }
 
 export const aboutsTold = ({ line, deletes = [], laterErrors = [] }: Told): readonly About[] => [line.error, ...deletes.map(({ error }) => error), ...laterErrors].flatMap((error) => error?.about ?? []);

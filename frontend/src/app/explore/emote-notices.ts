@@ -47,4 +47,6 @@ export const uploadTurn = (now: Told): Told => ({ plus: null, notices: withoutWa
 
 export const withoutAbout = (now: Told, isOver: (about: string) => boolean): Told => (now.notices.some(({ about }) => isOver(about)) ? { ...now, notices: now.notices.filter(({ about }) => !isOver(about)) } : now);
 
+export const withoutNotice = (now: Told, id: number): Told => ({ ...now, notices: now.notices.filter((one) => one.id !== id) });
+
 export const pressed = ({ notices }: Told, about: string): Told => ({ plus: null, notices: notices.filter((one) => one.about !== about) });

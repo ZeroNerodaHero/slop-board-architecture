@@ -25,7 +25,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type For
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { AutomodSection } from '@/app/explore/AutomodSection';
-import { closeFirst, NOTHING_TOLD, tell, withoutAbout } from '@/app/explore/emote-notices';
+import { closeFirst, NOTHING_TOLD, tell, withoutAbout, withoutNotice } from '@/app/explore/emote-notices';
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
@@ -69,7 +69,7 @@ import { NO_ANSWER } from '@/infra/ask-beside';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { channelTitle, presses } from '@/infra/atoms/group-presses';
-import { loadMoreMembers, editChannel, followChannelName, hearChannelName, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom, timesNameHeard } from '@/infra/atoms/room-atoms';
+import { loadMoreMembers, editChannel, followChannelName, hearChannelName, missedReadsAtom, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom, timesNameHeard } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -127,6 +127,7 @@ import { cn } from '@/utils/cn';
 import {
   ABOUT_CAP,
   POWERS,
+  reaches,
   cooldownWords,
   timedOut,
   untilWords,
@@ -262,10 +263,6 @@ const TIMEOUT_MAX_SECS = 7 * 86400;
 
 const NAME_MENU =
   'select-inherit block max-w-full rounded-control text-left hover:underline focus-visible:underline slim:after:absolute slim:after:inset-x-0 slim:after:-inset-y-2';
-
-function reaches(room: GroupRoom, perms: RolePerms): boolean {
-  return room.owner || room.admin === true || POWERS.every((power) => !perms[power.key] || room.perms[power.key]);
-}
 
 interface MenuItem {
   key: string;
@@ -990,7 +987,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                             data-timed-out
                             aria-label={`lift ${member.name}'s timeout`}
                             className={cn(MEMBER_ACT, 'border-decrease/50 text-decrease hover:border-decrease hover:text-decrease')}
-                            onClick={() => void run(() => presses.liftTimeout(server, member.name), 'saved', `timeout of ${member.name}`, undefined, { press: `lift timeout of ${member.name}`, named: `timeout of ${member.name} not lifted`, about: { member: member.name, mark: 'timeout' } })}
+                            onClick={() => void run(() => presses.liftTimeout(server, member.name), 'saved', `timeout of ${member.name}`, undefined, { press: `lift timeout of ${member.name}`, named: `timeout of ${member.name} not lifted`, about: { member: member.name, mark: 'timeout', power: 'kick', inRow: true } })}
                           >
                             <RiTimerLine aria-hidden size={16} />
                           </button>
@@ -1000,7 +997,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           <HoverMenu
                             label={`time ${member.name} out`}
                             items={TIMEOUTS}
-                            onPick={(seconds) => void run(() => presses.timeout(server, member.name, Number(seconds)), 'saved', `timeout of ${member.name}`, undefined, { press: `set timeout of ${member.name}`, named: `timeout of ${member.name} not set`, about: { member: member.name, mark: { timeoutWas: member.timeout ?? null } } })}
+                            onPick={(seconds) => void run(() => presses.timeout(server, member.name, Number(seconds)), 'saved', `timeout of ${member.name}`, undefined, { press: `set timeout of ${member.name}`, named: `timeout of ${member.name} not set`, about: { member: member.name, mark: { timeoutWas: member.timeout ?? null }, power: 'kick', inRow: true } })}
                             className={MEMBER_ACT}
                           >
                             <RiTimerLine aria-hidden size={16} />
@@ -1013,7 +1010,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`kick ${member.name}`}
                           className={MEMBER_ACT}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.kick(server, member.name), 'kicked', member.name, undefined, { about: { member: member.name, mark: 'below' } })}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.kick(server, member.name), 'kicked', member.name, undefined, { about: { member: member.name, power: 'kick', inRow: true } })}
                         >
                           <RiLogoutBoxRLine aria-hidden size={16} />
                         </button>
@@ -1025,7 +1022,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`ban ${member.name}`}
                           className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.ban(server, member.name, ''), 'banned', member.name, undefined, { about: { member: member.name, mark: 'below', isBan: true } })}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.ban(server, member.name, ''), 'banned', member.name, undefined, { about: { member: member.name, power: 'ban', inRow: true, isBan: true } })}
                         >
                           <RiForbidLine aria-hidden size={16} />
                         </button>
@@ -1076,7 +1073,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                             data-icon14
                             className="-mr-1 inline-flex h-4 w-4 slim:relative slim:after:absolute slim:after:-inset-x-1 slim:after:-inset-y-3 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                             aria-label={`take ${role.name} from ${member.name}`}
-                            onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.holdRole(server, role.id, member.name, false), 'saved', `roles of ${member.name}`, undefined, { press: `take ${role.id} from ${member.name}`, named: `${role.name} not taken off ${member.name}`, asks: `take role ${role.name} from ${member.name}`, about: { role: role.id, member: member.name, mark: { role: role.id } } })}
+                            onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.holdRole(server, role.id, member.name, false), 'saved', `roles of ${member.name}`, undefined, { press: `take ${role.id} from ${member.name}`, named: `${role.name} not taken off ${member.name}`, asks: `take role ${role.name} from ${member.name}`, about: { role: role.id, member: member.name, mark: { role: role.id }, power: 'roles', inRow: true } })}
                           >
                             <RiCloseLine aria-hidden size={12} />
                           </button>
@@ -1089,7 +1086,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                       <HoverMenu
                         label={`give ${member.name} a role`}
                         items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
-                        onPick={(id) => void run(() => presses.holdRole(server, id, member.name, true), 'saved', `roles of ${member.name}`, undefined, { press: `give ${id} to ${member.name}`, named: `${roleName(id)} not given to ${member.name}`, asks: `give role ${roleName(id)} to ${member.name}`, about: { role: id, member: member.name, mark: { lacksRole: id } } })}
+                        onPick={(id) => void run(() => presses.holdRole(server, id, member.name, true), 'saved', `roles of ${member.name}`, undefined, { press: `give ${id} to ${member.name}`, named: `${roleName(id)} not given to ${member.name}`, asks: `give role ${roleName(id)} to ${member.name}`, about: { role: id, member: member.name, mark: { lacksRole: id }, power: 'roles', inRow: true } })}
                         className={cn(MEMBER_ACT, 'h-6 w-6 slim:after:-inset-y-[9px]')}
                       >
                         <RiAddLine aria-hidden size={14} />
@@ -1176,7 +1173,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
 
   async function lift(item: GroupTimeout) {
     lifted.current.delete(item.name);
-    const toldLate = late('lifted', `timeout of ${item.name}`, { press: `lift timeout of ${item.name}`, about: { member: item.name, mark: 'timeout' } });
+    const toldLate = late('lifted', `timeout of ${item.name}`, { press: `lift timeout of ${item.name}`, about: { member: item.name, mark: 'timeout', until: item.until, power: 'kick', inRow: true } });
     try {
       await presses.liftTimeout(server, item.name);
       list.put((rows) => rows.filter((t) => t.name !== item.name));
@@ -1187,7 +1184,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
 
   function extend(item: GroupTimeout, add: string) {
     lifted.current.delete(item.name);
-    const toldLate = late('extended', `timeout of ${item.name}`, { about: { member: item.name, mark: 'timeout' } });
+    const toldLate = late('extended', `timeout of ${item.name}`, { about: { member: item.name, mark: 'timeout', until: item.until, power: 'kick' } });
     presses.timeout(server, item.name, extendedSeconds(item.until, add), { reason: item.reason, was: item.until, add: Number(add) }).catch((err: unknown) => {
       if (!toldLate(err)) fails(item.name, 'extend', err);
     });
@@ -1286,7 +1283,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
           );
         })}
       </ListBox>
-      {front && <TextNotice id="timeouts-error-dialog" key={front.id} text={front.notice} onClose={() => setTold((now) => closeFirst(now, true))} />}
+      {front && <TextNotice id="timeouts-error-dialog" key={front.id} text={front.notice} onGone={() => setTold((now) => withoutNotice(now, front.id))} onClose={() => setTold((now) => closeFirst(now, true))} />}
     </div>
   );
 }
@@ -1301,6 +1298,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   const late = useLateError(run);
   const [name, nameNow, setName] = useBox('');
   const [again, setAgain] = useState(0);
+  const missedReads = useAtomValue(missedReadsAtom);
   const [reason, setReason] = useState('');
   const [banning, setBanning] = useState<string | null>(null);
   const asked = useRef<string | null>(null);
@@ -1310,7 +1308,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   const heard = useRef(new Map<string, 'banned' | 'unbanned'>());
   const field = useRef<HTMLInputElement | null>(null);
   const read = useRef({ after: -1, out: false });
-  const list = usePaged<GroupBan, Page<GroupBan>>(readBans, name, banKey, `${server} ${again}`);
+  const list = usePaged<GroupBan, Page<GroupBan>>(readBans, name, banKey, `${server} ${again} ${missedReads}`);
   const now = useClock(60_000, true);
   useSlashFocus(() => field.current);
 
@@ -1350,7 +1348,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
     if (!who || listed || asked.current === who) return;
     asked.current = who;
     heard.current.delete(who);
-    const toldLate = late('banned', who, { about: { member: who, isBan: true } });
+    const toldLate = late('banned', who, { about: { member: who, isBan: true, power: 'ban' } });
     const same = sameAccount();
     const why = reason.trim();
     void inTurn(
@@ -1386,7 +1384,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
 
   async function unban(item: GroupBan) {
     heard.current.delete(item.name);
-    const toldLate = late('unbanned', item.name, { about: { unban: item.name } });
+    const toldLate = late('unbanned', item.name, { about: { unban: item.name, power: 'ban' } });
     setBusy(true);
     try {
       await presses.unban(server, item.name);
