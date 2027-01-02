@@ -27,14 +27,15 @@ if (args[0] === 'run') {
   const { pathname, searchParams } = new URL(args[1], 'https://github.invalid');
   const path = pathname.slice('/repos/o/r/'.length);
   if (github.hangs === path) await new Promise((done) => setTimeout(done, 60_000));
-  const answer = path === 'actions/workflows/browser-scripts.yml/runs' ? { workflow_runs: searchParams.get('page') > 1 ? [] : github.runs } : github[path];
+  const answer = path === 'actions/workflows/browser-scripts.yml/runs' ? { workflow_runs: searchParams.get('page') > 1 ? [] : github.runs.filter((run) => !searchParams.get('status') || run.status === searchParams.get('status')) } : github[path];
   if (!answer) stop('gh: Not Found (HTTP 404)');
+  if (answer.again && searchParams.get('filter') !== 'all') answer.jobs = answer.again;
   console.log(JSON.stringify(answer));
 }
 `;
 
 const run = (id, conclusion, minutes, created = '2027-01-02T04:37:01Z') => ({ id, conclusion, status: 'completed', head_sha: `${id}`.repeat(20), html_url: `https://github.invalid/runs/${id}`, created_at: created, updated_at: new Date(Date.parse(created) + minutes * 60_000).toISOString() });
-const reported = (conclusion) => ({ jobs: [{ name: 'pages 1', conclusion: 'success' }, { name: 'report', conclusion }] });
+const reported = (conclusion, built = 'success') => ({ jobs: [{ name: 'frontend', conclusion: built }, { name: 'pages 1', conclusion: 'success' }, { name: 'report', conclusion }] });
 
 function bed(t, github = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'new-reds-')));
@@ -173,6 +174,36 @@ test('runs that were dropped or passed over are not the last whole run, a grey o
   assert.match(said, /the run of 9595959/);
   assert.match(said, /The commits between the two runs could not be read: .*404/);
   assert.ok(!asked().some((line) => line.includes('runs/98/')));
+});
+
+test('a run whose site did not build is not the last whole run', (t) => {
+  const { before, report } = bed(t, { runs: [run(54, 'failure', 70), run(53, 'failure', 180)], 'actions/runs/54/jobs': reported('failure', 'failure') });
+  before(BEFORE);
+  const { said } = report();
+  assert.match(said, /the run of 5353535/);
+  assert.deepEqual(under(said, 'New red since the last whole run: 2'), ['broke, webkit', 'rerun, webkit']);
+});
+
+test('a whole run that is made again, or was stopped while made again, is still the last one', (t) => {
+  for (const state of [{ status: 'in_progress', conclusion: null }, { status: 'completed', conclusion: 'cancelled' }]) {
+    const jobs = { ...reported('failure'), again: [{ name: 'frontend', conclusion: 'success' }, { name: 'report', conclusion: state.conclusion }] };
+    const { before, report } = bed(t, { runs: [{ ...run(54, 'failure', 180), ...state }, run(53, 'failure', 180)], 'actions/runs/54/jobs': jobs });
+    before(BEFORE);
+    before({ ...BEFORE, broke: 'fail' }, 54);
+    const { said } = report();
+    assert.deepEqual(under(said, 'New red since the last whole run: 1'), ['rerun, webkit'], state.status);
+    assert.deepEqual(under(said, 'Red in the last whole run too: 2'), ['broke, webkit', 'known, webkit'], state.status);
+  }
+});
+
+test('endless commit titles do not make the summary too large for github', (t) => {
+  const commits = Array.from({ length: 250 }, () => ({ sha: 'c'.repeat(40), commit: { message: 'x'.repeat(5000) } }));
+  const { dir, before, report } = bed(t, { [`compare/${'53'.repeat(20)}...${'99'.repeat(20)}`]: { total_commits: 260, commits } });
+  before(BEFORE);
+  report({ ...PUSH, GITHUB_STEP_SUMMARY: join(dir, 'summary') });
+  const said = readFileSync(join(dir, 'summary'), 'utf8');
+  assert.ok(Buffer.byteLength(said) < 2 ** 17, String(Buffer.byteLength(said)));
+  assert.match(said, /^- and 10 more$/m);
 });
 
 test('a mac script counts by its second try when the first gave nothing', (t) => {

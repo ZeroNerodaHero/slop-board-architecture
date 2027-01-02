@@ -81,12 +81,13 @@ function wholeRunBefore() {
   const own = process.env.GITHUB_RUN_ID;
   const { created_at: born } = ask(`actions/runs/${own}`);
   for (let page = 1; page <= 3; page++) {
-    const { workflow_runs: runs } = ask(`actions/workflows/browser-scripts.yml/runs?branch=main&event=push&status=completed&created=%3C${born}&per_page=100&page=${page}`);
+    const { workflow_runs: runs } = ask(`actions/workflows/browser-scripts.yml/runs?branch=main&event=push&created=%3C${born}&per_page=100&page=${page}`);
     for (const run of runs) {
       const minutes = (Date.parse(run.updated_at) - Date.parse(run.created_at)) / 60_000;
       if (String(run.id) === own || (run.conclusion === 'cancelled' && minutes < 60)) continue;
-      const report = ask(`actions/runs/${run.id}/jobs?per_page=100`).jobs.find((job) => job.name === 'report');
-      if (report?.conclusion === 'success' || report?.conclusion === 'failure') return run;
+      const { jobs: all } = ask(`actions/runs/${run.id}/jobs?filter=all&per_page=100`);
+      const ended = (name, ...ways) => all.some((job) => job.name === name && ways.includes(job.conclusion));
+      if (ended('frontend', 'success') && ended('report', 'success', 'failure')) return run;
     }
     if (!runs.length) break;
   }
@@ -128,7 +129,7 @@ function commitsSince(run) {
   const names = `${run.head_sha.slice(0, 7)} to ${process.env.GITHUB_SHA.slice(0, 7)}`;
   try {
     const { total_commits: total, commits } = ask(`compare/${run.head_sha}...${process.env.GITHUB_SHA}`);
-    const lines = commits.map(({ sha, commit }) => `- ${sha.slice(0, 7)} ${cell(commit.message.split('\n')[0])}`);
+    const lines = commits.map(({ sha, commit }) => `- ${sha.slice(0, 7)} ${short(commit.message.split('\n')[0])}`);
     if (total > lines.length) lines.push(`- and ${total - lines.length} more`);
     return [`<details><summary>${total} commits between the two runs, ${names}</summary>`, '', ...lines, '', '</details>', ''];
   } catch (e) {
