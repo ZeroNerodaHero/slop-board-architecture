@@ -692,6 +692,7 @@ export function RichText({
   const drawn = useRef('');
   const good = useRef('');
   const opened = useRef('');
+  const stored = useRef('');
   const composing = useRef(false);
   const undoing = useRef(false);
   const splits = useRef<Split[]>([]);
@@ -725,7 +726,8 @@ export function RichText({
   const [pastes] = useState(pastedSizes);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
-  const tooLong = (next: string) => next.length > MD_MAX && next.length > htmlToMarkdown(good.current).length;
+  const longer = (next: string, than: string) => next.length > MD_MAX && next.length > htmlToMarkdown(than).length;
+  const tooLong = (next: string) => longer(next, good.current);
   const told = useRef<{ what: Full; size: number } | null>(null);
   const ended = useRef(new Map<number, Full>());
   const numbers = useRef<HTMLStyleElement>(null);
@@ -748,12 +750,13 @@ export function RichText({
     else if (look) tellFull('look');
     else hasRoom();
   };
-  const emit = (later = false, further = false, what: Full | 'step' = 'look', read?: string) => {
+  const emit = (later = false, further = false, what: Full | 'step' | 'redo' = 'look', read?: string) => {
     const el = ref.current;
     if (!el || undoing.current || inserting.current) return;
     let html = read ?? el.innerHTML;
     let next = htmlToMarkdown(html);
-    const refused = tooLong(next);
+    const step = what === 'step' || what === 'redo';
+    const refused = tooLong(next) && (what !== 'step' || longer(next, opened.current));
     refusedAt.current = refused ? next.length : 0;
     if (composing.current) {
       if (refused) return;
@@ -777,19 +780,20 @@ export function RichText({
       }
       origin.current = null;
       good.current = html;
-      if (what === 'step') tellStep(look);
+      if (step) tellStep(look);
       else if (refused) tellFull(what);
       else if (keepable(next) && told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
       if (told.current) told.current.size = next.length;
-      if (what !== 'step' && (told.current || ended.current.size)) {
+      if (!step && (told.current || ended.current.size)) {
         if (told.current && told.current.what !== 'look') ended.current.set(shotOf(html), told.current.what);
         else ended.current.delete(shotOf(html));
       }
       keepSpaces(el, html, lost.current, times.current);
     }
+    if (!keepable(next) && next === htmlToMarkdown(opened.current)) next = stored.current;
     if (next === last.current) return;
     if (!keepable(next)) {
-      if (!composing.current && !refused && next !== htmlToMarkdown(opened.current)) tellFull('look');
+      if (!composing.current && !refused) tellFull('look');
       return;
     }
     last.current = next;
@@ -926,7 +930,7 @@ export function RichText({
       document.execCommand(back ? 'undo' : 'redo');
     }
     views.show(undone);
-    emit(false, false, 'step');
+    emit(false, false, undone ? 'step' : 'redo');
   };
   const putSizesOn = () => {
     const el = ref.current;
@@ -1022,6 +1026,7 @@ export function RichText({
     if (face === 'parts') wrapSigns(el);
     good.current = el.innerHTML;
     opened.current = good.current;
+    stored.current = md;
     if (editable) keepSpaces(el, good.current, lost.current, times.current);
   }, [md, kit, editable, room, face]);
 
@@ -1235,7 +1240,7 @@ export function RichText({
           if (back) caretIntoLine(e.currentTarget);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
-          emit(true, back, history ? 'step' : TYPED.test(native.inputType) ? 'typed' : native.inputType.startsWith('insert') && !own ? 'words' : 'look');
+          emit(true, back, back ? 'step' : history ? 'redo' : TYPED.test(native.inputType) ? 'typed' : native.inputType.startsWith('insert') && !own ? 'words' : 'look');
         }}
         onCompositionStart={(e) => {
           const el = e.currentTarget;
