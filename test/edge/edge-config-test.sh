@@ -153,23 +153,29 @@ is_eq "and stays shared" "$(field "$r" cache-control)" "public, max-age=0, s-max
 
 echo "== the api is told who asked, on a page head as on every other route"
 OUTSIDE=198.51.100.7
+OUTSIDE_V6=2001:db8::7
+PRIVATE=10.77.7.7
 CLOUDFLARE=173.245.48.9
 VISITOR=203.0.113.5
 RELAYED=104.28.1.1
 docker run -d --name "$NET-senders" --network "container:$NET-caddy" --cap-add NET_ADMIN "$NGINX_IMAGE" \
-  sh -c "ip addr add $OUTSIDE/32 dev lo && ip addr add $CLOUDFLARE/32 dev lo && touch /tmp/ready && exec sleep 600" >/dev/null
+  sh -c "for a in $OUTSIDE/32 $PRIVATE/32 $CLOUDFLARE/32 $OUTSIDE_V6/128; do ip addr add \$a dev lo || exit 1; done; touch /tmp/ready && exec sleep 600" >/dev/null
 for _ in $(seq 1 40); do
   docker exec "$NET-senders" test -f /tmp/ready 2>/dev/null && break
   sleep 0.5
 done
 told() {
-  docker exec "$NET-senders" curl -sk --max-time 20 --interface "$1" --resolve nodentity.xyz:443:127.0.0.1 "https://nodentity.xyz$2" "${@:3}" \
+  local at=127.0.0.1
+  case "$1" in *:*) at='[::1]' ;; esac
+  docker exec "$NET-senders" curl -sk --max-time 20 --interface "$1" --resolve "nodentity.xyz:443:$at" "https://nodentity.xyz$2" "${@:3}" \
     | sed -n 's/.*<meta name="sender" content="\([^"]*\)">.*/\1/p'
 }
 for p in /sender /groups/sender /api/og/head/sender /api/sender; do
   is_eq "$p through cloudflare: the visitor" "$(told "$CLOUDFLARE" "$p" -H "CF-Connecting-IP: $VISITOR")" "$VISITOR"
-  is_eq "$p asked directly: the sender" "$(told "$OUTSIDE" "$p")" "$OUTSIDE"
-  is_eq "$p asked directly with the header: the sender" "$(told "$OUTSIDE" "$p" -H "CF-Connecting-IP: $VISITOR")" "$OUTSIDE"
+  for from in "$OUTSIDE" "$OUTSIDE_V6" "$PRIVATE"; do
+    is_eq "$p asked directly from $from: the sender" "$(told "$from" "$p")" "$from"
+    is_eq "$p asked directly from $from with the header: the sender" "$(told "$from" "$p" -H "CF-Connecting-IP: $VISITOR")" "$from"
+  done
 done
 for p in /sender /groups/sender /api/og/head/sender; do
   is_eq "$p through cloudflare from one of its own addresses: that address" "$(told "$CLOUDFLARE" "$p" -H "CF-Connecting-IP: $RELAYED")" "$RELAYED"
