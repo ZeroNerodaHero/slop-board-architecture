@@ -1,17 +1,23 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub(crate) const WINDOW_SECS: i64 = 60;
 pub(crate) const REPLACE_GRACE_SECS: i64 = 120;
 const GAP_SECS: i64 = 180;
+const TROUBLE_SECS: i64 = 60;
+const SETTLE_SECS: i64 = 40;
 pub(crate) const GITHUB_FILES_CAP: usize = 300;
 
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Watch {
     arrivals: Vec<(String, DateTime<Utc>)>,
+    kept: Vec<(String, DateTime<Utc>)>,
+    trouble: Vec<(DateTime<Utc>, DateTime<Utc>)>,
+    bad_since: Option<DateTime<Utc>>,
     last: Option<DateTime<Utc>>,
+    started: Option<DateTime<Utc>>,
     pub(crate) restarts: u64,
     #[serde(skip)]
     pub(crate) compared: Option<(String, String, Diff)>,
@@ -24,6 +30,7 @@ pub(crate) struct Beta {
     pub(crate) version: Option<String>,
     pub(crate) trouble: Option<String>,
     pub(crate) restarts: u64,
+    pub(crate) started: Option<DateTime<Utc>>,
     pub(crate) replacing: bool,
 }
 
@@ -48,57 +55,116 @@ impl Watch {
             (None, None) => Some("no version".into()),
             (Some(_), None) => None,
         };
+        if gap {
+            self.arrivals.clear();
+            self.kept.clear();
+            self.trouble.clear();
+            self.bad_since = None;
+        }
+        if self.kept.is_empty() {
+            self.kept.clone_from(&self.arrivals);
+        }
+        let more = beta.restarts > self.restarts;
+        let restarted = more || (!beta.replacing && beta.started > self.started);
         if let Some(why) = trouble {
-            if beta.replacing && !gap {
-                self.restarts = beta.restarts;
-                let (ready, pending) = self.clock(now);
-                return Step::Replacing { why, ready, pending };
-            }
-            self.arrivals.clear();
-            return Step::Unhealthy(why);
-        }
-        let version = beta.version.clone().unwrap_or_default();
-        let current = self.arrivals.last().map(|(v, _)| v.clone());
-        if gap || current.is_none() {
-            self.arrivals = vec![(version.clone(), now)];
-            self.restarts = beta.restarts;
-        } else if current.as_deref() != Some(version.as_str()) {
-            if !current.as_deref().is_some_and(|c| newer(&version, c)) {
+            let replacing = beta.replacing && !gap;
+            if !replacing {
                 self.arrivals.clear();
+                self.bad_since.get_or_insert(now);
             }
-            self.arrivals.push((version.clone(), now));
-            self.restarts = beta.restarts;
-        } else if beta.restarts > self.restarts && !beta.replacing {
-            self.arrivals.clear();
-            self.restarts = beta.restarts;
-            return Step::Unhealthy("a beta container restarted".into());
-        } else {
-            self.restarts = beta.restarts;
+            self.weigh(restarted, now);
+            if !replacing {
+                return Step::Unhealthy(why);
+            }
+            self.saw(beta);
+            let (ready, pending) = self.clock(now);
+            return Step::Replacing { why, ready, pending };
         }
+        if let Some(since) = self.bad_since.take() {
+            self.trouble.push((since, now));
+        }
+        self.weigh(restarted, now);
+        self.saw(beta);
+        let version = beta.version.clone().unwrap_or_default();
+        if more && !beta.replacing && self.newest().as_deref() == Some(version.as_str()) {
+            self.arrivals.clear();
+            self.kept.clear();
+            return Step::Unhealthy("a beta container restarted".into());
+        }
+        land(&mut self.arrivals, &version, now);
+        land(&mut self.kept, &version, now);
         let (ready, pending) = self.clock(now);
         Step::Healthy { on: version, ready, pending }
+    }
+
+    fn saw(&mut self, beta: &Beta) {
+        self.restarts = beta.restarts;
+        self.started = beta.started.or(self.started);
+    }
+
+    fn weigh(&mut self, restarted: bool, now: DateTime<Utc>) {
+        let from = now - TimeDelta::seconds(self.keep());
+        self.trouble.retain(|(_, end)| *end > from);
+        let open = self.bad_since.map(|since| (since, now));
+        if restarted && (open.is_some() || !self.trouble.is_empty()) {
+            self.kept.clone_from(&self.arrivals);
+            return;
+        }
+        let trouble = &self.trouble;
+        self.kept.retain(|(_, landed)| {
+            let from = from.max(*landed);
+            let bad: TimeDelta = trouble.iter().chain(&open).map(|(start, end)| (*end - from.max(*start)).max(TimeDelta::zero())).sum();
+            bad < TimeDelta::seconds(TROUBLE_SECS)
+        });
+    }
+
+    fn keep(&self) -> i64 {
+        self.keep_secs.max(WINDOW_SECS)
     }
 
     fn clock(&mut self, now: DateTime<Utc>) -> (Option<String>, Vec<(String, i64)>) {
         let ready = self.passed(now, WINDOW_SECS);
         let pending = self.arrivals.iter().filter(|(_, t)| (now - *t).num_seconds() < WINDOW_SECS).map(|(v, t)| (v.clone(), (now - *t).num_seconds())).collect();
-        let keep = self.keep_secs.max(WINDOW_SECS);
-        if let Some(i) = self.arrivals.iter().rposition(|(_, t)| (now - *t).num_seconds() >= keep) {
-            self.arrivals.drain(..i);
+        let keep = self.keep();
+        for list in [&mut self.arrivals, &mut self.kept] {
+            if let Some(i) = list.iter().rposition(|(_, t)| (now - *t).num_seconds() >= keep) {
+                list.drain(..i);
+            }
         }
         (ready, pending)
     }
 
+    fn builds(&self, secs: i64) -> &[(String, DateTime<Utc>)] {
+        if secs > WINDOW_SECS {
+            &self.kept
+        } else {
+            &self.arrivals
+        }
+    }
+
+    fn left(&self, landed: DateTime<Utc>, now: DateTime<Utc>, secs: i64) -> i64 {
+        let steady = self.arrivals.first().map_or(0, |(_, t)| (now - *t).num_seconds());
+        (secs - (now - landed).num_seconds()).max(SETTLE_SECS - steady)
+    }
+
     pub(crate) fn passed(&self, now: DateTime<Utc>, secs: i64) -> Option<String> {
-        self.arrivals.iter().rfind(|(_, t)| (now - *t).num_seconds() >= secs).map(|(v, _)| v.clone())
+        self.builds(secs).iter().rfind(|(_, t)| self.left(*t, now, secs) <= 0).map(|(v, _)| v.clone())
     }
 
     pub(crate) fn on_trial(&self, now: DateTime<Utc>, secs: i64, floor: &str) -> Option<(String, i64)> {
-        self.arrivals.iter().find(|(v, t)| newer(v, floor) && (now - *t).num_seconds() < secs).map(|(v, t)| (v.clone(), secs - (now - *t).num_seconds()))
+        self.builds(secs).iter().map(|(v, t)| (v, self.left(*t, now, secs))).find(|(v, left)| newer(v, floor) && *left > 0).map(|(v, left)| (v.clone(), left))
     }
 
     pub(crate) fn newest(&self) -> Option<String> {
         self.arrivals.last().map(|(v, _)| v.clone())
+    }
+}
+
+fn land(builds: &mut Vec<(String, DateTime<Utc>)>, version: &str, now: DateTime<Utc>) {
+    match builds.last() {
+        Some((on, _)) if on == version => {}
+        Some((on, _)) if newer(version, on) => builds.push((version.to_owned(), now)),
+        _ => *builds = vec![(version.to_owned(), now)],
     }
 }
 
@@ -278,7 +344,7 @@ mod tests {
     }
 
     fn healthy(v: &str) -> Beta {
-        Beta { version: Some(v.into()), trouble: None, restarts: 0, replacing: false }
+        Beta { version: Some(v.into()), trouble: None, restarts: 0, started: None, replacing: false }
     }
 
     fn waiting(on: &str, pending: &[(&str, i64)]) -> Step {
@@ -421,7 +487,7 @@ mod tests {
         assert_eq!(w.step(&refused, at(W - 30)), Step::Replacing { why: "beta health connection refused".into(), ready: None, pending: vec![("v883".into(), W - 30)] });
         assert_eq!(ready_of(&w.step(&refused, at(W))).as_deref(), Some("v883"));
         assert_eq!(ready_of(&w.step(&refused, at(W + 30))).as_deref(), Some("v883"));
-        let created = Beta { version: Some("v884".into()), trouble: Some("slot-beta-frontend is created".into()), restarts: 0, replacing: true };
+        let created = Beta { version: Some("v884".into()), trouble: Some("slot-beta-frontend is created".into()), replacing: true, ..Beta::default() };
         assert_eq!(ready_of(&w.step(&created, at(W + 60))).as_deref(), Some("v883"));
         let up = Beta { replacing: true, ..healthy("v884") };
         assert_eq!(w.step(&up, at(W + 90)), Step::Healthy { on: "v884".into(), ready: Some("v883".into()), pending: vec![("v884".into(), 0)] });
@@ -452,6 +518,129 @@ mod tests {
         assert_eq!(w.step(&Beta { restarts: 1, ..healthy("v904") }, at(1000)), waiting("v904", &[("v904", 0)]), "no check for over 3 minutes is not a healthy window");
         let unhealthy = Beta { trouble: Some("slot-beta-backend is unhealthy".into()), ..healthy("v904") };
         assert!(matches!(w.step(&unhealthy, at(1030)), Step::Unhealthy(_)));
+    }
+
+    fn long_clock(minutes: i64) -> Watch {
+        let mut w = Watch { keep_secs: 1200, ..Watch::default() };
+        for t in (0..minutes * 60).step_by(10) {
+            w.step(&healthy("v902"), at(t));
+        }
+        w
+    }
+
+    fn down() -> Beta {
+        Beta { trouble: Some("beta health 503".into()), ..Beta::default() }
+    }
+
+    fn train(w: &Watch, t: i64) -> Option<String> {
+        w.passed(at(t), 1200)
+    }
+
+    #[test]
+    fn short_trouble_keeps_the_long_clock_and_starts_the_short_one_again() {
+        let mut w = long_clock(30);
+        assert_eq!(w.step(&down(), at(1800)), Step::Unhealthy("beta health 503".into()));
+        assert_eq!((train(&w, 1800), w.on_trial(at(1800), 1200, "v901")), (None, Some(("v902".to_owned(), 40))), "nothing leaves on a bad look");
+        assert_eq!(w.step(&healthy("v902"), at(1810)), waiting("v902", &[("v902", 0)]));
+        w.step(&healthy("v902"), at(1840));
+        assert_eq!((train(&w, 1840), w.on_trial(at(1840), 1200, "v901")), (None, Some(("v902".to_owned(), 10))));
+        assert_eq!(ready_of(&w.step(&healthy("v902"), at(1850))), None);
+        assert_eq!(train(&w, 1850).as_deref(), Some("v902"), "40 healthy seconds show that no container restarted");
+        assert_eq!(ready_of(&w.step(&healthy("v902"), at(1870))).as_deref(), Some("v902"), "the hotfix minute is counted from the good look");
+    }
+
+    #[test]
+    fn a_minute_of_trouble_within_twenty_minutes_starts_the_long_clock_again() {
+        for (bad, kept) in [(50, true), (60, false)] {
+            let mut w = long_clock(30);
+            for t in (0..bad).step_by(10) {
+                w.step(&down(), at(1800 + t));
+            }
+            w.step(&healthy("v902"), at(1800 + bad));
+            assert_eq!(train(&w, 1840 + bad).is_some(), kept, "{bad}s at once");
+        }
+        for (every, kept) in [(240, true), (200, false)] {
+            let mut w = long_clock(30);
+            for t in (1800..4200).step_by(10) {
+                w.step(&if t % every == 0 { down() } else { healthy("v902") }, at(t));
+            }
+            assert_eq!(w.kept[0].1 == at(0), kept, "10s every {every}s: {:?}", w.kept);
+        }
+    }
+
+    #[test]
+    fn a_build_answers_only_for_the_trouble_since_it_landed() {
+        let mut w = long_clock(30);
+        for t in (1800..1850).step_by(10) {
+            w.step(&down(), at(t));
+        }
+        w.step(&healthy("v903"), at(1850));
+        w.step(&down(), at(2000));
+        w.step(&healthy("v903"), at(2010));
+        assert_eq!(w.kept, vec![("v903".to_owned(), at(1850))]);
+        w.step(&healthy("v902"), at(2020));
+        assert_eq!(w.kept, vec![("v902".to_owned(), at(2020))], "an older beta starts again");
+    }
+
+    #[test]
+    fn a_container_restart_or_a_gap_starts_the_long_clock_again() {
+        let since = |w: &Watch| w.kept.first().map(|(_, t)| *t);
+        let boot = |t: i64| Beta { started: Some(at(t)), ..healthy("v902") };
+        let known = || {
+            let mut w = long_clock(30);
+            w.step(&boot(0), at(1800));
+            w
+        };
+        let mut w = known();
+        w.step(&down(), at(1810));
+        w.step(&Beta { restarts: 1, ..boot(1805) }, at(1820));
+        assert_eq!(since(&w), Some(at(1820)), "counted by docker");
+        let mut w = known();
+        w.step(&down(), at(1810));
+        w.step(&boot(0), at(1820));
+        w.step(&boot(1805), at(1840));
+        assert_eq!(since(&w), Some(at(1820)), "restarted by hand and told late");
+        let mut w = known();
+        w.step(&down(), at(1810));
+        w.step(&Beta { restarts: 1, replacing: true, ..down() }, at(1820));
+        assert_eq!(since(&w), None, "a deploy does not hide a crash before it");
+        let mut w = known();
+        w.step(&down(), at(1810));
+        w.step(&boot(0), at(1820));
+        w.step(&Beta { replacing: true, started: Some(at(1900)), ..healthy("v903") }, at(1910));
+        assert_eq!(w.kept, vec![("v902".to_owned(), at(0)), ("v903".to_owned(), at(1910))], "containers made by a deploy are no crash");
+        let mut w = known();
+        w.step(&down(), at(1800 + GAP_SECS + 1));
+        assert_eq!((since(&w), w.trouble.len()), (None, 0));
+    }
+
+    #[test]
+    fn no_train_leaves_while_a_deploy_covers_a_beta_that_was_down_before_it() {
+        let mut w = long_clock(30);
+        let deploying = Beta { replacing: true, ..down() };
+        w.step(&deploying, at(1800));
+        assert_eq!(train(&w, 1800).as_deref(), Some("v902"), "as before");
+        w.step(&down(), at(1810));
+        w.step(&deploying, at(1820));
+        assert_eq!(train(&w, 1820), None);
+        for t in (1830..1880).step_by(10) {
+            w.step(&deploying, at(t));
+        }
+        assert!(w.kept.is_empty(), "trouble lasts until beta is seen healthy");
+    }
+
+    #[test]
+    fn the_long_clock_survives_a_swap_of_stats_in_both_directions() {
+        let mut w = long_clock(30);
+        w.step(&down(), at(1800));
+        w.step(&healthy("v902"), at(1810));
+        let mut w = Watch { keep_secs: 1200, ..serde_json::from_str(&serde_json::to_string(&w).unwrap()).unwrap() };
+        w.step(&healthy("v902"), at(1850));
+        assert_eq!(train(&w, 1850).as_deref(), Some("v902"));
+        let old = json!({ "arrivals": [["v902", at(0)]], "last": at(1800), "restarts": 0 });
+        let mut w = Watch { keep_secs: 1200, ..serde_json::from_value(old).unwrap() };
+        w.step(&healthy("v903"), at(1810));
+        assert_eq!(w.kept, vec![("v902".to_owned(), at(0)), ("v903".to_owned(), at(1810))]);
     }
 
     #[test]

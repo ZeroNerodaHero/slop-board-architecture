@@ -2997,15 +2997,17 @@ fn health_version(h: &Value) -> Option<String> {
     ["build_version", "pages_version", "version"].iter().find_map(|k| h[*k].as_str().filter(|v| crate::live_follow::vnum(v).is_some()).map(str::to_owned))
 }
 
-async fn beta_containers(app: &App) -> (Option<String>, Option<u64>) {
+async fn beta_containers(app: &App) -> (Option<String>, Option<u64>, Option<DateTime<Utc>>) {
     let m = app.metrics.lock().await;
     let mut trouble = None;
     let mut restarts = None;
+    let mut started = None;
     for c in m.values().flat_map(|h| h.containers_now()).filter(|c| c.name.starts_with("slot-beta-")) {
         if c.state == "exited" && c.exit_code == Some(0) {
             continue;
         }
         *restarts.get_or_insert(0) += c.restarts.unwrap_or(0);
+        started = started.max(c.up_since);
         if trouble.is_none() && c.state != "running" {
             trouble = Some(format!("{} is {}", c.name, c.state));
         }
@@ -3013,7 +3015,7 @@ async fn beta_containers(app: &App) -> (Option<String>, Option<u64>) {
             trouble = Some(format!("{} is unhealthy", c.name));
         }
     }
-    (trouble, restarts)
+    (trouble, restarts, started)
 }
 
 async fn live_version(app: &App) -> Option<String> {
@@ -3287,7 +3289,8 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         },
         Err(e) => Beta { trouble: Some(format!("beta health {e}")), ..Beta::default() },
     };
-    let (trouble, restarts) = beta_containers(app).await;
+    let (trouble, restarts, started) = beta_containers(app).await;
+    beta.started = started;
     beta.restarts = restarts.unwrap_or(watch.restarts);
     watch.keep_secs = app.cfg.live.trains.map_or(0, |t| t.min_beta_secs());
     beta.replacing = app.slots.beta_replacing(now, crate::live_follow::REPLACE_GRACE_SECS);
@@ -6093,6 +6096,7 @@ mod tests {
         hand_compares: Vec<String>,
         hand_answers: (Option<u16>, Option<&'static str>, u64),
         target: Option<String>,
+        any_pair: bool,
         beta_broken: Option<&'static str>,
         node: String,
         node_sticks: usize,
@@ -6149,7 +6153,7 @@ mod tests {
             async move {
                 let mut f = s.lock().unwrap();
                 f.compares += 1;
-                assert_eq!(spec, format!("{}...{}", f.live, f.target.as_ref().unwrap_or(&f.beta)));
+                assert!(f.any_pair || spec == format!("{}...{}", f.live, f.target.as_ref().unwrap_or(&f.beta)), "{spec}");
                 Json(json!({ "status": "ahead", "files": f.files }))
             }
         };
@@ -6898,6 +6902,138 @@ mod tests {
         assert_eq!(r.runs(), 1);
     }
 
+    async fn looks(r: &mut Rail, mins: i64, builds_every: i64, down: impl Fn(i64) -> bool) -> Vec<String> {
+        let mut left = vec![];
+        r.fake.lock().unwrap().any_pair = true;
+        for i in 0..mins * 6 {
+            let at = i * 10;
+            if at % builds_every == 0 {
+                let n = 902 + at / builds_every;
+                r.merge(&format!("v{n}"), n as u32).await;
+            }
+            r.fake.lock().unwrap().beta_down = down(at);
+            let runs = r.runs();
+            let status = r.tick(10).await;
+            if r.runs() > runs {
+                assert!(!down(at), "left on an unhealthy look at {}: {status}", r.now);
+                left.push(r.now.format("%H:%M:%S").to_string());
+            }
+        }
+        left
+    }
+
+    fn on_the_hour(left: &[String], hours: &[&str]) {
+        let minutes: Vec<&str> = left.iter().map(|t| &t[..5]).collect();
+        assert_eq!(minutes, hours, "{left:?}");
+    }
+
+    #[tokio::test]
+    async fn one_missed_look_before_the_hour_does_not_make_the_train_late() {
+        let mut r = Rail::new("rail-blip").await;
+        let left = looks(&mut r, 120, 600, |t| t == 89 * 60 + 20).await;
+        on_the_hour(&left, &["20:00"]);
+    }
+
+    #[tokio::test]
+    async fn a_miss_every_nineteen_minutes_does_not_stop_the_trains() {
+        let mut r = Rail::new("rail-flap").await;
+        let left = looks(&mut r, 331, 600, |t| t > 0 && t % (19 * 60) == 0).await;
+        on_the_hour(&left, &["20:00", "22:00", "00:00"]);
+    }
+
+    #[tokio::test]
+    async fn beta_that_fails_ten_seconds_every_two_minutes_never_gets_a_train() {
+        let mut r = Rail::new("rail-sick").await;
+        let left = looks(&mut r, 331, 600, |t| t > 0 && t % 120 == 0).await;
+        assert_eq!(left, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn no_train_leaves_on_an_unhealthy_look() {
+        let mut r = Rail::new("rail-down").await;
+        let down = 89 * 60 + 40..90 * 60 + 20;
+        let left = looks(&mut r, 120, 600, |t| down.contains(&t)).await;
+        assert_eq!(left.len(), 1);
+        let mut r = Rail::new("rail-down-long").await;
+        let down = 89 * 60 + 40..93 * 60;
+        let left = looks(&mut r, 120, 600, |t| down.contains(&t)).await;
+        assert_eq!(left, ["20:23:10"], "three minutes of trouble start the twenty again");
+    }
+
+    #[tokio::test]
+    async fn a_minute_of_trouble_in_pieces_starts_the_twenty_minutes_again() {
+        let mut r = Rail::new("rail-pieces").await;
+        let left = looks(&mut r, 130, 100_000, |t| (71 * 60..89 * 60).contains(&t) && t % 180 == 0).await;
+        assert_eq!(left, ["20:17:20"], "the last of six misses ended at 19:57:20");
+    }
+
+    async fn beta_container(r: &Rail, restarts: u64, up_since: &str) {
+        let c = Container { name: "slot-beta-backend".into(), state: "running".into(), health: Some("healthy".into()), restarts: Some(restarts), up_since: Some(up_since.parse().unwrap()), ..Default::default() };
+        let s = Sample { at: r.now, containers: vec![c], ..Default::default() };
+        r.app.metrics.lock().await.insert("node".into(), History { latest: Some(s), ..Default::default() });
+    }
+
+    #[tokio::test]
+    async fn a_beta_container_that_restarts_before_the_hour_still_costs_the_twenty_minutes() {
+        for (counted, told_after) in [(1, 0), (1, 30), (0, 0), (0, 30)] {
+            let mut r = Rail::new(&format!("rail-crash-{counted}-{told_after}")).await;
+            beta_container(&r, 0, "2027-01-01T18:00:00Z").await;
+            r.merge("v902", 12).await;
+            r.run(89).await;
+            r.fake.lock().unwrap().beta_down = true;
+            for at in (30..=1200).step_by(10) {
+                if at == 30 + told_after {
+                    beta_container(&r, counted, "2027-01-01T19:59:25Z").await;
+                }
+                r.tick(if at == 30 { 30 } else { 10 }).await;
+                r.fake.lock().unwrap().beta_down = false;
+                assert_eq!(r.runs(), 0, "counted {counted}, told after {told_after}: left at {}", r.now);
+            }
+            r.run(2).await;
+            assert_eq!(r.runs(), 1, "counted {counted}, told after {told_after}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hotfix_still_waits_a_whole_minute_after_a_missed_look() {
+        let mut r = Rail::new("rail-hotfix-blip").await;
+        r.merge("v902", 12).await;
+        r.run(30).await;
+        r.fake.lock().unwrap().labelled = vec![13];
+        r.merge("v903", 13).await;
+        for _ in 0..5 {
+            r.tick(10).await;
+        }
+        r.fake.lock().unwrap().beta_down = true;
+        assert_eq!(r.tick(10).await, "waits for a healthy beta");
+        r.fake.lock().unwrap().beta_down = false;
+        for i in 0..6 {
+            assert_eq!(r.tick(10).await, "hotfix v903 leaves after 1m on beta", "{i}");
+        }
+        assert_eq!(r.tick(10).await, "promoted v903 from v901 as a hotfix");
+    }
+
+    #[tokio::test]
+    async fn health_says_since_when_a_train_is_late() {
+        let mut r = Rail::new("rail-since").await;
+        let since = |r: &Rail| r.app.slots.train_status(false)["late_since"].as_str().map(str::to_owned);
+        r.run(80).await;
+        r.merge("v902", 12).await;
+        r.run(9).await;
+        assert_eq!(since(&r).as_deref(), Some(""));
+        r.fake.lock().unwrap().beta_down = true;
+        assert_eq!(r.run(5).await, "waits for a healthy beta");
+        assert_eq!(since(&r).as_deref(), Some("2027-01-01T20:00:00Z"));
+        r.run(130).await;
+        assert_eq!(since(&r).as_deref(), Some("2027-01-01T20:00:00Z"), "the first hour that was missed");
+        r.restart();
+        r.fake.lock().unwrap().beta_down = false;
+        assert_eq!(r.run(10).await, "late, v902 needs 12m more on beta");
+        assert_eq!(since(&r).as_deref(), Some("2027-01-01T20:00:00Z"));
+        r.run(12).await;
+        assert_eq!((r.runs(), since(&r).as_deref()), (1, Some("")));
+    }
+
     #[tokio::test]
     async fn a_hotfix_leaves_a_minute_after_its_build_is_on_beta() {
         let mut r = Rail::new("rail-hotfix").await;
@@ -7226,7 +7362,7 @@ mod tests {
         let public: Value = reqwest::get(format!("{stats}/health")).await.unwrap().json().await.unwrap();
         assert!(!public.to_string().contains("secret words"));
         let t = public["live_train"].as_object().unwrap();
-        assert_eq!(t.keys().map(String::as_str).collect::<BTreeSet<_>>(), BTreeSet::from(["on", "every_hours", "min_beta_minutes", "next_at", "next_version", "changes", "waiting", "last"]));
+        assert_eq!(t.keys().map(String::as_str).collect::<BTreeSet<_>>(), BTreeSet::from(["on", "every_hours", "min_beta_minutes", "next_at", "next_version", "changes", "waiting", "last", "late_since"]));
         assert_eq!(t["last"].as_object().unwrap().keys().map(String::as_str).collect::<BTreeSet<_>>(), BTreeSet::from(["at", "version", "kind", "from"]));
         assert_eq!((t["on"].as_bool(), t["every_hours"].as_u64(), t["min_beta_minutes"].as_u64()), (Some(true), Some(2), Some(20)));
         assert!(t["next_at"].as_str().is_some_and(|a| a.parse::<DateTime<Utc>>().is_ok()));
