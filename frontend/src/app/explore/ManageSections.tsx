@@ -1140,14 +1140,13 @@ function opensOnDelete(open: () => void) {
 
 function TimeoutsSection({ server, run }: ManageProps) {
   const tick = useAtomValue(timeoutsTickAtom);
-  const missedReads = useAtomValue(missedReadsAtom);
   const late = useLateError(run);
   const [q, setQ] = useState('');
   const [told, setTold] = useState(NOTHING_TOLD);
   const [front] = told.notices;
   const lifted = useRef(new Set<string>());
   const field = useRef<HTMLInputElement | null>(null);
-  const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}:${missedReads}`);
+  const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}`);
   const now = useClock(1000, (list.items?.length ?? 0) > 0);
   useSlashFocus(() => field.current);
 

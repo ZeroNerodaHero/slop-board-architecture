@@ -845,6 +845,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     if (ask > missedFrom) {
       missedFrom = Infinity;
       store.set(missedReadsAtom, store.get(missedReadsAtom) + 1);
+      store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
     }
     for (const one of room.channels ?? []) nameHeard(server, one.uid ?? one.name, seenOf(one, 'name'));
     store.set(roomErrorAtom, '');
