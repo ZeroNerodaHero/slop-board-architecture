@@ -1522,6 +1522,7 @@ interface ChannelDraft {
   tapped?: boolean;
   sentOver?: string[];
   pressedRoles?: string[];
+  readIn?: { by: string[]; roles: string[] };
   followed?: number;
   addsIn?: Record<string, string[]>;
   instead?: Instead;
@@ -1811,7 +1812,8 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     sentOver: undefined,
     ...(now.asksWho && { asksWho: undefined, closed: hidden }),
     savedAll: sent.length === 0 ? undefined : now.savedAll,
-    was: { ...now.was, roles: hidden ? [] : sent, hidden, theirs: false },
+    readIn: undefined,
+    was: { ...now.was, roles: hidden ? [] : now.readIn?.by === picked ? now.readIn.roles : sent, hidden, theirs: false },
     tried: { ...now.tried, seers: [] }
   };
 }
@@ -2368,11 +2370,17 @@ const leavesOut =
 
 const sightsOf = (item: Channel | undefined) => ({ name: seenOf(item, 'name'), cooldown: seenOf(item, 'cooldown'), seers: seenOf(item, 'seers') });
 
-function pickedSince(now: ChannelDraft, sent: ChannelDraft, first: boolean): { add: string[]; remove: string[] } {
-  const shown = first ? sent.roles : now.was.roles;
-  const kept = first ? sent.was.roles.filter((id) => sent.roles.includes(id)) : now.was.roles;
-  return { add: now.roles.filter((id) => !shown.includes(id)), remove: kept.filter((id) => !now.roles.includes(id)) };
+function pickedSince(now: ChannelDraft, sent: ChannelDraft, out: ChannelDraft | undefined, first: boolean): { add: string[]; remove: string[] } {
+  if (!first) {
+    const shown = out?.roles ?? now.was.roles;
+    return { add: now.roles.filter((id) => !shown.includes(id)), remove: shown.filter((id) => !now.roles.includes(id)) };
+  }
+  const since = (now.pressedRoles ?? []).slice(sent.pressedRoles?.length ?? 0);
+  const kept = [...new Set([...sent.was.roles.filter((id) => sent.roles.includes(id)), ...now.was.roles.filter((id) => since.includes(id))])];
+  return { add: now.roles.filter((id) => !sent.roles.includes(id) && since.includes(id)), remove: kept.filter((id) => !now.roles.includes(id)) };
 }
+
+const withPicks = (roles: string[], { add, remove }: { add: string[]; remove: string[] }): string[] => [...new Set([...roles.filter((id) => !remove.includes(id)), ...add])];
 
 function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom, first: boolean): ChannelDraft {
   const item = channelOf(room.channels, now);
@@ -2384,23 +2392,35 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
     next.picked = { ...next.picked, [field]: undefined };
     return true;
   };
+  const line = channelLine(room.name, now);
+  const outOf = (field: 'seers' | 'cooldown') => {
+    const pick = field === 'seers' ? 'roles' : 'cooldownPick';
+    const isOut = ({ held, n }: { held: ChannelDraft; n: number }) => sameOpening(held, now) && held.picked?.[field] === true && held[pick] !== sent[pick] && (storedParts.get(line)?.[field]?.n ?? -1) < n;
+    return first ? undefined : allHeld<ChannelDraft>(line).filter(isOut).at(-1)?.held;
+  };
   if (left.includes('seers')) {
-    const closed = now.closed || stored.hidden;
+    const closed = (now.closed && !now.asksWho) || stored.hidden;
     const isByRole = now.picked?.seers === true && !closed && !sent.was.hidden && !now.cleared;
-    const { add, remove } = isByRole ? pickedSince(now, sent, first) : { add: [], remove: [] };
-    const isHers = add.length + remove.length > 0;
+    const out = isByRole ? outOf('seers') : undefined;
+    const { add, remove } = isByRole ? pickedSince(now, sent, out, first) : { add: [], remove: [] };
+    const isHers = add.length + remove.length > 0 || out !== undefined;
+    const beneath = out ? withPicks(stored.roles, seersPart(out) ?? { add: [], remove: [] }) : stored.roles;
     const isAgain = sent.was.roles.length === 0 && remove.length === 0 && add.length === now.roles.length && add.every((id) => sent.roles.includes(id));
-    const shows = follows('seers', seersPicked(now) === seersPicked(sent) || (isByRole && !isHers)) || (isByRole && !first && !isHers);
+    const shows = follows('seers', !isHers && (isByRole || seersPicked(now) === seersPicked(sent))) || (isByRole && !first && !isHers);
     if (shows) next.picked = { ...next.picked, seers: undefined };
-    if (isHers && !isAgain) next.roles = [...new Set([...stored.roles.filter((id) => !remove.includes(id)), ...add])];
+    if (isHers && !isAgain) next.roles = withPicks(beneath, { add, remove });
+    if (isHers && !isAgain && !first) Object.assign(next, { beside: stored.roles, readIn: out && { by: out.roles, roles: beneath } });
+    const isNoneLeft = isHers && !isAgain && now.roles.length > 0 && next.roles.length === 0;
     Object.assign(next, { closed }, shows && { ...UNPRESSED, cleared: undefined, roles: stored.roles, forAll: false, opened: closed && !stored.hidden && stored.roles.length === 0 });
     if (shows || (isHers && !isAgain) || first || !seersChanged(now) || seersPicked(now) === 'hidden') Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden, theirs: closed && !shows });
+    if (isNoneLeft) Object.assign(next, { asksWho: true, closed: true, opened: false, forAll: false, unhides: false, cleared: undefined, was: { ...next.was, theirs: false } });
+    else if (now.asksWho && next.roles.length > 0) Object.assign(next, { asksWho: undefined });
     Object.assign(next, { askedAt: undefined, gave: undefined });
     next.tried.seers = [];
     next.sentOver = undefined;
   }
   if (left.includes('cooldown')) {
-    const isDone = !first && now.picked?.cooldown === true && now.cooldown === now.was.cooldown && now.tried.cooldown.length === 0;
+    const isDone = !first && now.picked?.cooldown === true && now.cooldown === now.was.cooldown && now.tried.cooldown.length === 0 && (outOf('cooldown')?.cooldown ?? now.cooldown) === now.cooldown;
     if (isDone) next.picked = { ...next.picked, cooldown: undefined };
     if (isDone || follows('cooldown', now.cooldown === sent.cooldown)) next.cooldown = stored.cooldown;
     next.was.cooldown = stored.cooldown;
