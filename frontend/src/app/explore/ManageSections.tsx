@@ -2566,7 +2566,7 @@ onAccountLeft(() => {
 });
 const refusals = new WeakMap<ChannelDraft, Map<ChannelField, unknown>>();
 const leftParts = new WeakMap<ChannelDraft, ChannelField[]>();
-const refusalHears = new Set<(press: ChannelDraft, field: ChannelField, err: unknown) => void>();
+const refusalHears = new Set<(press: ChannelDraft, field: ChannelField, err: unknown, out: ChannelDraft[]) => void>();
 const toldRange = new Map<string, { told: Unsaved; window: object }>();
 const toldLost = new Map<string, Unsaved>();
 const lostSeers = new Map<string, number>();
@@ -3126,6 +3126,37 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (roles.length > 0 || now.roles.length === 0) return next;
       return was.length > 0 ? { ...next, asksWho: true, cleared: undefined, forAll: false, unhides: false, opened: false, closed: true } : settledOn({ ...next, roles: kept }, item);
     });
+  }
+
+  function dropsRefused(press: ChannelDraft, err: unknown, out: ChannelDraft[]) {
+    const key = lineOf(press);
+    const live = roomNow(room);
+    const item = channelOf(live.channels, press);
+    if (!item) return;
+    const waiting = new Set(allHeld<ChannelDraft>(key).flatMap(({ held: { opening } }) => (opening > press.opening && !out.some((one) => one.opening === opening) ? [opening] : [])));
+    const dropped = [...waiting].filter((opening) => {
+      const { shown } = carriedFor(key, item, live, opening);
+      const held = [...keptIds(live, item), ...(shown.seers?.change?.add ?? shown.seers?.roles ?? [])];
+      const edit = (now: ChannelDraft): ChannelDraft => {
+        const stays = (id: string) => held.includes(id) || !press.roles.includes(id) || ![...now.was.roles, ...(now.onItsWay?.seers?.roles ?? [])].includes(id);
+        const roles = now.roles.filter(stays);
+        if (!now.onItsWay?.seers || !now.picked?.seers || roles.length === 0 || roles.length === now.roles.length) return now;
+        const was = now.was.roles.filter(stays);
+        return {
+          ...now,
+          roles,
+          was: { ...now.was, roles: was, hidden: was.length === 0 && item.hidden === true },
+          tried: { ...now.tried, seers: now.tried.seers.filter((word) => word !== seersPicked(press)) },
+          onItsWay: { ...now.onItsWay, seers: shown.seers && now.onItsWay.seers }
+        };
+      };
+      const before = wantedOf.current.get(opening);
+      inOpening({ ...press, opening })(edit);
+      return before !== wantedOf.current.get(opening);
+    });
+    if (dropped.length === 0) return;
+    const why = messageOf(err);
+    tell({ whats: [SEERS_PART], whys: [why], each: [why], alone: false, of: titled(press, item, channelTitle(item.name, item)) });
   }
 
   function darkensIf(isIt: (now: ChannelDraft) => boolean) {
@@ -3728,17 +3759,17 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (err !== undefined) press.keeps('seers', err, PICK_WHO);
   }
 
-  function noteRefusal(press: ChannelDraft, field: ChannelField, err: unknown) {
+  function noteRefusal(press: ChannelDraft, field: ChannelField, err: unknown, out = [press]) {
     if (refusedForSure(err)) inOpening(press)((now) => ({ ...now, isRefused: true }));
     if (!refusedForSure(err)) return;
     if (leftUnwritten(err)) {
       leftParts.set(press, [...(leftParts.get(press) ?? []), field]);
-      for (const hears of refusalHears) hears(press, field, err);
+      for (const hears of refusalHears) hears(press, field, err, out);
       return;
     }
     refusals.set(press, new Map([...refusedOf(press), [field, err]]));
     if (field === 'cooldown' && isOutOfRange(err)) rangeWhys.set(lineOf(press), messageOf(err));
-    for (const hears of refusalHears) hears(press, field, err);
+    for (const hears of refusalHears) hears(press, field, err, out);
     if (field === 'seers' && press.savedAll) inOpening(press)((now) => (now.savedAll === press.savedAll && !now.tried.seers.includes('everyone') ? { ...now, savedAll: undefined } : now));
   }
 
@@ -3763,10 +3794,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     tell(told);
   }
 
-  const followsRefusal = useRef<(press: ChannelDraft, field: ChannelField, err: unknown) => void>(() => undefined);
+  const followsRefusal = useRef<(press: ChannelDraft, field: ChannelField, err: unknown, out: ChannelDraft[]) => void>(() => undefined);
   useLayoutEffect(() => {
-    followsRefusal.current = (press, field, err) => {
-      if (field === 'seers' && !roleGone(err)) darkens(press);
+    followsRefusal.current = (press, field, err, out) => {
+      if (field === 'seers' && !roleGone(err)) {
+        darkens(press);
+        if (!leftUnwritten(err)) dropsRefused(press, err, out);
+      }
       if (field === 'name') dropsName(press);
       if (field === 'cooldown' && !isOutOfRange(err)) dropsCooldown(press);
       else if (field === 'cooldown' && openNow.current && !sameOpening(openNow.current, press) && lineOf(openNow.current) === lineOf(press)) tellOutOfRange(openNow.current);
@@ -3777,7 +3811,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     followsStored.current = teachesOthers;
   });
   useLayoutEffect(() => {
-    const hears = (press: ChannelDraft, field: ChannelField, err: unknown) => followsRefusal.current(press, field, err);
+    const hears = (press: ChannelDraft, field: ChannelField, err: unknown, out: ChannelDraft[]) => followsRefusal.current(press, field, err, out);
     const learns = (press: ChannelDraft, n: number) => followsStored.current(press, n);
     refusalHears.add(hears);
     storedHears.add(learns);
@@ -4008,7 +4042,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (leftUnwritten(err) && field === 'seers') dropOlderDoubts(from('seers'));
       if (err instanceof Overtaken) return press.overtaken(field);
       const why = field === 'seers' && isHiddenSince(from('seers'), err) ? pick : err;
-      for (const n of owing[field]) noteRefusal(before[n] ?? asked, field, why);
+      for (const n of owing[field]) noteRefusal(before[n] ?? asked, field, why, [...before, asked]);
       throw why;
     };
     const inOpen = inOpening(open);

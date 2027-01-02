@@ -7405,6 +7405,37 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual(await closesTold(), [[], []])
   })
 
+  test(`a role saved before cancel goes dark when it is refused while a later save of another role waits, which adds its own role alone, and the refusal stays told, in a hidden channel, saved by ${by}`, async () => {
+    byOther({ roles: [], hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await save()
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    await press('channel-cancel')
+    await press('channel-open-one')
+    assert.deepEqual(lit('role-red', 'role-blue'), [true, false])
+    await press('channel-role-blue')
+    await save()
+    await pass(500)
+    assert.deepEqual([waits.length, lit('role-red', 'role-blue'), inWindow()], [1, [true, true], ''])
+    parts.length = 0
+    lost = [/^PUT /, () => {
+      lost = null
+      return says(403, { error: 'not allowed' })
+    }]
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    const refused = 'channel visibility not saved: not allowed'
+    assert.deepEqual([lit('role-red', 'role-blue'), waits.length, inWindow()], [[false, true], 1, refused])
+    storing = true
+    await answerAll()
+    assert.deepEqual([parts, rolesKept(), inWindow()], [[{ add: ['blue'], remove: [] }], ['blue'], here(refused)])
+    if (has('channel-name')) assert.deepEqual([lit('role-red', 'role-blue'), keys.save!.dirty], [[false, true], false])
+  })
+
   for (const [form, starts, shown, sends] of [
     ['the same form', async () => undefined, only('blue'), []],
     ['the same form where she took it back, which keeps her everyone to be saved', () => press('channel-role-blue'), only('everyone'), ['one/roles []']],
