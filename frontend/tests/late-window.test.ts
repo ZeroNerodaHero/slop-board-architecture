@@ -17965,7 +17965,7 @@ for (const atOnce of [false, true])
       assert.deepEqual([stage.shown, inWindow(), puts.filter((put) => put.includes('/roles'))], [[], '', ['one/roles ["red"]']])
       const stored = room.channels.find(({ uid }) => uid === 'one')!
       assert.deepEqual([stored.hidden, room.roles.filter(({ channels }) => channels.includes(stored.name))], [false, []])
-      if (!atOnce || by === 'the button') assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue')], by === 'the keys' ? [true, [true, false, false]] : [false, false])
+      assert.deepEqual([has('channel-name') && propsAt('channel-name').value, has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue')], by === 'the keys' ? ['news', [true, false, false]] : [false, false])
     })
 
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
