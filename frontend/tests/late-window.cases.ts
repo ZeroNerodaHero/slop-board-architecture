@@ -41,7 +41,7 @@ const { RefusalsAway } = await import('../src/shared-components/RefusalNotice.ts
 registerHooks({
   load(url, context, next) {
     const got = next(url, context)
-    return url.endsWith('/ManageSections.tsx') ? { ...got, source: `${String(got.source)}\nexport const notes = { lostLists, lostSeers, lostCooldowns, leftOver, ownStored, storedParts, answeredAt }` } : got
+    return url.endsWith('/ManageSections.tsx') ? { ...got, source: `${String(got.source)}\nexport const notes = { lostLists, lostSeers, lostCooldowns, leftOver, ownStored, storedParts, answeredAt, leftDoubts, toldBy, rangeWhys }` } : got
   }
 })
 const { notes } = (await import('../src/app/explore/ManageSections.tsx')) as unknown as { notes: Record<string, Map<unknown, unknown>> }
@@ -8019,7 +8019,7 @@ for (const by of ['the keys', 'the button']) {
 
   for (const how of ['alone', 'in turn', 'at once'])
     for (const adds of [false, true])
-      test(`a repeat answered with changed somewhere else ${adds ? 'that would give a role ' : ''}is told so, and the line goes after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, saved by ${by}`, async () => {
+      test(`a repeat answered with changed somewhere else ${adds ? 'that would give a role ' : ''}is told so, and the line ${how === 'alone' ? 'stays after a save of nothing' : `goes after a save of a name sent ${how}`}, saved by ${by}`, async () => {
         withThree({ roles: ['red', 'blue'] })
         await openOne()
         const pressed = adds ? ['red', 'green'] : ['red']
@@ -8036,10 +8036,11 @@ for (const by of ['the keys', 'the button']) {
         lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
         await answerAll()
         lost = null
-        assert.deepEqual([allLit(), inWindow()], [only('everyone'), 'channel visibility not saved: changed somewhere else'])
+        const line = 'channel visibility not saved: changed somewhere else'
+        assert.deepEqual([allLit(), inWindow()], [only('everyone'), line])
         puts.length = 0
         await savesBeside(how)
-        assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+        assert.deepEqual([rolePuts(), inWindow()], [[], how === 'alone' ? here(line) : ''])
         if (by === 'the keys') assert.deepEqual(allLit(), only('everyone'))
         await shut()
         await pass(1000)
@@ -8501,7 +8502,7 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([rolesKept(), allLit()], ends === 'stored' ? [['blue'], only('blue')] : [['green'], only('green')])
       puts.length = 0
       await savesBeside('alone')
-      assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+      assert.deepEqual([rolePuts(), inWindow()], [[], ends === 'stored' ? '' : here('channel visibility not saved: changed somewhere else')])
       await shut()
       await pass(1000)
       assert.deepEqual(stage.shown, [])
@@ -8543,7 +8544,7 @@ for (const by of ['the keys', 'the button']) {
         lost = null
         if (!has('channel-name')) await press('channel-open-one')
         await savesNothing()
-        assert.equal(inWindow(), '')
+        assert.equal(inWindow(), ends === LEFT ? here('channel visibility not saved: changed somewhere else') : '')
         await shut()
         await pass(1000)
         assert.deepEqual(stage.shown, [])
@@ -8624,6 +8625,46 @@ for (const by of ['the keys', 'the button']) {
       } finally {
         onPhoneNow(false)
       }
+    })
+
+  for (const [when, told] of [
+    ['told before the channels tab was left and opened again', 'before'],
+    ['told after settings were closed and opened again', 'after']
+  ] as const)
+    test(`a lost list of roles picked after everyone, ${when}, is told in the window again after a save of nothing, and when settings are closed, saved by ${by}`, async () => {
+      if (told === 'before') {
+        await wholeListLost()
+        await press('channel-cancel')
+        await LEFT_BETWEEN[0]![1]()
+      } else {
+        withThree({ roles: ['red', 'green'] })
+        numbered(7)
+        await openOne()
+        slow = /^PUT /
+        await press('channel-seers-everyone')
+        await save()
+        if (!has('channel-name')) await press('channel-open-one')
+        await press('channel-role-blue')
+        await save()
+        await LEFT_BETWEEN[1]![1]()
+        globalThis.dispatchEvent(new Event('pagehide'))
+        await pass(300)
+        lost = [/^PUT /, noLink]
+        await answerAll()
+        lost = null
+        slow = null
+        await pass(1000)
+        assert.equal(rolePuts().at(-1), 'one/roles ["blue"]')
+      }
+      await pass(1000)
+      assert.deepEqual([inWindow(), stage.shown], ['', told === 'before' ? ['group-manage-notice: not saved: could not reach the server'] : [NOTED]])
+      closeNotice()
+      await pass(500)
+      assert.deepEqual([inWindow(), stage.shown], ['', []])
+      await press('channel-open-one')
+      await savesNothing()
+      assert.deepEqual([inWindow(), has('channel-name')], [here(lostBefore), by === 'the keys'])
+      assert.deepEqual(await closesTold(), [[NOTED], ['#one visibility']])
     })
 
   for (const ends of ['is told when settings are closed', 'is not told once that list arrived'])
@@ -10033,9 +10074,10 @@ for (const by of ['the keys', 'the button']) {
       lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
       await answerAll()
       lost = null
-      assert.deepEqual([allLit(), inWindow()], [only('everyone'), 'channel visibility not saved: changed somewhere else'])
+      const line = 'channel visibility not saved: changed somewhere else'
+      assert.deepEqual([allLit(), inWindow()], [only('everyone'), line])
       await savesBeside(how)
-      assert.equal(inWindow(), '')
+      assert.equal(inWindow(), how === 'alone' ? here(line) : '')
       await shut()
       await pass(1000)
       assert.deepEqual(stage.shown, [])
@@ -21871,6 +21913,60 @@ test('settings: a line told after the channels tab was left and opened again sta
   await pass(1000)
   assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, LINE, []])
 })
+test('settings: the line of a red that got no answer, told after the channels tab was left and opened again, goes when the page reads red on the channel', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await LEFT_BETWEEN[0]![1]()
+  lost = noAnswer(ROLES_PUT)
+  await answerAll()
+  await pass(12_000)
+  lost = null
+  assert.deepEqual([has('channel-name'), inWindow()], [false, '#one visibility not saved: no answer here'])
+  await elsewhere({ roles: ['red'] })
+  assert.deepEqual([inWindow(), stage.shown], ['', []])
+})
+test('settings: a cooldown that was not allowed stays told at the top when the button sends nothing, also after an older red that got no answer was read', async () => {
+  await openOne()
+  lost = noAnswer(ROLES_PUT)
+  await pickAndSave('channel-role-red')
+  await pass(12_000)
+  lost = null
+  await press('channel-cancel')
+  await elsewhere({ roles: ['red'] })
+  assert.equal(inWindow(), '')
+  await press('channel-open-one')
+  await press('channel-cooldown-30')
+  lost = [COOLDOWN_PUT, () => says(400, { error: 'not allowed' })]
+  await submit('channel-name')
+  await pass(500)
+  lost = null
+  assert.equal(inWindow(), 'channel cooldown not saved: not allowed')
+  await press('channel-cooldown-0')
+  puts.length = 0
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '#one cooldown not saved: not allowed', []])
+})
+test('settings on a phone: the notice of a red that got no answer goes by itself when the page reads red on the channel', async () => {
+  try {
+    await openOne()
+    onPhoneNow(true)
+    slow = /^PUT /
+    await pickAndSave('channel-role-red')
+    await press('channel-cancel')
+    lost = noAnswer(ROLES_PUT)
+    await answerAll()
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([has('channel-name'), stage.shown], [false, ['group-manage-error: not saved: no answer here']])
+    await elsewhere({ roles: ['red'] })
+    assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  } finally {
+    onPhoneNow(false)
+  }
+})
 type LeftWaiting = { start?: ByOther; mine?: string[]; news?: ByOther; meanwhile?: () => unknown; stored: ByOther; gap?: () => unknown }
 const litAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
 const pressing = (...ids: string[]) => async () => {
@@ -24950,11 +25046,12 @@ const CHANGES: [string, () => Promise<unknown>][] = [
 const LATE_ENDS: [string, (() => void) | null][] = [
   ['runs out', null],
   ['fails', () => (lost = [/^PUT /, noLink])],
-  ['is stored', () => undefined]
+  ['is stored', () => undefined],
+  ['is refused as out of range', () => (lost = [/cooldown$/, () => says(400, { error: OUT_OF_RANGE })])]
 ]
 for (const [field, change] of CHANGES)
   for (const [end, ends] of LATE_ENDS)
-    for (const sent of ['alone', 'with a later one at once'])
+    for (const sent of ['alone', 'with a later one at once'].filter((one) => one !== 'alone' || field === 'cooldown' || !end.startsWith('is refused')))
       test(`channel window, ${field}: the lists of a visit end with the account, also when a save sent ${sent} ${end} after the log out`, async () => {
         await openOne()
         slow = /^PUT /
@@ -24981,6 +25078,31 @@ for (const [field, change] of CHANGES)
         await become('bob')
         assert.deepEqual([noted(), stage.shown], [[], []])
       })
+
+test('channel window: the end of a save is told for the account that pressed it, also when the next one saves the same channel before it comes', async () => {
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await saveKey()
+  const [hers] = waits.splice(0)
+  await shut()
+  void auth.logoutAll()
+  await pass(100)
+  await become('bob')
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await saveKey()
+  lost = [/^PUT /, () => says(403, { error: 'not allowed' })]
+  hers!.go()
+  await pass(300)
+  lost = null
+  assert.deepEqual([waits.length, inWindow(), stage.shown], [1, '', []])
+  await letAllGo()
+  assert.deepEqual([rolePuts(), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles ["blue"]'], '', []])
+})
 
 test('channel window: a lost save keeps the words of its error for the visit', async () => {
   await openOne()
