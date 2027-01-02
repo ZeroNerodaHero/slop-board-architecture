@@ -24098,6 +24098,36 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
     assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
   })
 
+  for (const isOut of [true, false])
+    for (const [does, next, shown] of [
+      ['takes it off again', [], [false, true, false, false]],
+      ['puts another one in its place', ['yellow'], [false, true, false, true]]
+    ] as const)
+      test(`settings: a role another owner gave by then follows them when that owner ${does}, in the form opened again beside the role she picked, ${isOut ? 'while her first save is out' : 'after her first save ended'}, saved by ${by}`, async () => {
+        await redLandedAndOff(false, () => press('channel-role-blue'))
+        room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'yellow', name: 'yellow', channels: [] as never }] }
+        if (!isOut) {
+          await letsGo(BREAKS)
+          await letsGo(BREAKS)
+        }
+        assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
+        await elsewhere({ roles: [...next] })
+        assert.deepEqual(lit('role-red', 'role-blue', 'role-green', 'role-yellow'), shown)
+        await save()
+        await answerAll()
+        assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+      })
+
+  test(`settings: a role that went dark lights when another owner gives it back, in the form opened again beside the role she picked, and her save leaves it, saved by ${by}`, async () => {
+    await redLandedAndOff(false, () => press('channel-role-blue'))
+    assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
+    await elsewhere({ roles: ['green', 'red'] })
+    assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, true, true])
+    await save()
+    await answerAll()
+    assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+  })
+
   const redAndGreen = async () => {
     withGreen()
     await elsewhere({ roles: ['green'] })
