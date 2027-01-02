@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { afterEach, beforeEach, mock, test } from 'node:test'
+import { afterEach, beforeEach, mock } from 'node:test'
 
 import { event, go, leave as leavePage, link, openPage, pass, release, says, see, setStage, settle, stage } from './fake-page.ts'
+import { test } from './shares.ts'
 
 const KIDS = ({ children }: { children: unknown }) => children
 await setStage(
