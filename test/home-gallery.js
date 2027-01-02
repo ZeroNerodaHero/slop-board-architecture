@@ -39,10 +39,10 @@ async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', sh
         const real = Date;
         window.Date = class extends real {
           constructor(...args) {
-            super(...(args.length ? args : [now]));
+            super(...(args.length ? args : [now + (window.later || 0)]));
           }
           static now() {
-            return now;
+            return now + (window.later || 0);
           }
         };
         let seed = 7;
@@ -63,7 +63,7 @@ async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', sh
     });
     ws.send(JSON.stringify({ type: 'ready' }));
   });
-  const state = { media, wait: null, broken: false };
+  const state = { media, wait: null, broken: false, brokenNext: false };
   const asked = [];
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
@@ -78,7 +78,7 @@ async function open(browser, { width = 1440, height = 900, theme = 'yotsuba', sh
         return json({ posts, next: all.length > posts.length ? posts.at(-1).postId : null });
       };
       if (state.wait) await state.wait;
-      return state.broken ? json({ error: 'down' }, 503) : page();
+      return state.broken || (state.brokenNext && query.has('before')) ? json({ error: 'down' }, 503) : page();
     }
     if (p === '/api/feed') return json({ posts: feed });
     if (p === '/api/boards') return json({ boards: BOARDS, totals: BOARDS[0], at: 1 });
@@ -162,12 +162,20 @@ async function sizes(browser, engine) {
       await page.locator(TAB).click();
       const after = await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
       check(`${at}: switching moves nothing`, same(places(before), places(after)) && after.wide && after.bar === 0, JSON.stringify([places(before), places(after)]));
+      const wide = !phone && size.width === undefined;
       const cols = after.tiles.filter(({ box }) => box[1] === after.tiles[0].box[1]).length;
       const [l, t, r, b] = after.tiles[0].box;
-      check(`${at}: the columns, the shape and the gaps`, cols === (phone ? 4 : 6) && Math.abs((r - l) / (b - t) - (phone ? 4 / 3 : 3 / 2)) < 0.02 && Math.abs(after.tiles[1].box[0] - r - 4) < 0.1 && Math.abs(after.tiles.at(cols).box[1] - b - 4) < 0.1, `${cols} ${r - l}x${b - t}`);
+      check(`${at}: the columns, the shape and the gaps`, cols === (wide ? 6 : 4) && Math.abs((r - l) / (b - t) - (phone ? 4 / 3 : 3 / 2)) < 0.02 && Math.abs(after.tiles[1].box[0] - r - 4) < 0.1 && Math.abs(after.tiles.at(cols).box[1] - b - 4) < 0.1, `${cols} ${r - l}x${b - t}`);
       if (!size.width) check(`${at}: three and a half rows show`, Math.abs((after.box[3] - after.box[1]) / (b - t + 4) - 3.5) < 0.2, `${(after.box[3] - after.box[1]) / (b - t + 4)}`);
       check(`${at}: newest first, videos with a mark`, after.tiles.every(({ post, play }, i) => post === MEDIA[i].postId && play === !!MEDIA[i].file), after.tiles.map(({ post }) => post).join());
       await shot(page, `${engine}-${size.width ?? 1440}x${size.height ?? 900}-${shape}-media`);
+      if (!phone) {
+        await page.locator('#home-gallery a').nth(1).hover();
+        await page.waitForTimeout(300);
+        const lit = await page.locator('#home-gallery a').nth(1).evaluate((tile) => [...[...tile.children].slice(-2).map((one) => (getComputedStyle(one).display === 'none' ? 'none' : getComputedStyle(one).opacity)), tile.getAttribute('aria-label')].join());
+        check(`${at}: the mouse on a tile shows the border${wide ? ' and the caption' : ' alone'}, and it has a name`, lit === `${wide ? 1 : 'none'},1,image in /${MEDIA[1].board}/ ${MEDIA[1].subject}`, lit);
+        await page.mouse.move(700, 250);
+      }
       await page.locator(posts(phone)).click();
       const again = await until(page, ({ on }) => on === 'new posts', 'the list');
       check(`${at}: and back`, same(places(before), places(again)));
@@ -283,6 +291,100 @@ async function living(browser, engine) {
     await context.close();
   }
 }
+const slot = (page) =>
+  page.evaluate(() => {
+    const box = document.querySelector('#home-gallery');
+    const end = document.querySelector('#home-gallery-end');
+    const button = end?.querySelector('button');
+    return { tall: box.scrollHeight, top: box.scrollTop, slot: end?.offsetHeight ?? 0, button: button ? button.textContent + (button.disabled ? ' off' : '') : '', seen: !!button && button.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom + 0.5 };
+  });
+async function further(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const { context, page, pages, state } = await open(browser, size);
+    state.brokenNext = true;
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    const before = await slot(page);
+    await scrollTo(page, 100000);
+    await page.locator('#home-gallery-more').waitFor();
+    const after = await slot(page);
+    check(`${at}: a failed further page says try again in its own place`, before.slot > 0 && before.button === '' && after.button === 'try again' && after.seen && after.tall === before.tall, JSON.stringify([before, after]));
+    await shot(page, `${engine}-${size.width ?? 1440}-further-failed`);
+    const asked = pages().length;
+    for (let n = 0; n < 12; n += 1) {
+      await scrollTo(page, n % 2 ? 100000 : 60);
+      await page.waitForTimeout(250);
+    }
+    check(`${at}: scrolling asks no more until the press`, pages().length === asked, `${asked} ${pages().length}`);
+    state.brokenNext = false;
+    await page.locator('#home-gallery-more').click();
+    await until(page, ({ tiles }) => tiles.length >= PAGE * 2, 'the next page');
+    const on = await slot(page);
+    check(`${at}: try again brings the next page under the same rows`, on.button === '' && Math.abs(on.top - after.top) < 1, JSON.stringify([after, on]));
+    await context.close();
+    const none = await open(browser, { ...size, before: { 'boards:filters': JSON.stringify({ words: SUBJECTS }) } });
+    none.state.brokenNext = true;
+    await none.page.locator(TAB).click();
+    const lost = await until(none.page, ({ words }) => words !== '', 'the failed further page');
+    check(`${at}: with the first page hidden a failed second one is no empty gallery`, /^media did not load\s+try again$/.test(lost.words), lost.words);
+    await shot(none.page, `${engine}-${size.width ?? 1440}-hidden-failed`);
+    none.state.brokenNext = false;
+    await none.page.locator('#home-gallery-retry').click();
+    await until(none.page, ({ words }) => words === 'no media yet', 'the end of the hidden list');
+    check(`${at}: and try again looks on to the end`, true);
+    await none.context.close();
+  }
+}
+async function returns(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const { context, page, pages, state } = await open(browser, size);
+    await page.locator(TAB).click();
+    for (const many of [PAGE, PAGE * 2, ALL]) {
+      await until(page, ({ tiles }) => tiles.length === many, 'the pages');
+      await scrollTo(page, 100000);
+    }
+    await scrollTo(page, 400);
+    await page.waitForTimeout(200);
+    const was = await look(page);
+    const asked = pages().length;
+    state.media = [postOf(NEWEST + 2, { images: [image('fresh')] }), ...MEDIA.filter((post) => post.postId !== NEWEST - 2)];
+    await page.evaluate(() => {
+      window.later = 120000;
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await until(page, ({ tiles }) => !tiles.some(({ post }) => post === NEWEST - 2), 'the removed one left');
+    await page.waitForTimeout(300);
+    const now = await look(page);
+    check(`${at}: a return after two minutes asks once and keeps the place`, pages().length === asked + 1 && now.top === 400 && now.tiles.length === was.tiles.length - 1, `${pages().length - asked} ${now.top} ${now.tiles.length}`);
+    await scrollTo(page, 0);
+    await until(page, ({ tiles }) => tiles[0].post === NEWEST + 2, 'the newer one at the top');
+    check(`${at}: what came meanwhile is at the top`, true);
+    await context.close();
+  }
+}
+async function flood(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const { context, page, live, gone } = await open(browser, size);
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    await page.mouse.move(size.width ? 200 : 700, size.width ? 5 : 250);
+    live(501, { images: [image('first')] });
+    live(502, { images: [image('second')] });
+    await until(page, ({ tiles }) => tiles[0].post === 502, 'the new ones');
+    for (let id = 503; id < 603; id += 1) live(id);
+    live(603, { images: [image('last')] });
+    const now = await until(page, ({ tiles }) => tiles[0].post === 603, 'the last one');
+    check(`${at}: live pictures stay when 100 posts came after them`, same(now.tiles.slice(0, 4).map(({ post }) => post), [603, 502, 501, NEWEST]), now.tiles.slice(0, 4).map(({ post }) => post).join());
+    gone(501);
+    await until(page, ({ tiles }) => tiles[1].post === 502 && tiles[2].post === NEWEST, 'the removed one left');
+    check(`${at}: and a removed one still goes`, true);
+    await context.close();
+  }
+}
 async function back(browser, engine) {
   for (const size of [{}, PHONE]) {
     const { context, page, pages } = await open(browser, size);
@@ -384,7 +486,7 @@ async function phone(browser, engine) {
   check(`${engine}: a finger has the whole row`, tall);
   await context.close();
 }
-const PARTS = [sizes, keys, asks, living, back, filters, states, phone].filter((part) => !process.env.ONLY || process.env.ONLY.split(',').includes(part.name));
+const PARTS = [sizes, keys, asks, living, further, returns, flood, back, filters, states, phone].filter((part) => !process.env.ONLY || process.env.ONLY.split(',').includes(part.name));
 (async () => {
   await Promise.all(
     [chromium, webkit].filter((type) => !process.env.ENGINE || process.env.ENGINE === type.name()).map(async (type) => {

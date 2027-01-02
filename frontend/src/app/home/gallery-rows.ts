@@ -1,3 +1,4 @@
+import { hasMedia, newestPost } from '@/app/board/gallery-pages'
 import { postPictures } from '@/app/board/lead'
 import type { FeedPost } from '@/contracts/model'
 
@@ -8,11 +9,10 @@ export interface GalleryItem {
   video: boolean
 }
 
-const hasMedia = (post: FeedPost): boolean => post.images.length > 0 || post.file?.kind === 'video'
-
-export function galleryPosts(listed: readonly FeedPost[], feed: readonly FeedPost[]): FeedPost[] {
-  const known = listed.reduce((newest, post) => Math.max(newest, post.postId), 0)
-  return [...feed.filter((post) => post.postId > known && hasMedia(post)), ...listed].sort((a, b) => b.postId - a.postId)
+export function galleryPosts(listed: readonly FeedPost[], live: readonly FeedPost[], feed: readonly FeedPost[]): FeedPost[] {
+  const known = newestPost(listed)
+  const newer = new Map([...live, ...feed].filter((post) => post.postId > known && hasMedia(post)).map((post) => [post.postId, post]))
+  return [...newer.values(), ...listed].sort((a, b) => b.postId - a.postId)
 }
 
 export function galleryItems(posts: readonly FeedPost[], gone: (src: string) => boolean): GalleryItem[] {

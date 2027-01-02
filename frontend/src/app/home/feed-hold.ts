@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
-import { boardKeys, COMES_BACK, FEED_MAX, FRAMED, loadFeed, useFeedEvents } from '@/app/board/data'
+import { boardKeys, COMES_BACK, FEED_MAX, FRAMED, keepInGallery, loadFeed, useFeedEvents } from '@/app/board/data'
 import { feedCopy } from '@/app/board/last-lists'
 import { prependFeed } from '@/app/board/patch'
 import type { GetFeedResponse } from '@/contracts/get-feed'
@@ -27,6 +27,7 @@ function newestOf(posts: readonly FeedPost[]): number {
 }
 
 function prepend(posts: FeedPost[]) {
+  keepInGallery(posts)
   const put = (data: GetFeedResponse | undefined) => prependFeed(data, posts, FEED_MAX)
   queryClient.setQueryData<GetFeedResponse>(boardKeys.feed, put)
   feedCopy.patch(put)
