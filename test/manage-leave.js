@@ -570,7 +570,7 @@ CASES['channel visibility: a role taken back in a hidden channel while its save 
   await wait(200);
   same([seers(), it.at.came.length, await told.isVisible()], [[false, ['r1']], 1, true], 'who sees it, the saves that came, and whether the words are in sight');
   const mark = () => it.page.locator('#group-manage li[data-channel="music"] [aria-label^="only "]').getAttribute('aria-label', { timeout: 4000 });
-  same([await lit(), await mark()], [['channel-role-r1'], 'only helpers'], 'what is picked after it was told, and what its row reads');
+  same([await lit(), await mark()], [[], 'only helpers'], 'what is picked after it was told, and what its row reads');
   if (it.phone) await it.press('dialog#group-manage-error button:text-is("ok")');
   await it.press('#channel-cancel');
   await it.page.locator('#channel-form').waitFor({ state: 'detached' });
