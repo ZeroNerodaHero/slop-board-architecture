@@ -26075,3 +26075,49 @@ for (const ends of ['her lost role is back on the channel', 'another owner has o
         await keptTo(9, ...(isBack ? ['red', 'green'] : ['blue']))
         assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), stage.shown], [[], by === 'the keys', '', []])
       })
+
+for (const at of ['with no save after it', 'after a name that got no answer', 'after a name that is refused'] as const)
+  test(`settings: a cooldown put back follows another owner each time, ${at}`, async () => {
+    await openOne()
+    await press('channel-cooldown-15')
+    await press('channel-cooldown-0')
+    await elsewhere({ cooldown: 60 })
+    assert.deepEqual(lit('cooldown-0', 'cooldown-60'), [false, true])
+    if (at !== 'with no save after it') {
+      lost = [/^PUT /, at.endsWith('refused') ? () => says(403, { error: 'name taken' }) : noLink]
+      await nameAndSave('news')
+      await pass(1500)
+      lost = null
+    }
+    await elsewhere({ cooldown: 30 })
+    assert.deepEqual(lit('cooldown-0', 'cooldown-30', 'cooldown-60'), [false, true, false])
+    await elsewhere({ cooldown: 0 })
+    assert.deepEqual(lit('cooldown-0', 'cooldown-30', 'cooldown-60'), [true, false, false])
+  })
+
+for (const by of ['the keys', 'the button'])
+  for (const [what, roles, after] of [['opens the channel', [], [true, false, false]], ['keeps the channel to another role', ['blue'], [false, false, true]]] as [string, string[], boolean[]][])
+    for (const again of [false, true])
+      test(`settings: a role pressed off and on before a name that is refused${again ? ', and once more after it,' : ''} follows when another owner ${what}, saved by ${by}`, async () => {
+        const offAndOn = async () => {
+          await press('channel-role-red')
+          await press('channel-role-red')
+        }
+        byOther({ roles: ['red'] })
+        await openOne()
+        await offAndOn()
+        slow = /^PUT /
+        type('channel-name', 'news')
+        await (by === 'the keys' ? saveKey() : submit('channel-name'))
+        if (again) await offAndOn()
+        await elsewhere({ roles })
+        lost = [PUT_ONE, () => says(403, { error: 'name taken' })]
+        await answeredInOrder()
+        await pass(500)
+        lost = null
+        assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [after, 'channel name not saved: name taken'])
+        puts.length = 0
+        await nameAndSave('second')
+        await pass(500)
+        assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "second"'], false, ''])
+      })
