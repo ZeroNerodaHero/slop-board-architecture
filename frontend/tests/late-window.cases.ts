@@ -9672,6 +9672,21 @@ for (const by of ['the keys', 'the button']) {
     })
 
   const isSaveOff = () => !keys.save!.dirty
+  test(`the line of a name answered with an error goes when the page reads that name on the channel, and the form ${by === 'the keys' ? 'stays open with the save off' : 'closes'}, saved by ${by}`, async () => {
+    withThree({})
+    await openOne()
+    type('channel-name', 'news')
+    lost = [/^PUT /, () => says(502, { error: 'bad gateway' })]
+    await save()
+    await pass(1000)
+    lost = null
+    assert.deepEqual([has('channel-name'), inWindow()], [true, 'channel name not saved: bad gateway'])
+    await renamedTo('news')
+    await pass(500)
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [by === 'the keys', '', []])
+    if (by === 'the keys') assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['news', false])
+  })
+
   const litAtRefusal = async () => {
     await hangs(['red'])
     await saves('blue')

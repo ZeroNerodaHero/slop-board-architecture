@@ -83,7 +83,7 @@ import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
 import { forgetDoubt, isOwnWord, mayStillCome, mayStillLand, ownPress, stillWaits, unlessCut, unlessOvertaken } from '@/infra/own-saves';
-import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
+import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
 import { type OpenForm } from '@/infra/refusal-told';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
@@ -4385,7 +4385,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     return {
       ...press,
       failed: (err, only) => {
-        if (!surelyNotDone(err) && !(err instanceof Overtaken)) lostWords.current.set(line, (lostWords.current.get(line) ?? new Set()).add(messageOf(err)));
+        if (!refusedForSure(err) && !(err instanceof Overtaken)) lostWords.current.set(line, (lostWords.current.get(line) ?? new Set()).add(messageOf(err)));
         press.failed(err, only);
       }
     };
