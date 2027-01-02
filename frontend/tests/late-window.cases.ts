@@ -18474,22 +18474,33 @@ const namesAgain = async (byKeys = false) => {
 const isOpened = () => elsewhere({ roles: [], hidden: false })
 const nothingAsked = (sent: string[], isOpen = false) => assert.deepEqual([puts, inWindow(), has('channel-name'), stage.shown, store.get(waitingAtom)], [sent, '', isOpen, [], []])
 
-test('settings: the question about a role saved and taken off before cancel ends when another owner opens the channel, and the form opened again closes', async () => {
-  await savesOfHidden(['role-red'], ['role-red'])
-  await namesAgain()
-  breaksOnce()
-  await answerAll()
-  assert.deepEqual([has('channel-name'), inWindow()], [true, 'channel visibility not saved: pick everyone or a role'])
-  await isOpened()
-  nothingAsked(['one/roles ["red"]', 'one "news"'])
-})
+const STILL_COMES = 'not saved: could not reach the server'
+const everyoneWaits = (sent: string[], isOpen = true) => {
+  assert.deepEqual([puts, inWindow(), has('channel-name'), stage.shown], [sent, `${isOpen ? 'channel' : '#one'} visibility ${STILL_COMES}`, isOpen, []])
+  if (isOpen) assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [true, false, false])
+}
+const redEnds = async (how: 'arrives' | 'is deleted') => {
+  if (how === 'arrives') await elsewhere({ roles: ['red'] })
+  else await redGoes()
+  await pass(600)
+}
 
-for (const [what, saves, first] of [
-  ['a role was saved and taken off', [['role-red'], ['role-red']], 'one/roles ["red"]'],
-  ['everyone was saved and a role pressed on and off', [['seers-everyone'], ['role-red', 'role-red']], 'one/roles []']
-] as const)
-  test(`settings: another owner who opens the channel while the name sent at once is out leaves nothing asked and the form closes, after ${what} before cancel`, async () => {
-    await savesOfHidden(...saves)
+for (const ends of ['arrives', 'is deleted'] as const) {
+  test(`settings: the question about a role saved and taken off before cancel ends when another owner opens the channel, and the form opened again closes once that role ${ends}`, async () => {
+    await savesOfHidden(['role-red'], ['role-red'])
+    await namesAgain()
+    breaksOnce()
+    await answerAll()
+    assert.deepEqual([has('channel-name'), inWindow()], [true, 'channel visibility not saved: pick everyone or a role'])
+    await isOpened()
+    const sent = ['one/roles ["red"]', 'one "news"']
+    everyoneWaits(sent)
+    await redEnds(ends)
+    nothingAsked(sent)
+  })
+
+  test(`settings: another owner who opens the channel while the name sent at once is out keeps the form open with the line until the role saved and taken off before cancel ${ends}`, async () => {
+    await savesOfHidden(['role-red'], ['role-red'])
     await namesAgain()
     breaksOnce()
     for (const { go } of waits.splice(0)) go()
@@ -18497,19 +18508,50 @@ for (const [what, saves, first] of [
     assert.deepEqual(waits.map(({ ask }) => ask), ['PUT /api/groups/slop/channels/one'])
     await isOpened()
     await answerAll()
-    nothingAsked([first, 'one "news"'])
+    const sent = ['one/roles ["red"]', 'one "news"']
+    everyoneWaits(sent)
+    await redEnds(ends)
+    nothingAsked(sent)
   })
 
-for (const cancels of [false, true])
-  test(`settings: a role saved and taken off in one form is not asked about once another owner opened the channel after both, ${cancels ? 'also after cancel' : 'and the form closes'}`, async () => {
-    await savesOfHidden(['role-red'], ['role-red'])
-    if (cancels) await press('channel-cancel')
-    await isOpened()
-    breaksOnce()
-    await answerAll()
-    await pass(1000)
-    nothingAsked(['one/roles ["red"]'])
-  })
+  for (const cancels of [false, true])
+    test(`settings: a role saved and taken off in one form keeps the line once another owner opened the channel after both, ${cancels ? 'also after cancel' : 'and the form open'}, until that role ${ends}`, async () => {
+      await savesOfHidden(['role-red'], ['role-red'])
+      if (cancels) await press('channel-cancel')
+      await isOpened()
+      breaksOnce()
+      await answerAll()
+      await pass(1000)
+      everyoneWaits(['one/roles ["red"]'], !cancels)
+      await redEnds(ends)
+      nothingAsked(['one/roles ["red"]'])
+    })
+}
+
+test('settings: the form opened again and saved by the keys stays open on everyone with no line and save off once the role saved and taken off before cancel can no longer arrive', async () => {
+  await savesOfHidden(['role-red'], ['role-red'])
+  await namesAgain(true)
+  breaksOnce()
+  await answerAll()
+  await isOpened()
+  const sent = ['one/roles ["red"]', 'one "news"']
+  everyoneWaits(sent)
+  await redEnds('is deleted')
+  nothingAsked(sent, true)
+  assert.deepEqual([lit('seers-everyone', 'role-blue'), keys.save!.dirty], [[true, false], false])
+})
+
+test('settings: another owner who opens the channel while the name sent at once is out leaves nothing asked and the form closes, after everyone was saved and a role pressed on and off before cancel', async () => {
+  await savesOfHidden(['seers-everyone'], ['role-red', 'role-red'])
+  await namesAgain()
+  breaksOnce()
+  for (const { go } of waits.splice(0)) go()
+  await pass(1000)
+  assert.deepEqual(waits.map(({ ask }) => ask), ['PUT /api/groups/slop/channels/one'])
+  await isOpened()
+  await answerAll()
+  nothingAsked(['one/roles []', 'one "news"'])
+})
 
 for (const byKeys of [false, true]) {
   test(`settings: a cooldown saved with a role pressed on and off before cancel and a name saved by the ${byKeys ? 'keys' : 'button'} leave the form ${byKeys ? 'open' : 'closed'} with nothing asked when another owner opens the channel`, async () => {
