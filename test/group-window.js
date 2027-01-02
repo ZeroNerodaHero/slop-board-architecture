@@ -70,7 +70,7 @@ function lineOf(n, channel = 'general', media = false, uneven = false) {
   return line;
 }
 
-async function open(browser, { count = 1200, phone = false, media = false, uneven = false, delay = 30, view = null, first = FIRST } = {}) {
+async function open(browser, { count = 1200, phone = false, media = false, uneven = false, delay = 30, view = null, first = FIRST, text = 100, pins = false } = {}) {
   const said = Object.fromEntries(CHANNELS.map((name) => [name, Array.from({ length: name === 'general' ? count : 400 }, (_, i) => i + 1)]));
   const net = { asked: [], gate: null, refuses: false, cut: false, sockets: [], said };
   const host = new URL(BASE).host;
@@ -80,6 +80,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   });
+  if (text !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', JSON.stringify(size)), text);
   await context.routeWebSocket(/.*/, (ws) => {
     if (net.cut) return void ws.close({ code: 1001 });
     net.sockets.push(ws);
@@ -94,7 +95,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
   const answer = (path) => {
     if (path === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
     if (path.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
-    if (path === `/api/groups/${NAME}`) return ROOM;
+    if (path === `/api/groups/${NAME}`) return pins ? { ...ROOM, perms: { ...PERMS, channels: true } } : ROOM;
     if (path === `/api/groups/${NAME}/messages`) return Object.fromEntries(CHANNELS.map((name) => [name, lines(name, said[name].slice(-first))]));
     if (path === `/api/groups/${NAME}/channels/general/pins`) return { pins: [{ ...lineOf(3), pinned_by: 'ann' }] };
     if (['/api/dms', '/api/groups', '/api/following'].includes(path)) return [];
@@ -447,6 +448,20 @@ async function pressFarUp(at, end = false) {
 }
 
 const CASES = {
+  'the buttons of a line are all one size with large text': [
+    async (at) => {
+      await at.open();
+      const sizes = await at.page.evaluate(() =>
+        [...document.querySelector('#chat-lines [data-line-actions]:has(#group-msg-pin)').querySelectorAll('button')].map((button) => {
+          const { width, height } = button.getBoundingClientRect();
+          return `${button.getAttribute('aria-label')} ${width}x${height}`;
+        })
+      );
+      expect(sizes.length === 4, `the buttons are ${sizes.join(', ')}`);
+      expect(new Set(sizes.map((size) => size.split(' ').at(-1))).size === 1, `the buttons differ: ${sizes.join(', ')}`);
+    },
+    { count: 120, text: 125, pins: true }
+  ],
   'at the newest line a channel holds the newest 200': async (at) => {
     await at.open();
     await readUp(at, 901);

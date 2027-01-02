@@ -2559,7 +2559,7 @@ export function FriendChat() {
       }}
       style={style}
       className={panelClassName(
-        cn('group fixed flex text-base', !box && cn('bottom-6 h-[min(440px,70vh)] w-[min(400px,calc(100vw-3rem))]', side === 'right' ? 'right-[324px]' : 'left-[324px]'))
+        cn('group fixed flex text-base', !box && cn('bottom-6 h-[min(440px,70vh)] w-[max(400px,min(25rem,calc(100vw-348px)))]', side === 'right' ? 'right-[324px]' : 'left-[324px]'))
       )}
     >
       {chat}
