@@ -8916,7 +8916,7 @@ for (const by of ['the keys', 'the button']) {
         lost = null
         if (!has('channel-name')) await press('channel-open-one')
         await savesNothing()
-        assert.equal(inWindow(), ends === LEFT ? here(LEFT_LINE) : '')
+        assert.deepEqual([has('channel-name'), inWindow()], [by === 'the keys', ends === LEFT ? here(LEFT_LINE) : ''])
         await shut()
         await pass(1000)
         assert.deepEqual(stage.shown, [])
