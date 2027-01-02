@@ -4963,10 +4963,14 @@ for (const how of ['in turn', 'at once'])
       assert.deepEqual([lit('role-blue', 'role-green'), keys.save!.dirty], [[false, true], false])
     })
 
-const savesNoRoleAfter = async (id: string) => {
+const mayAgain = async () => {
   room = { ...room, channels: room.channels.map((one) => ({ ...one, can_edit: true, can_delete: true })) }
   await mayOrder(true)
-  if (!has('channel-name')) await press('channel-open-one')
+}
+
+const savesNoRoleAfter = async (id: string, channel = 'one') => {
+  await mayAgain()
+  if (!has('channel-name')) await press(`channel-open-${channel}`)
   assert.deepEqual([lit(id), keys.save!.dirty], [[false], false])
   puts.length = 0
   await nameKeyed('songs')
@@ -5026,6 +5030,96 @@ for (const how of ['in turn', 'at once'])
     assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, `#${how === 'at once' ? 'news' : 'one'} visibility not saved: not allowed`])
     await savesNoRoleAfter('role-blue')
   })
+
+for (const by of ['the button', 'the keys']) {
+  const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+  const redAndNews = async () => {
+    await openOne()
+    await press('channel-role-red')
+    type('channel-name', 'news')
+    await mayOrder(false, false)
+    slow = /^PUT /
+    await save()
+    assert.equal(waits.length, 1)
+    await mayAgain()
+    slow = null
+  }
+
+  for (const [what, puts] of [
+    ['name', () => type('channel-name', 'newsy')],
+    ['cooldown', () => press('channel-cooldown-30')]
+  ] as const)
+    test(`a ${what} put in while the power was back for a moment is named in the line when the form of one who did not make the channel closes, saved by ${by}`, async () => {
+      await redAndNews()
+      await puts()
+      await mayOrder(false, false)
+      await answerAll()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, `#news visibility and ${what} not saved: not allowed`])
+      await savesNoRoleAfter('role-red')
+    })
+
+  test(`a role the server refuses for want of the power closes the form of one who did not make the channel, with the server's words, and the role is dropped, saved by ${by}`, async () => {
+    await openOne()
+    await press('channel-role-red')
+    slow = /^PUT /
+    await save()
+    await mayOrder(false, false)
+    lost = [/roles$/, () => says(403, { error: "you can't say who sees a channel" })]
+    await answerAll()
+    await pass(1000)
+    lost = null
+    slow = null
+    assert.deepEqual([rolePuts().length, has('channel-name'), inWindow()], [1, false, "#one visibility not saved: you can't say who sees a channel"])
+    await savesNoRoleAfter('role-red')
+  })
+
+  test(`a name alone that is refused without the power closes the form of one who did not make the channel, saved by ${by}`, async () => {
+    await openOne()
+    type('channel-name', 'news')
+    await mayOrder(false, false)
+    lost = [/^PUT /, () => says(403, { error: 'not your channel' })]
+    await save()
+    await pass(1000)
+    lost = null
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "news"'], false, '#one name not saved: not your channel'])
+  })
+
+  test(`a name that another owner's took the place of beside a role held back closes the form of one who did not make the channel, and the line names both, saved by ${by}`, async () => {
+    await openOne()
+    type('channel-name', 'news')
+    slow = /^PUT /
+    await save()
+    await press('channel-role-blue')
+    await mayOrder(false, false)
+    await save()
+    await renamedTo('theirs')
+    lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    await answerAll()
+    await pass(1000)
+    lost = null
+    slow = null
+    assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, '#theirs visibility and name not saved: not allowed, changed somewhere else'])
+    await savesNoRoleAfter('role-blue', 'theirs')
+  })
+
+  test(`the form of one who did not make the channel stays open with the line in it when the power is back before the save ends, saved by ${by}`, async () => {
+    await redAndNews()
+    await answerAll()
+    await pass(1000)
+    assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), has('channel-role-red') && has('channel-cooldown-30')], [[], true, 'channel visibility not saved: not allowed', true])
+    assert.deepEqual([lit('role-red'), propsAt('channel-name').value], [[false], 'news'])
+  })
+}
+
+test('a waiting role that was deleted closes the form of one who did not make the channel when they save by the keys without the power', async () => {
+  await roleWaits()
+  await roleDeleted('blue')
+  await mayOrder(false, false)
+  await saveKey()
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [[], false, '#one visibility not saved: no such role'])
+})
 
 test('a name saved beside a role that waited tells in a notice that the role was not allowed when settings are closed meanwhile', async () => {
   await roleWaits()
