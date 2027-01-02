@@ -415,6 +415,38 @@ for (const [what, second] of [['paused at its first second', 0], ['played to its
       return !paused && at > 0.1 && at < 3;
     }, 'play begins at its start');
   };
+const STARTS = {
+  'the button': (page) => page.click('#chat-video-play'),
+  'a press on the picture': (page) => page.click(PLAYER),
+  'the key': (page) => page.locator(PLAYER).dispatchEvent('keydown', { key: 'k' })
+};
+for (const [how, start] of Object.entries(STARTS))
+  for (const early of [false, true])
+    TESTS[`${how === 'the button' ? '390 px' : 'a computer'}: a finished video opened twice starts at ${how}${early ? ', pressed before it has loaded' : ''}`] = async (browser, net) => {
+      net.size = CLIP.length;
+      const page = await open(browser, net, '/board/random/two', { phone: how === 'the button' });
+      await toSecond(page, 5.5);
+      await until(async () => {
+        const now = await state(page);
+        return now.paused && now.at > 5.8;
+      }, 'played to its end');
+      await again(page, CLOSES.escape);
+      await wait(300);
+      if (early) net.size = WHOLE;
+      await again(page, CLOSES.escape);
+      if (!early) await until(async () => (await page.locator(PLAYER).evaluate((el) => el.readyState)) > 1, 'its picture is there');
+      const last = await state(page);
+      expect(last.src === 'two' && last.paused && last.at > 5.8, `opened at ${JSON.stringify(last)}`);
+      await start(page);
+      await until(
+        async () => {
+          const now = await state(page);
+          return !now.paused && now.at > 0.1 && now.at < 3;
+        },
+        'it runs from its start after one press',
+        early ? 10000 : 2000
+      );
+    };
 for (const [how, close] of Object.entries(CLOSES))
   TESTS[`a thread: closed by ${how}`] = async (browser, net) => {
     const page = await open(browser, net, '/board/random/two', { phone: how === 'back' });
