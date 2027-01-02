@@ -49,7 +49,7 @@ function lineOf(n, peer, media) {
   return line;
 }
 
-async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30, view = null, box = null, text = 100, said = null } = {}) {
+async function open(browser, { count = 1200, phone = false, media = false, unread = 0, delay = 30, view = null, box = null, text = 100, said = null, side = 'left' } = {}) {
   const lineAt = said ?? lineOf;
   const mail = Object.fromEntries(PEERS.map((peer) => [peer, Array.from({ length: peer === 'bob' ? count : 400 }, (_, i) => i + 1)]));
   const net = { asked: [], gate: null, refuses: false, cut: false, sockets: [], mail };
@@ -61,6 +61,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name: 'dark' }));
   });
   if (text !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', JSON.stringify(size)), text);
+  if (side !== 'left') await context.addInitScript((side) => localStorage.setItem('settings.panelSide', JSON.stringify(side)), side);
   if (box) await context.addInitScript((dm) => localStorage.setItem('settings.chatLayout.v1', JSON.stringify({ dm })), box);
   await context.routeWebSocket(/.*/, (ws) => {
     if (net.cut) return void ws.close({ code: 1001 });
@@ -412,7 +413,56 @@ const withAddress = (n, peer) => {
   return n > 2 ? { ...line, embed: { url: `https://${SITE}/`, site: null, title: 'a page about roses', image: null } } : line;
 };
 
+const ADDRESSES = ['https://a.example/', 'https://garden-news.example/'];
+const withLongAddress = (n, peer) => {
+  const line = { ...lineOf(n, peer), text: ADDRESSES[n % 2] };
+  return n % 2 ? { ...line, embed: { url: ADDRESSES[1], site: null, title: 'roses in june', image: null } } : line;
+};
+const edges = (at) =>
+  at.page.evaluate(() => {
+    const { left, right, width, height } = document.querySelector('#friend-chat').getBoundingClientRect();
+    return { left, right, width, height, room: document.documentElement.clientWidth };
+  });
+const SIDEBAR_PX = 300;
+
 const CASES = {
+  'large text opens a chat window wide enough for longer addresses': async (browser) => {
+    const at = await open(browser, { count: 6, text: 125, said: withLongAddress });
+    await at.open();
+    const { rows, short } = await at.page.evaluate(() => {
+      const lines = [...document.querySelectorAll('#friend-chat-log [data-id]')];
+      const links = lines.map((row) => row.querySelector('[data-bubble-words] a')).filter((a) => a.textContent === 'https://a.example/');
+      const sites = [...document.querySelectorAll('#friend-chat-log [data-site-address]')];
+      return { rows: links.map((a) => a.getClientRects().length), short: sites.map((site) => Math.ceil(site.lastElementChild.getBoundingClientRect().width - site.getBoundingClientRect().width)) };
+    });
+    expect(rows.length === 3 && short.length === 3, `${rows.length} addresses and ${short.length} cards are drawn`);
+    expect(rows.every((n) => n === 1), `the addresses are on ${rows.join(', ')} rows`);
+    expect(short.every((px) => px <= 0), `the cards are ${short.join(', ')}px too narrow for the site`);
+    return at;
+  },
+  'the chat window stays in the page and off the sidebar at every text size': async (browser) => {
+    let at;
+    for (const side of ['left', 'right'])
+      for (const text of [100, 125])
+        for (const width of [768, 1024, 1280]) {
+          await at?.context.close();
+          at = await open(browser, { count: 6, text, side, view: { width, height: 800 } });
+          await at.open();
+          const was = await edges(at);
+          const where = `${side}, ${text}, ${width}px`;
+          const free = side === 'left' ? [SIDEBAR_PX, was.room] : [0, was.room - SIDEBAR_PX];
+          expect(was.left >= free[0] && was.right <= free[1], `${where}: the window is from ${was.left} to ${was.right}`);
+          expect(text > 100 || was.width === 400, `${where}: the window is ${was.width}px wide`);
+        }
+    return at;
+  },
+  'a chat window somebody sized keeps its width with large text': async (browser) => {
+    const at = await open(browser, { count: 6, text: 125, box: { x: 500, y: 100, w: 360, h: 400 } });
+    await at.open();
+    const { left, width, height } = await edges(at);
+    expect(left === 500 && width === 360 && height === 400, `the window is ${width} by ${height} at ${left}`);
+    return at;
+  },
   'large text leaves an address whole beside the buttons': async (browser) => {
     const at = await open(browser, { count: 4, text: 125, said: withAddress, view: { width: 1280, height: 1000 }, box: { x: 500, y: 20, w: 400, h: 900 } });
     await at.open();

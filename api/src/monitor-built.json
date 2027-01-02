@@ -2193,7 +2193,7 @@
       "where": "the sidebar, click a friend, chat",
       "date": "2026-10-27",
       "how": [
-        "Drag it to move, and drag an edge to resize. It opens in the same place next time.",
+        "Drag it to move, and drag an edge to resize. It opens in the same place next time. With large text it starts wider, where there is room.",
         "Open chats are faces in a row, with new chat and close chat.",
         "Click it and it comes in front of other windows.",
         "Older messages load as you scroll up, and by themselves in a very tall window. If they do not load, try again loads them in place."
