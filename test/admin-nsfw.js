@@ -44,7 +44,11 @@ async function open(browser, site, { width = 1440, state = {}, theme = 'dark', p
   return page;
 }
 
-const shot = async (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
+const shot = async (page, name) => {
+  if (!SHOTS) return;
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
 const marked = async (page) => {
   await page.locator('#boards li').nth(2).waitFor();
   return page.locator('#boards li').evaluateAll((all) => all.map((li) => `${li.querySelector('code').textContent}${[...li.querySelectorAll('span')].some((one) => !one.children.length && one.textContent === 'nsfw') ? ' nsfw' : ''}`).join());
