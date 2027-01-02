@@ -4811,16 +4811,16 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], ''])
       })
 
-  test(`a heard role pressed off and on stays lit when another owner takes it off, and is sent, saved by ${by}`, async () => {
+  test(`a heard role pressed off and on goes dark when another owner takes it off, and is not sent with the role of hers that got no answer, saved by ${by}`, async () => {
     await repeatLost(['red', 'blue', 'green'], false)
     await elsewhere({ roles: ['green', 'blue'] })
     await press('channel-role-blue')
     await press('channel-role-blue')
     await elsewhere({ roles: ['green'] })
-    assert.deepEqual(shown(), [true, true, true])
+    assert.deepEqual([shown(), inWindow()], [[true, false, true], 'channel visibility not saved: could not reach the server'])
     await save()
     await pass(1000)
-    assert.deepEqual([[...(parts.at(-1)?.add ?? [])].sort(), parts.at(-1)?.remove, isDone()], [['blue', 'red'], [], true])
+    assert.deepEqual([parts.at(-1), isDone()], [{ add: ['red'], remove: [] }, true])
   })
 
   const PUT_BACK: [string, 'left' | 'kept' | 'hidden', () => Promise<void>][] = [
@@ -5165,17 +5165,21 @@ for (const by of ['the keys', 'the button']) {
           assert.deepEqual(lit(`role-${hers}`, `role-${theirs}`), [true, true])
         }
         const when = `${what}, ${pressed}${arrived ? ', and it had arrived' : ''}, saved by ${by}`
+        const lostLine = 'channel visibility not saved: could not reach the server'
         test(`a role that waits and is pressed off and on is sent by the next save: ${when}`, async () => {
           await waitsPressed()
+          if (arrived) assert.equal(inWindow(), lostLine)
           await save()
           await pass(1000)
           assert.deepEqual([parts.at(-1), by === 'the keys' ? keys.save!.dirty : has('channel-name')], [{ add: [hers], remove: [] }, false])
+          if (arrived) assert.equal(inWindow(), '')
         })
         test(`a role that waits and is pressed off and on keeps the form open when another owner renames the channel: ${when}`, async () => {
           await waitsPressed()
           await renamedTo('theirs')
           assert.equal(has('channel-name'), true)
           assert.deepEqual(lit(`role-${hers}`), [true])
+          if (arrived) assert.equal(inWindow(), lostLine)
         })
       }
 }
@@ -22635,7 +22639,7 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
 
   test(`settings: a role another owner took off after the page had it is not sent by the save of a role picked beside it before that, saved by ${by}`, async () => {
     await redLandedAndOff(false, () => press('channel-role-blue'))
-    assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
+    assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
     await save()
     parts.length = 0
     await letsGo(null)
@@ -22654,27 +22658,28 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
   for (const [ends, end, told] of ENDS) {
     test(`settings: a role another owner took off goes dark at once beside the role she picked in the form opened again, and only her pick is sent, when her first save ${ends}, saved by ${by}`, async () => {
       await redLandedAndOff(false, () => press('channel-role-blue'))
-      assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
+      assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
       await end?.()
-      assert.deepEqual([lit('role-red', 'role-blue'), inWindow()], [[false, true], told])
+      assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), inWindow()], [[false, true, true], told])
       await save()
       await answerAll()
       assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
       if (has('channel-name')) assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
     })
 
-    test(`settings: a role she pressed off and on beside her pick in the form opened again stays lit when another owner takes it off, and is sent, when her first save ${ends}, saved by ${by}`, async () => {
+    test(`settings: a role she pressed off and on beside her pick in the form opened again goes dark when another owner takes it off, and is not sent, when her first save ${ends}, saved by ${by}`, async () => {
       await redLandedAndOff(false, async () => {
         await press('channel-role-blue')
         await press('channel-role-red')
         await press('channel-role-red')
       })
-      assert.deepEqual(lit('role-red', 'role-blue'), [true, true])
+      assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
       await end?.()
+      assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), inWindow()], [[false, true, true], told])
       await save()
       await answerAll()
-      assert.deepEqual([[...(parts.at(-1)?.add ?? [])].sort(), parts.at(-1)?.remove], [['blue', 'red'], []])
-      if (has('channel-name')) assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, true, true])
+      assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+      if (has('channel-name')) assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
     })
   }
 
