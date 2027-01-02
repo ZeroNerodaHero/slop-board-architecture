@@ -70,6 +70,8 @@ interface PartsLeft {
   name?: string;
 }
 
+export const leftWhole = (): ApiError => new ApiError(LEFT_WORDS, 409, { code: 'save_left' });
+
 export const partsLeft = (left: string[], name: string): ApiError => new ApiError(LEFT_WORDS, 409, { code: 'save_left', left, name });
 
 const partsOf = (err: unknown): PartsLeft => (leftUnwritten(err) && err instanceof ApiError ? (err.data as PartsLeft) : {});
@@ -313,6 +315,7 @@ export interface Channel {
   user_limit?: number;
   uid?: string;
   hidden?: boolean;
+  hidden_unread?: boolean;
   save_seq?: number;
   name_seq?: number;
   field_seqs?: Record<string, number>;

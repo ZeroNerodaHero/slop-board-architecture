@@ -37,7 +37,7 @@ export function withoutKept(roles: GroupRole[], channel: string): GroupRole[] {
 export function hiddenWithout(room: GroupRoom, id: string): Channel[] | undefined {
   const left = new Set(room.roles.flatMap((role) => (role.id === id ? [] : (role.channels ?? []))));
   const alone = new Set((room.roles.find((role) => role.id === id)?.channels ?? []).filter((name) => !left.has(name)));
-  return alone.size === 0 ? room.channels : room.channels?.map((c) => (alone.has(c.name) ? { ...c, hidden: true } : c));
+  return alone.size === 0 ? room.channels : room.channels?.map((c) => (alone.has(c.name) ? { ...c, hidden: true, hidden_unread: true } : c));
 }
 
 export function takenByAnother(channels: Channel[] | undefined, name: string, uid: string | undefined): boolean {
