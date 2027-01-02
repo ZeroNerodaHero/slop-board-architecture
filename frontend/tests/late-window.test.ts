@@ -1183,7 +1183,64 @@ test('settings: two switches of the filter that fail after settings closed are t
   await press('automod-enabled')
   await shut()
   while (waits.length > 0) await failsWith('broke')
-  assert.deepEqual(stage.shown, ['group-action-error: not saved: broke'])
+  assert.deepEqual(stage.shown, ['group-action-error: filter mode not saved: broke; filter not saved: broke'])
+})
+
+const UNKNOWN_OWN: [string, () => Promise<void>, string][] = [
+  ['an added word', addsWord('worse'), 'add filter word worse'],
+  ['a switch of the filter', turnsSwitch('automod-mode-block'), 'save filter mode'],
+  ['an uploaded emote', uploadsEmote('wave'), 'upload emote wave']
+]
+for (const [what, work, tried] of UNKNOWN_OWN)
+  test(`settings: ${what} without an answer says what was tried beside another error, and is bare alone`, async () => {
+    await withMembers()
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await work()
+    await toTab('members')
+    if (uploads.length > 0) uploads.shift()!.onerror!()
+    lost = [/^(POST|PUT|PATCH|DELETE) /, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]
+    waits.splice(0).forEach(({ go }) => go())
+    await pass(30_000)
+    const alone = inManage()
+    assert.ok(alone && !alone.includes(tried), alone)
+    slow = null
+    await refusesNext(() => pressWith('aria-label', 'kick cat'), 'not allowed')
+    assert.equal(inManage(), `${tried}: ${alone}; cat not kicked: not allowed`)
+  })
+
+test('settings: a refused new channel and a refused cooldown are parted by a semicolon', async () => {
+  await inChannels()
+  await refusesNext(() => press('manage-channel-add'), 'broke')
+  await press('channel-open-one')
+  await press('channel-cooldown-15')
+  await refusesNext(() => submit('channel-name'), 'not allowed')
+  await press('channel-cancel')
+  await pass(300)
+  assert.equal(inManage(), 'text channel not added: broke; #one cooldown not saved: not allowed')
+})
+
+test("settings: lifting a member's timeout in two parts of settings is one press, the newest failure stands", async () => {
+  await withMembers()
+  heard({ what: 'timeout', who: 'bob', until: timedUntil })
+  await toTab('timeouts')
+  slow = /^DELETE /
+  await press('timeouts-lift-bob')
+  await toTab('members')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  slow = null
+  await refusesNext(() => pressWith('aria-label', "lift bob's timeout"), 'not allowed')
+  assert.equal(inManage(), 'not allowed')
+})
+
+test('settings: the notice of a refused answer whose line is out of sight names the person as the line does', async () => {
+  await withAsks()
+  scrolled = true
+  await refusesNext(() => press('request-deny-wren'), 'server is down')
+  assert.deepEqual([stage.shown, notice.lead], [['group-manage-notice: not denied: server is down'], 'wren not denied'])
+  closeNotice()
+  await pass(100)
+  assert.equal(inManage(), 'wren not denied: server is down')
 })
 
 for (const [what, work, name] of [

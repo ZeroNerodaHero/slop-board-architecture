@@ -174,7 +174,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
+import { inPartOrder, namedByChannel, namesOf, ofPart, partsTold, refusalWords, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
 import { inTurn, pressedNow } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -2424,7 +2424,7 @@ function ManageDialog({
   const units = lineUnits(shown);
   const isAlone = units.length === 1 && units[0]?.error === null && units[0].parts.length === 1;
   const lineSaid = units.flatMap(({ error, parts }, unit) =>
-    [...(error ? [{ ...saidOf(units.length > 1 || parts.length > 0 || error.about?.ask !== undefined ? byPart(error) : error.channel !== openForm?.key ? byChannel(error) : error), isRead: isReadError(shown, error) }] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
+    [...(error ? [{ ...saidOf(units.length > 1 || parts.length > 0 || error.about?.ask !== undefined ? byPart(error) : error.channel !== openForm?.key ? byChannel(error) : error), isRead: isReadError(shown, error) }] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : i === 1 && error?.channel !== undefined ? ', ' : '; ' }))
   );
   const formSaid = [shown.errorInForm?.error, shown.form?.unsaved].flatMap((one) => (one ? [saidOf(one, true)] : [])).map((said, i) => ({ ...said, parts: i > 0 ? ', ' : '' }));
   const hasFormText = formSaid.length > 0;
@@ -2450,7 +2450,7 @@ function ManageDialog({
   const inNotice = wordsOf(unsavedUp && withNames(unsavedUp, names), false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
-  const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, about } = {}) => {
+  const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, isTried, part, about } = {}) => {
     const same = sameAccount();
     const pressed = (pressCount.current += 1);
     const [own = press] = Object.keys(afterClose?.(new Error()).of ?? {});
@@ -2462,13 +2462,13 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         if (about?.invite) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
         setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
-      } else onUnsaved(afterClose ? afterClose(err) : undone(doing, what, err));
+      } else onUnsaved(afterClose ? afterClose(err) : ofPart(undone(doing, what, err), part));
     }
   };
 
@@ -2632,7 +2632,7 @@ function ManageDialog({
           </div>
         )}
       </div>
-      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} lead={errorLead(notice.error)} onGone={goneOf('error')} onClose={heardOf('error')} />
+      <TextNotice key={`error ${told.turn ?? 0}`} id={noticeId} text={errorText(notice.error)} lead={errorLead(notice.error, phone)} onGone={goneOf('error')} onClose={heardOf('error')} />
       {!notice.error && <TextNotice key={`unsaved ${told.turn ?? 0}`} id={noticeId} text={inNotice.text} what={inNotice.what} onGone={goneOf('unsaved')} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm

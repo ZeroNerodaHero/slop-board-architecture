@@ -1,5 +1,5 @@
 import { sameAccount } from '@/infra/atoms/auth-atoms';
-import { Overtaken } from '@/infra/press';
+import { Overtaken, surelyNotDone } from '@/infra/press';
 import type { About } from '@/infra/refusal-told';
 import type { Unsaved } from '@/infra/unsaved';
 import { useWindowUp } from '@/shared-components/window-hold';
@@ -9,6 +9,8 @@ export interface Own {
   thing?: string;
   named?: string;
   asks?: string;
+  isTried?: boolean;
+  part?: string;
   about?: Partial<Omit<About, 'member'>> & { member?: string };
 }
 
@@ -18,10 +20,10 @@ export function useLateError(run: Run) {
   const here = useWindowUp();
   return (doing?: string, what?: string, own?: Own) => {
     const same = sameAccount();
-    return (err: unknown): boolean => {
+    return (err: unknown, cause = err): boolean => {
       if (err instanceof Overtaken || !same()) return true;
       if (here.current) return false;
-      void run(() => Promise.reject(err), doing, what, undefined, own);
+      void run(() => Promise.reject(err), doing, what, undefined, { ...own, isTried: !surelyNotDone(cause) });
       return true;
     };
   };

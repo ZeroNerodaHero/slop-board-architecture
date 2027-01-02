@@ -62,7 +62,7 @@ interface Saves {
   unsure: Partial<GroupAutomodSettings>;
   presses: Record<string, Pressed>;
   out: Turn<unknown> | null;
-  show: ((settings: GroupAutomodSettings, why: string, failed: string[]) => void) | null;
+  show: ((settings: GroupAutomodSettings, why: string, failed: string[], cause: unknown) => void) | null;
 }
 
 const SWITCHES: Record<keyof GroupAutomodSettings, string> = {
@@ -98,6 +98,7 @@ async function send(mine: Saves, turn: Turn<unknown>) {
   const part = { ...mine.unsure, ...sent };
   const parts = Object.fromEntries(Object.entries(mine.presses).filter(([key]) => key in sent));
   let why = '';
+  let cause: unknown;
   try {
     const now = await api.saveGroupAutomod(mine.server, part, { ...kept, ...part }, turn, parts, SAVE_WAIT_MS);
     if (mine.out !== turn) return;
@@ -110,10 +111,11 @@ async function send(mine: Saves, turn: Turn<unknown>) {
     if (mine.waiting !== sent) return;
     mine.waiting = {};
     why = whyNotSaved(err);
+    cause = err;
   }
   if (Object.keys(mine.waiting).length > 0) return;
   running.delete(mine);
-  if (store.get(meAtom) === mine.me) mine.show?.(mine.kept ?? kept, why, Object.keys(sent));
+  if (store.get(meAtom) === mine.me) mine.show?.(mine.kept ?? kept, why, Object.keys(sent), cause);
 }
 
 const wordKey = (w: GroupBannedWord) => w.normalized;
@@ -157,9 +159,9 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     );
     return () => {
       live = false;
-      const toldLate = new Map(Object.entries(SWITCHES).map(([key, name]) => [key, late(undefined, 'filter', { press: name, thing: name })]));
-      mine.show = (_, why, failed) => {
-        if (why) for (const key of failed) toldLate.get(key)?.(why);
+      const toldLate = new Map(Object.entries(SWITCHES).map(([key, name]) => [key, late(undefined, 'filter', { press: name, thing: name, asks: `save ${name}`, part: name })]));
+      mine.show = (_, why, failed, cause) => {
+        if (why) for (const key of failed) toldLate.get(key)?.(why, cause);
       };
     };
   }, [server, me]);
@@ -191,7 +193,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
       setFull(true);
       return;
     }
-    const toldLate = late('added', 'filter word', { press: `filter word ${word.toLowerCase()}`, thing: `filter word ${word}` });
+    const toldLate = late('added', 'filter word', { press: `filter word ${word.toLowerCase()}`, thing: `filter word ${word}`, asks: `add filter word ${word}` });
     const same = sameAccount();
     sending.current = word;
     void inTurn(

@@ -1167,7 +1167,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
   }
 
   async function lift(item: GroupTimeout) {
-    const toldLate = late('lifted', `timeout of ${item.name}`, { about: { member: item.name } });
+    const toldLate = late('lifted', `timeout of ${item.name}`, { press: `lift timeout of ${item.name}`, about: { member: item.name } });
     try {
       await presses.liftTimeout(server, item.name);
       list.put((rows) => rows.filter((t) => t.name !== item.name));

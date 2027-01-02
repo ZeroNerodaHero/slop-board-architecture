@@ -238,11 +238,11 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     });
     const { picture, name } = chosen;
     if (!cut || !picture || !name) return;
-    const toldLate = late('added', 'emote', { press: `upload emote ${name}`, named: `emote ${name} not added` });
+    const toldLate = late('added', 'emote', { press: `upload emote ${name}`, named: `emote ${name} not added`, asks: `upload emote ${name}` });
     const sent = await up.run(picture, (onProgress) =>
       api.uploadEmote(server, picture, name, onProgress).catch((err: unknown) => {
         const why = uploadError(err);
-        if (!toldLate(why)) notUploaded(name, why);
+        if (!toldLate(why, err)) notUploaded(name, why);
         throw err;
       })
     );

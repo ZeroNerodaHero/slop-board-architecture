@@ -117,7 +117,7 @@ const withTitle = (error: PressError, title: string): PressError => {
 
 const toldInForm = (error: PressError, inForm: boolean): PressError => (error.title === undefined ? error : { ...error, inForm });
 
-export const errorLead = (error: PressError | null): string | undefined => (error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
+export const errorLead = (error: PressError | null, phone = false): string | undefined => (!phone && error?.what && error.about?.ask !== undefined ? error.named : error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
 
 export const byChannel = (error: PressError): PressError => (error.title === undefined ? error : { ...error, why: deleteText(error) });
 

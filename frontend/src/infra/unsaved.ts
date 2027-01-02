@@ -40,6 +40,7 @@ export interface Undone {
   asks?: string;
   tries?: string;
   named?: boolean;
+  part?: string;
 }
 
 export type Tell = (unsaved: Unsaved | null, by?: Record<string, number>) => void;
@@ -313,6 +314,14 @@ export function undone(doing: string, what: string | undefined, err: unknown, as
   return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named: true, why: why.slice(says.length) }), ...(sent && { sent }) }], ...of };
 }
 
+export const ofPart = (unsaved: Unsaved, part: string | undefined): Unsaved => (part === undefined ? unsaved : { ...unsaved, undone: unsaved.undone?.map((one) => ({ ...one, part })) });
+
+function partsApart(presses: Undone[], whys: string[]): string | null {
+  const texts = presses.map(({ doing, part, tries, why = whys.join(', ') }) => part && !tries && `${part} not ${doing}: ${why}`);
+  const apart = together(texts.flatMap((text) => text || []), []);
+  return apart.length > 1 && texts.every(Boolean) ? apart.join('; ') : null;
+}
+
 const isNamedSave = ({ undone: presses = [] }: Unsaved): boolean => presses.every(({ named, asks, tries }) => named && !(asks ?? tries));
 
 const reasonsText = (unsaved: Unsaved): string => (partsTold(unsaved) ?? { text: unsavedText(unsaved) }).text.slice('not saved: '.length);
@@ -336,6 +345,8 @@ export function refusalWords(told: Unsaved, away: boolean): { text: string; what
     );
   const whys = whysText(inOrder);
   const notSaved = whys ? `not saved: ${whys}` : 'not saved';
+  const apart = partsApart(presses, unsaved.whys);
+  if (apart) return { text: apart };
   if (presses.length === 0) return partsTold(inOrder) ?? { text: notSaved, what: fieldsOf(unsaved) };
   if (told.owners && isNamedSave(told)) return { text: `${words(false).join(' and ')}: ${whys}`, lead: listed(told.owners.flatMap(titlesOfOwner)) };
   const many = `${words(true).length} changes`;
