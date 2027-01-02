@@ -8,6 +8,7 @@ const LAYER = 'dialog:modal, [aria-modal="true"]';
 type SaveShortcut = {
   dirty: boolean;
   save: Save;
+  idle?: () => void;
   busy?: boolean;
   enabled?: boolean;
   press?: boolean;
@@ -45,7 +46,7 @@ function disabledOf(el: Element): boolean {
 function contexts(): Live[] {
   const list: Live[] = [];
   for (const entry of entries) {
-    const { dirty, busy = false, enabled = true, root, save } = entry.options.current;
+    const { dirty, busy = false, enabled = true, root, save, idle } = entry.options.current;
     const anchor = entry.anchor.current ?? root?.current ?? null;
     if (!anchor || !enabled || !shown(anchor)) continue;
     list.push({
@@ -55,7 +56,8 @@ function contexts(): Live[] {
       dirty,
       busy: busy || entry.running || anchor.getAttribute('aria-busy') === 'true',
       disabled: disabledOf(anchor),
-      save: () => save()
+      save: () => save(),
+      idle
     });
   }
   return list;

@@ -28,6 +28,7 @@ export interface SaveContext<T> {
   busy: boolean;
   disabled: boolean;
   save: Save;
+  idle?: () => void;
 }
 
 export type SaveDecision<C> = { preventDefault: boolean; run: C[] };
@@ -61,12 +62,16 @@ function innermost<T extends Within<T>, C extends SaveContext<T>>(held: C[]): C[
   return held.filter((c) => !held.some((o) => o !== c && o.root !== c.root && c.root.contains(o.root)));
 }
 
-export function decide<T extends Within<T>, C extends SaveContext<T>>(e: SaveKeyEvent, mac: boolean, contexts: C[], top: T | null, focus: T | null): SaveDecision<C> {
-  if (shouldIgnore(e) || !isSaveCombo(e, mac)) return { preventDefault: false, run: [] };
+function chosenOf<T extends Within<T>, C extends SaveContext<T>>(e: SaveKeyEvent, mac: boolean, contexts: C[], top: T | null, focus: T | null): C[] | null {
+  if (shouldIgnore(e) || !isSaveCombo(e, mac)) return null;
   const eligible = top ? contexts.filter((c) => top.contains(c.anchor)) : contexts;
   const held = focus ? innermost<T, C>(eligible.filter((c) => c.root.contains(focus))) : [];
-  const chosen = held.length > 0 ? held : eligible;
-  return { preventDefault: true, run: chosen.filter((c) => c.dirty && !c.busy && !c.disabled) };
+  return held.length > 0 ? held : eligible;
+}
+
+export function decide<T extends Within<T>, C extends SaveContext<T>>(e: SaveKeyEvent, mac: boolean, contexts: C[], top: T | null, focus: T | null): SaveDecision<C> {
+  const chosen = chosenOf<T, C>(e, mac, contexts, top, focus);
+  return { preventDefault: chosen !== null, run: (chosen ?? []).filter((c) => c.dirty && !c.busy && !c.disabled) };
 }
 
 export function attempt(save: Save): Promise<unknown> {
@@ -85,5 +90,6 @@ export function fire<T extends Within<T>, C extends SaveContext<T>>(
   focus: T | null
 ): { preventDefault: boolean; saving: Saving<C>[] } {
   const { preventDefault, run } = decide(e, mac, contexts, top, focus);
+  for (const one of chosenOf<T, C>(e, mac, contexts, top, focus) ?? []) if (!one.dirty) one.idle?.();
   return { preventDefault, saving: run.map((context) => ({ context, done: attempt(context.save) })) };
 }
