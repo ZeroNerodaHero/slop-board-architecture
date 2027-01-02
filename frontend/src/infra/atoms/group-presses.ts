@@ -97,6 +97,9 @@ const inBans = (server: string, name: string, done: (ban: GroupBan | undefined) 
     (ban) => kept(done(ban))
   );
 
+export const lookAtBan = (server: string, name: string): Promise<boolean> =>
+  looked(() => api.groupBans(server, { q: name, limit: LONGEST_PAGE })).then(({ items, next_cursor }) => orUnknown(!next_cursor || items.some(named(name))));
+
 const inTimeouts = (server: string, name: string, done: (timeout: GroupTimeout | undefined) => boolean) =>
   listed(
     server,

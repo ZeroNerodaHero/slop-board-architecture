@@ -12,6 +12,7 @@ export interface About {
   member?: GroupMember;
   invite?: { code: string; expires_at: number | null };
   ask?: string;
+  unban?: string;
   mark?: Mark;
   isBan?: boolean;
 }
@@ -381,7 +382,7 @@ function withoutErrors(told: Told, isOver: (error: PressError | null | undefined
   return { ...left, ...(isUp && { up }), ...(later.length > 0 && { laterErrors: later }), quiet: true, ...(isOver(line.error) && { line: { ...line, error: null } }) };
 }
 
-export const invitesTold = ({ line, deletes = [] }: Told): readonly NonNullable<About['invite']>[] => [line.error, ...deletes.map(({ error }) => error)].flatMap((error) => error?.about?.invite ?? []);
+export const aboutsTold = ({ line, deletes = [] }: Told): readonly About[] => [line.error, ...deletes.map(({ error }) => error)].flatMap((error) => error?.about ?? []);
 
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
   [was, open].some((one) => one && (now.line.error?.channel === one.key || lineParts(now).some(({ of = {} }) => Object.hasOwn(of, one.key)))) ? { ...now, quiet: true } : now;

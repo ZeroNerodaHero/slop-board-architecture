@@ -317,7 +317,7 @@ stage.answer = (path) => {
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
   if (/\/members\/\w+$/.test(path)) return says(200, (room.roster as { name: string }[]).find((one) => path.endsWith(`/${one.name}`)) ?? {})
   if (/\/members\/\w+\/messages$/.test(path)) return says(200, { lines: [], next: null })
-  return says(200, path.endsWith('/join-requests') ? [] : {})
+  return says(200, path.endsWith('/join-requests') || path === '/api/dms' ? [] : {})
 }
 const arrive = async (from: object | string) => {
   await openPage(from as string, PAGES)
@@ -1440,6 +1440,7 @@ for (const [what, opens, work, how, goes, others] of ABOUT_GONE) {
     assert.equal(waits.length, 1)
     await failsWith('broke')
     assert.deepEqual([inManage(), stage.shown], ['', []])
+    if (what === 'a revoked invite') assert.deepEqual([has('invite-revoke-first'), has('invite-revoke-second')], [false, true])
   })
 }
 
@@ -1501,6 +1502,158 @@ for (const [how, before, work, news] of MARKS)
     heard(news)
     await settle()
     assert.deepEqual([inManage(), stage.shown], ['not allowed', []])
+  })
+
+const FIVE: typeof MARKS = [...MARKS, ['his timeout is set', {}, () => pickIn('time bob out', '600'), { what: 'timeout', who: 'bob', get until() { return timedUntil } }]]
+const opensMark = async (before: object) => {
+  room = { ...room, holders: { red: ['bob'] } } as never
+  await withMembers()
+  if ('what' in before) {
+    room = { ...room, roster: (room.roster as unknown as { name: string }[]).map((one) => (one.name === 'bob' ? { ...one, timeout: timedUntil } : one)) as never }
+    heard({ ...before, until: timedUntil })
+  }
+  await settle()
+}
+const hasBob = () => store.get(roomAtom)!.roster!.some(({ name }) => name === 'bob')
+
+for (const [how, before, work, news] of FIVE) {
+  test(`settings: a press without an answer goes when ${how}, which it tried, and bob stays`, async () => {
+    await opensMark(before)
+    lost = [/^(POST|PUT|PATCH|DELETE) /, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]
+    await work()
+    await pass(30_000)
+    lost = null
+    assert.match(inManage(), /: no answer$/)
+    heard(news)
+    await settle()
+    assert.deepEqual([inManage(), stage.shown, hasBob()], ['', [], true])
+  })
+
+  test(`settings: a refusal that comes after ${how} by somebody else is not told`, async () => {
+    await opensMark(before)
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await work()
+    await settle()
+    heard(news)
+    await settle()
+    assert.equal(waits.length, 1)
+    await failsWith('broke')
+    assert.deepEqual([inManage(), stage.shown, hasBob()], ['', [], true])
+  })
+
+  test(`settings on a phone: the notice of a refused press closes when ${how} by somebody else, and bob stays`, async () => {
+    try {
+      await opensMark(before)
+      onPhoneNow(true)
+      await refusesNext(work, 'broke')
+      assert.equal(stage.shown.length, 1)
+      assert.match(stage.shown[0]!, /^group-manage-error: .+: broke$/)
+      heard(news)
+      await settle()
+      assert.deepEqual([stage.shown, hasBob()], [[], true])
+    } finally {
+      onPhoneNow(false)
+    }
+  })
+}
+
+test('settings on a phone: a refused answer that comes after its ask is gone is not told', async () => {
+  try {
+    await withAsks()
+    onPhoneNow(true)
+    slow = /^(POST|PUT|PATCH|DELETE) /
+    await press('request-deny-wren')
+    await settle()
+    asking = ['juno', 'pell']
+    heard({ what: 'join_handled', name: 'wren', approved: true })
+    await pass(2000)
+    assert.equal(waits.length, 1)
+    refused = /./
+    refusal = { error: 'server is down' }
+    waits.shift()!.go()
+    await pass(500)
+    assert.deepEqual([has('request-deny-wren'), stage.shown], [false, []])
+  } finally {
+    refused = null
+    refusal = { error: 'broke' }
+    onPhoneNow(false)
+  }
+})
+
+test('settings: a refused lift goes when the timeout runs out by itself, and a refused set after it stands alone', async () => {
+  timedUntil = Math.floor(Date.now() / 1000) + 10
+  await opensMark({ what: 'timeout', who: 'bob' })
+  await refusesNext(() => pressWith('aria-label', "lift bob's timeout"), 'broke')
+  assert.equal(inManage(), 'broke')
+  await pass(10_000)
+  assert.deepEqual([inManage(), stage.shown, has('timeout-lift-bob'), hasBob()], ['', [], false, true])
+  await refusesNext(() => pickIn('time bob out', '600'), 'not allowed')
+  assert.equal(inManage(), 'not allowed')
+})
+
+test('settings: a refused transfer goes when somebody else makes that member an owner', async () => {
+  await withMembers(false)
+  await refusesNext(async () => (await press('transfer-owner-cat'), yesTo('transfer-owner-cat-confirm')), 'broke')
+  assert.equal(inManage(), 'broke')
+  heard({ what: 'owner', who: 'cat', owner: true })
+  await settle()
+  assert.deepEqual([inManage(), stage.shown, has('transfer-owner-cat')], ['', [], false])
+})
+
+test('settings: a refused unban goes when somebody else unbans that name', async () => {
+  await inTab('bans')
+  slow = /^DELETE /
+  await press('bans-unban-cat')
+  await yesTo('unban-confirm')
+  await toTab('members')
+  await failsWith('broke')
+  assert.equal(inManage(), 'broke')
+  heard({ what: 'unbanned', who: 'pal1' })
+  await settle()
+  assert.equal(inManage(), 'broke')
+  heard({ what: 'unbanned', who: 'cat' })
+  await settle()
+  assert.deepEqual([inManage(), stage.shown], ['', []])
+})
+
+const timesOut = (): Response => {
+  throw new DOMException('The operation timed out.', 'TimeoutError')
+}
+const withoutCat = () => void (room = { ...room, roster: (room.roster as unknown as { name: string }[]).filter(({ name }) => name !== 'cat') as never })
+const noBans = () => says(200, { items: [], next_cursor: null, total: 0 })
+
+test('settings: a ban without an answer that the bans do not hold goes, with nothing told, when the member leaves', async () => {
+  await withMembers()
+  let isLook = false
+  lost = [{ test: (ask: string) => (isLook = /^GET .*\/bans/.test(ask)) || /^POST .*\/ban$/.test(ask) } as RegExp, () => (isLook ? noBans() : timesOut())]
+  await pressWith('aria-label', 'ban cat')
+  await pass(30_000)
+  lost = null
+  assert.equal(inManage(), 'not banned: no answer')
+  leaves('cat')()
+  await settle()
+  assert.deepEqual([inManage(), stage.shown], ['', []])
+})
+
+for (const holds of [true, false])
+  test(`settings: a ban without an answer goes when the connection comes back, the member is gone and the bans ${holds ? 'hold' : 'do not hold'} them`, async () => {
+    await withMembers()
+    lost = [/^(POST .*\/ban|GET .*)$/, timesOut]
+    await pressWith('aria-label', 'ban cat')
+    await pass(30_000)
+    assert.equal(inManage(), 'ban cat: no answer')
+    withoutCat()
+    lost = [/^GET .*\/bans/, timesOut]
+    link(false)
+    link(true)
+    await pass(30_000)
+    assert.deepEqual([inManage(), store.get(roomAtom)!.roster!.some(({ name }) => name === 'cat')], ['ban cat: no answer', false])
+    lost = holds ? null : [/^GET .*\/bans/, noBans]
+    link(false)
+    link(true)
+    await pass(3000)
+    lost = null
+    assert.deepEqual([inManage(), stage.shown], ['', []])
   })
 
 test('settings: the error of an owner who moves below the loaded part stays until a list shows he is gone', async () => {

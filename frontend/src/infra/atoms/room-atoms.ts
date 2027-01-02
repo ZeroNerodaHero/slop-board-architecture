@@ -77,6 +77,7 @@ export const roomOwedAtom = atom((get) => {
   return !!chat && get(chat.owedAtom).size > 0;
 });
 export const roomInDoubtAtom = atom(false);
+export const linkReturnsAtom = atom(0);
 export const memberNewsAtom = atom<MemberNews>(new Map());
 export const revokedInvitesAtom = atom<ReadonlySet<string>>(new Set<string>());
 export const channelRenamesAtom = atom<{ server: string; renames: ChannelRename[] } | null>(null);
@@ -1141,6 +1142,7 @@ onEvents((event) => {
   } else if (event.type === 'link' && event.phase === 'open') {
     if (store.get(roomAtom)) {
       store.set(roomInDoubtAtom, true);
+      store.set(linkReturnsAtom, store.get(linkReturnsAtom) + 1);
       askMissed();
     } else {
       linkReturned = true;
