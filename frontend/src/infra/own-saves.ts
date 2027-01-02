@@ -24,6 +24,7 @@ interface Saves {
   words?: string;
   everStored: Set<string | undefined>;
   arriving?: { value?: string; isShown?: () => boolean };
+  landed?: Out;
   out: Set<Out>;
   last: Map<number, Out>;
   mayLand: Map<number, Out>;
@@ -140,8 +141,11 @@ export function isOwnWord(at: string[], field: string, shown: string): boolean {
   return of !== undefined && [...(of.arriving ? [of.arriving] : []), ...of.out, ...of.mayLand.values()].some(({ value }) => value === shown);
 }
 
+export const isOwnShown = (at: string[], field: string, shown: string): boolean => saves.get(keysOf(at)(field))?.landed?.value === shown;
+
 export function shownAsStored(): void {
   for (const of of saves.values()) {
+    of.landed = [...of.mayLand.values()].findLast(isLanded) ?? (of.landed && isLanded(of.landed) ? of.landed : undefined);
     const { mayLand, words, arriving } = of;
     if (!arriving?.isShown?.()) of.arriving = undefined;
     const newer = [...mayLand.values()].filter(({ value, isShown }) => value !== words && isShown?.());

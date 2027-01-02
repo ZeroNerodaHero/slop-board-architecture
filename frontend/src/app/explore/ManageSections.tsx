@@ -82,7 +82,7 @@ import { MOBILE_QUERY } from '@/infra/mobile';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
-import { forgetDoubt, isOwnWord, mayStillCome, mayStillLand, ownPress, stillWaits, unlessCut, unlessOvertaken } from '@/infra/own-saves';
+import { forgetDoubt, isOwnShown, isOwnWord, mayStillCome, mayStillLand, ownPress, stillWaits, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
 import { type OpenForm } from '@/infra/refusal-told';
@@ -3259,7 +3259,7 @@ function withEnds(now: ChannelDraft, endOf: (field: ChannelField) => SavesEnd, r
   const named = onItsWay.name && !now.typed && cleanName(now.name) !== item.name;
   const ended = {
     ...next,
-    ...(named && (endOf('name') === 'not stored' ? { typed: true } : { name: item.name })),
+    ...(named && (endOf('name') === 'not stored' ? { typed: true, nameShown: undefined } : { name: item.name })),
     ...((seers || cooldown) && { picked: { ...now.picked, ...(seers && { seers: true as const }), ...(cooldown && { cooldown: true as const }) } })
   };
   if (!onItsWay.seers || endOf('seers') !== 'not stored') return ended;
@@ -3532,7 +3532,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isStored = draft.typed && draft.nameTouched && cleanName(draft.name) === draftItem.name;
     const name = isStored || keepsName || draft.onItsWay?.name ? draft.name : draftItem.name;
     if (name !== draft.name && inName.current === draft.opening && shownName === undefined) setHeldBox({ opening: draft.opening, name: draft.name });
-    const nameShown = isStored || (name === draftItem.name && inName.current !== draft.opening) ? undefined : (draft.nameShown ?? (draft.typed && !keepsName ? draft.name : draft.from));
+    const isOwnNews = keepsName && (renamedIn.current.has(draft.opening) || draft.onItsWay?.name === true) && isOwnShown(nameAt(room, draft), 'name', draftItem.name);
+    const nameShown = isStored || isOwnNews || (name === draftItem.name && inName.current !== draft.opening) ? undefined : (draft.nameShown ?? (keepsName ? draft.from : draft.name));
     const staysForOwn = savedByKeys.current.has(draft.opening) && (isOwnWord(nameAt(room, draft), 'name', draftItem.name) || ownNames.get(lineOf(draft))?.has(draftItem.name) === true);
     const isLineUp = savedByKeys.current.has(draft.opening) && standingRefusal(lineOf(draft)) !== undefined;
     const isSettled = !staysForOwn && !isLineUp && draft.ownName !== draftItem.name && untouchedChannel(draft) && !draft.staysOn && !draft.isBarred && !draft.isRefused && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening;
@@ -3591,7 +3592,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const item = now && channelOf(live.channels, now);
       if (!now?.onItsWay?.name || !item || now.typed || sameOpening(now, press) || lineOf(now) !== lineOf(press)) return now;
       const { name } = carriedFor(lineOf(now), item, live, now.opening).shown;
-      return { ...now, name: name ?? item.name, onItsWay: { ...now.onItsWay, name: name === undefined ? undefined : true } };
+      return { ...now, name: name ?? item.name, nameShown: undefined, onItsWay: { ...now.onItsWay, name: name === undefined ? undefined : true } };
     });
   }
 
@@ -3952,7 +3953,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
     if (cleanName(held.name) !== held.from) {
-      renamedIn.current.add(held.opening);
+      if (held.typed) renamedIn.current.add(held.opening);
       ownNames.set(lineOf(held), (ownNames.get(lineOf(held)) ?? new Set()).add(cleanName(held.name)));
     }
     if (seersOwed(held, room, draftItem) === 'send') {
@@ -5617,7 +5618,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (left.includes('name')) return;
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         const after = roomNow(room);
-        inOpen((now) => renewed(withPickOverAll({ ...now, from: clean, saved: true, staysOn: left.includes('seers'), isBarred: keepsBarred(), ...(left.length + turnedDown.length === 0 && { isRefused: undefined }), ...(now.name === open.name && { name: clean, ...(open.typed && !mayStillCome(nameAt(after, now), 'name', clean) && { typed: false }) }) }, after), after));
+        inOpen((now) => renewed(withPickOverAll({ ...now, from: clean, ...(open.typed && clean !== open.from && { nameShown: undefined }), saved: true, staysOn: left.includes('seers'), isBarred: keepsBarred(), ...(left.length + turnedDown.length === 0 && { isRefused: undefined }), ...(now.name === open.name && { name: clean, ...(open.typed && !mayStillCome(nameAt(after, now), 'name', clean) && { typed: false }) }) }, after), after));
     } catch (err) {
       if (isStored && left.length === 0 && (answered as ChannelField) === 'name' && refusedForSure(err)) inOpen((now) => ({ ...now, saved: true }));
       isPartFailed = (answered as ChannelField) !== 'seers' && !leftUnwritten(err);
