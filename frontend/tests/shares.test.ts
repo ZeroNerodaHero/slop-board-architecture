@@ -23,6 +23,10 @@ for (const file of written) {
     for (const one of shares) assert.equal(read(one), `import './${file}'\n`, one)
   })
 
+  test(`${name}.test.ts is not there beside ${file}`, () => {
+    assert.ok(!files.includes(`${name}.test.ts`), `${name}.test.ts runs the cases a second time: move its new cases into ${file}, then delete ${name}.test.ts`)
+  })
+
   test(`${file} takes test from shares.ts`, () => {
     assert.match(read(file), /^import \{ test \} from '\.\/shares\.ts'$/m)
     assert.doesNotMatch(read(file), /^import [^\n]*\btest\b[^\n]* from 'node:test'$/m)
