@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { keepFingers } from '../src/shared-components/about/two-fingers.ts';
 import { AFTER_DRAG, STRAY_TAP, tapOpens } from '../src/shared-components/about/gesture.ts';
 import {
   type AboutBlock,
@@ -30,8 +31,10 @@ import {
   editRows,
   rowWithin,
   solidRows,
+  spanned,
   SPARE_ROWS,
   firstEmpty,
+  freeAreas,
   fits,
   fitsIn,
   occupancy,
@@ -988,6 +991,96 @@ test('block settings live in the modal with duplicate and no layout', () => {
   assert.match(aboutSrc('AboutEditor.tsx'), /\{blockNodes\}\s*\{actions\}/);
   assert.doesNotMatch(aboutSrc('EditorCell.tsx'), /about-grip|RiDraggable/);
   assert.match(aboutSrc('BlockModal.tsx'), /<BlockSettings/);
+});
+
+test('the free areas cover every empty cell once and no block', () => {
+  const blocks = [blankBlock('text', { id: 'a', col: 1, row: 1, w: 8, h: 3 }), blankBlock('text', { id: 'b', col: 6, row: 5, w: 4, h: 2 }), blankBlock('text', { id: 'c', col: 16, row: 4, w: 1, h: 9 })];
+  const occ = occupancy(blocks, 16);
+  const seen = new Map<string, number>();
+  for (const r of freeAreas(occ, 20)) for (let row = r.row; row < r.row + r.h; row += 1) for (let col = r.col; col < r.col + r.w; col += 1) seen.set(`${col}:${row}`, (seen.get(`${col}:${row}`) ?? 0) + 1);
+  for (let row = 1; row <= 20; row += 1) for (let col = 1; col <= 16; col += 1) assert.equal(seen.get(`${col}:${row}`) ?? 0, occupant(occ, col, row) === null ? 1 : 0, `${col}:${row}`);
+  assert.equal(seen.size, 20 * 16 - 24 - 8 - 9);
+  assert.deepEqual(freeAreas(occupancy([], 16), 20), [{ col: 1, row: 1, w: 16, h: 20 }]);
+});
+
+test('a drawn area keeps the cell it began at, in every direction and past the largest height', () => {
+  const from = { col: 5, row: 50 };
+  assert.deepEqual(spanned(from, { col: 8, row: 52 }, 32), { col: 5, row: 50, w: 4, h: 3 });
+  assert.deepEqual(spanned(from, { col: 2, row: 49 }, 32), { col: 2, row: 49, w: 4, h: 2 });
+  assert.deepEqual(spanned(from, from, 32), { col: 5, row: 50, w: 1, h: 1 });
+  assert.deepEqual(spanned(from, { col: 5, row: 2 }, 32), { col: 5, row: 19, w: 1, h: 32 });
+  assert.deepEqual(spanned(from, { col: 5, row: 99 }, 32), { col: 5, row: 50, w: 1, h: 32 });
+});
+
+const fingersOn = (wide: number) => {
+  const lands = new Set<(e: unknown) => void>();
+  Object.assign(globalThis, { window: { innerWidth: wide, addEventListener: (_: string, fn: (e: unknown) => void) => lands.add(fn), removeEventListener: (_: string, fn: (e: unknown) => void) => lands.delete(fn) } });
+  const heard = new Map<string, (e: unknown) => void>();
+  const moved: number[][] = [];
+  const press = { ends: false, zoomed: false, top: 0 };
+  const el = { addEventListener: (type: string, fn: (e: unknown) => void) => heard.set(type, fn), removeEventListener: (type: string) => heard.delete(type) };
+  const off = keepFingers(el as unknown as HTMLElement, { scroll: (dx, dy) => (moved.push([dx, dy]), (press.top += dy)), top: () => press.top, zoomed: () => press.zoomed, endsPress: () => press.ends });
+  let timeStamp = 0;
+  const tell = (type: string, spots: number[][], cancelable = true) => {
+    let stopped = false;
+    timeStamp += 16;
+    const e = { touches: spots.map(([clientX, clientY]) => ({ clientX, clientY })), cancelable, timeStamp, preventDefault: () => (stopped = true) };
+    if (type === 'touchstart') for (const fn of lands) fn(e);
+    heard.get(type)?.(e);
+    return stopped;
+  };
+  return { tell, moved, press, off, heard, lands };
+};
+
+test('one finger on the dots never scrolls, and the edge of the screen keeps it for the page', () => {
+  const { tell, moved, press, off, heard, lands } = fingersOn(390);
+  assert.equal(tell('touchstart', [[100, 100]]), false);
+  assert.equal(tell('touchmove', [[101, 100]]), true);
+  assert.equal(tell('touchend', []), false);
+  press.ends = true;
+  assert.equal(tell('touchend', []), true);
+  assert.equal(tell('touchstart', [[6, 100]]), true);
+  assert.equal(tell('touchstart', [[385, 100]]), true);
+  assert.deepEqual(moved, []);
+  off();
+  assert.equal(heard.size + lands.size, 0);
+});
+
+test('two fingers scroll by hand only where the browser does not', () => {
+  const pair = (y: number, wide = 60) => [[100, y], [100 + wide, y]];
+  const safari = fingersOn(390);
+  safari.tell('touchstart', pair(300));
+  assert.deepEqual([300, 285, 270, 250].map((y) => safari.tell('touchmove', pair(y))), [false, false, true, true]);
+  assert.deepEqual(safari.moved, [[0, 30], [0, 20]]);
+  const chrome = fingersOn(390);
+  chrome.tell('touchstart', pair(300));
+  [300, 285].forEach((y) => chrome.tell('touchmove', pair(y)));
+  [270, 250].forEach((y) => assert.equal(chrome.tell('touchmove', pair(y), false), false));
+  assert.deepEqual(chrome.moved, []);
+  const dropped = fingersOn(390);
+  dropped.tell('touchstart', [[100, 300]]);
+  dropped.tell('touchmove', [[100, 320]]);
+  [320, 335, 350].forEach((y) => dropped.tell('touchmove', pair(y), false));
+  assert.deepEqual(dropped.moved, [[0, -15], [0, -15]]);
+  const zoomed = fingersOn(390);
+  zoomed.press.zoomed = true;
+  zoomed.tell('touchstart', pair(300));
+  assert.equal(zoomed.tell('touchmove', pair(285)), true);
+  zoomed.tell('touchmove', pair(270), false);
+  assert.deepEqual(zoomed.moved, [[0, 15], [0, 15]]);
+  const aside = fingersOn(390);
+  aside.press.zoomed = true;
+  aside.tell('touchstart', pair(300));
+  assert.equal(aside.tell('touchmove', pair(303)), false);
+  for (const y of [309, 318, 330]) aside.tell('touchmove', [[120, y], [180, y]], false);
+  assert.deepEqual(aside.moved, [[0, -9], [0, -9], [0, -12]]);
+  aside.press.top += 40;
+  aside.tell('touchmove', [[120, 350], [180, 350]], false);
+  assert.equal(aside.moved.length, 3);
+  const pinch = fingersOn(390);
+  pinch.tell('touchstart', pair(300));
+  for (const wide of [60, 90, 130, 180]) assert.equal(pinch.tell('touchmove', pair(300, wide)), false);
+  assert.deepEqual(pinch.moved, []);
 });
 
 test('a tap opens the block modal unless a drag or stray tap just ended', () => {

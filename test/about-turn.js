@@ -81,10 +81,20 @@ async function open(browser, engine, { desktop = false, sideways = false, narrow
   const at = { page, api, context, desktop, errors: [], turned: false };
   page.on('pageerror', (e) => e.message.includes('access control checks') || at.errors.push(e.message));
   at.hit = (sel) => (desktop ? page.locator(sel).click() : page.locator(sel).tap());
+  const hold = async (x, y) => {
+    const tell = (type) =>
+      page.evaluate(([name, clientX, clientY]) => {
+        const el = (window.finger = name === 'pointerdown' ? document.elementFromPoint(clientX, clientY) : window.finger);
+        el.dispatchEvent(new PointerEvent(name, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX, clientY, bubbles: true, cancelable: true }));
+      }, [type, x, y]);
+    await tell('pointerdown');
+    await wait(600);
+    await tell('pointerup');
+  };
   at.empty = async () => {
     const r = await page.locator('#about-canvas').boundingBox();
     const [x, y] = [r.x + r.width * 0.8, r.y + r.width * 0.1];
-    await (desktop ? page.mouse.click(x, y) : page.touchscreen.tap(x, y));
+    await (desktop ? page.mouse.click(x, y) : hold(x, y));
   };
   at.outside = () => (desktop ? page.mouse.click(5, 5) : page.touchscreen.tap(5, 5));
   at.turn = async () => {
