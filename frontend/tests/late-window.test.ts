@@ -5827,9 +5827,11 @@ for (const by of ['the keys', 'the button']) {
     test(`a role she never touched goes dark when another owner opened the channel before the break, and her save sends nothing: ${what}, saved by ${by}`, async () => {
       await openedBefore(undefined, !told)
       if (after) await elsewhere(after)
-      assert.deepEqual([allLit(), inWindow()], [shown, lostBefore])
-      await savesNothing()
+      const isOver = by === 'the button' && !told
+      assert.deepEqual([allLit(), inWindow()], [isOver ? false : shown, told])
+      if (!isOver) await savesNothing()
       assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [by === 'the keys' ? shown : false, here(told), false])
+      if (isOver) assert.deepEqual(await closesTold(), [[], []])
     })
 
   for (const [when, meanwhile, after] of [
@@ -6833,6 +6835,7 @@ for (const by of ['the keys', 'the button']) {
     await press('channel-role-green')
     numbered(8)
     await elsewhere({ roles: [] })
+    assert.deepEqual([has('channel-name'), inWindow()], [true, ''])
     puts.length = 0
     await savesBeside('alone')
     assert.deepEqual([rolePuts(), inWindow()], [[], ''])
@@ -6895,6 +6898,7 @@ for (const by of ['the keys', 'the button']) {
       test(`the line of a lost save ${ends ? 'goes' : 'stays'} when every request of hers carried its number and another owner changes who sees the channel ${what}, after a save ${how === 'alone' ? 'of nothing' : 'of a name'}, saved by ${by}`, async () => {
         await allCarried()
         await moss()
+        assert.deepEqual([has('channel-name'), inWindow()], [true, ends ? '' : lostBefore])
         puts.length = 0
         await savesBeside(how)
         assert.deepEqual([rolePuts(), inWindow()], [[], ends ? '' : here(lostBefore)])
@@ -7453,7 +7457,7 @@ for (const by of ['the keys', 'the button']) {
       assert.equal(inWindow(), lostBefore)
       numbered(9)
       await elsewhere({ roles: ['blue'] })
-      const closes = by === 'the button' && form === 'the same form'
+      const closes = by === 'the button' && !shown[0]
       assert.deepEqual([has('channel-name'), inWindow()], [!closes, ''])
       if (!closes) assert.deepEqual([lit(...ids), keys.save!.dirty], [word(), sends.length > 0])
       puts.length = 0
@@ -18756,7 +18760,11 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
           await deletes('blue')
           await pass(500)
           assert.equal(inWindow(), red === 'is on the channel' ? '' : LINE)
-          if (red === 'is on the channel') return assert.deepEqual([lit('role-red', 'role-green'), stage.shown], [[true, false], []])
+          if (red === 'is on the channel') {
+            assert.equal(has('channel-name'), by === 'the keys')
+            if (!has('channel-name')) await press('channel-open-one')
+            return assert.deepEqual([lit('role-red', 'role-green'), inWindow(), stage.shown], [[true, false], '', []])
+          }
           assert.deepEqual(lit('role-red', 'role-green'), [false, false])
           if (red.endsWith('lands then')) await elsewhere({ roles: ['red'] })
           if (red.endsWith('deleted then')) await deletes('red')
@@ -18768,6 +18776,58 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
           await pass(500)
           assert.deepEqual([inWindow(), stage.shown], ['', []])
         })
+
+  for (const isTyping of [false, true])
+    test(`settings: everyone is lit when a green without an answer is deleted in a channel open to everyone, and the form ${isTyping ? 'stays open with the caret in the name' : 'closes with its line'}, saved by the button`, async (t) => {
+      const was = { HTMLElement: globalThis.HTMLElement, HTMLInputElement: globalThis.HTMLInputElement }
+      const { activeElement } = document
+      t.after(() => {
+        Object.assign(globalThis, was)
+        Object.assign(document, { activeElement })
+      })
+      withThree({})
+      await openOne()
+      await press('channel-role-green')
+      noAnswer()
+      await submit('channel-name')
+      await pass(12_000)
+      lost = null
+      const ids = ['seers-everyone', 'role-red', 'role-blue']
+      assert.deepEqual([lit(...ids, 'role-green'), inWindow()], [[false, false, false, true], LINE])
+      if (isTyping) {
+        class AnyNode {
+          static [Symbol.hasInstance](node: Node) {
+            return !!node?.nodeName
+          }
+        }
+        Object.assign(globalThis, { HTMLElement: AnyNode, HTMLInputElement: AnyNode })
+        Object.assign(document, { activeElement: Object.assign(find('channel-name')!, { id: 'channel-name', selectionStart: 2, selectionEnd: 2 }) })
+      }
+      await deletes('green')
+      await pass(500)
+      assert.deepEqual([has('channel-name'), inWindow()], [isTyping, ''])
+      if (!isTyping) await press('channel-open-one')
+      assert.deepEqual([lit(...ids), keys.save!.dirty, stage.shown], [[true, false, false], false, []])
+    })
+
+  test('settings on a phone: the notice of a green without an answer goes when green is deleted and the form closes, saved by the button', async () => {
+    try {
+      withThree({})
+      await openOne()
+      onPhoneNow(true)
+      await press('channel-role-green')
+      noAnswer()
+      await submit('channel-name')
+      await pass(12_000)
+      lost = null
+      assert.deepEqual([has('channel-name'), stage.shown], [true, ['group-manage-error: not saved: no answer here']])
+      await deletes('green')
+      await pass(500)
+      assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+    } finally {
+      onPhoneNow(false)
+    }
+  })
 }
 
 for (const [part, why, line] of [

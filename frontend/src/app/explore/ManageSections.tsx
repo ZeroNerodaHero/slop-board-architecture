@@ -1939,7 +1939,7 @@ function cooldownOwed(open: ChannelDraft, item: Channel): boolean {
 
 type SeersSight = { seen?: number; kept: string[]; hidden: boolean; known: string[]; isPast?: boolean };
 type SentList = { roles: string[]; change?: SeersChange };
-type LostList = { n: number; line: string; late: boolean; why: unknown; list: SentList; sight?: SeersSight; wasHeard?: boolean };
+type LostList = { n: number; line: string; late: boolean; why: unknown; list: SentList; sight?: SeersSight; givesBack: boolean; wasHeard?: boolean };
 
 const addsGone = ({ list }: LostList, live: GroupRoom): boolean => (list.change?.add ?? list.roles).some((id) => !live.roles.some((role) => role.id === id));
 
@@ -2918,7 +2918,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const lineAsks = useRef<{ opening: number; of: Titles } | null>(null);
   const leftAsks = useRef(new Map<string, { form: ChannelDraft; word: string; of: Titles }>());
   const heldOpen = useRef(new Set<number>());
-  const leftDoubts = useRef(new Map<string, { isOut: () => boolean; why: string; of: Titles; closes: (() => void) | null }>());
+  const leftDoubts = useRef(new Map<string, { isOut: () => boolean; why: string; of: Titles; closes: () => void }>());
   const [read] = useState(() => new Set<number>());
   const [closed] = useState(() => new Set<number>());
   const listsOut = useRef(new Map<number, number>());
@@ -3267,7 +3267,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (isOut()) continue;
       leftDoubts.current.delete(key);
       tell({ ...QUESTION, whys: [why], of, over: true });
-      closes?.();
+      closes();
     }
   });
 
@@ -3385,8 +3385,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (left) leftAsks.current.set(key, { form: held, word: seersWord(keptIds(roomNow(room), left), left.hidden), of });
       else leftAsks.current.delete(key);
       const doubt = next?.whats.includes(SEERS_PART) ? doubtOf(held) : undefined;
-      if (doubt !== undefined && next?.whys.includes(messageOf(doubt))) leftDoubts.current.set(key, { isOut: () => isOlderOut(wantedOf.current.get(held.opening) ?? held) && !hasWholeLanded(held), why: messageOf(doubt), of, closes: stay ? null : () => closeUnlessNews(held) });
-      else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(whyLost(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held) && !hasWholeLanded(held), why: messageOf(whyLost(key)), of, closes: stay ? null : () => closeUnlessNews(held) });
+      if (doubt !== undefined && next?.whys.includes(messageOf(doubt))) leftDoubts.current.set(key, { isOut: () => isOlderOut(wantedOf.current.get(held.opening) ?? held) && !hasEnded(held), why: messageOf(doubt), of, closes: () => closeUnlessNews(held, of, stay) });
+      else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(whyLost(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held) && !hasEnded(held), why: messageOf(whyLost(key)), of, closes: () => closeUnlessNews(held, of, stay) });
       else leftDoubts.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
@@ -3450,7 +3450,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function noteLost(press: ChannelDraft, err: unknown, { late, pressed: { n } }: SaveTurn, list: SentList, ...openings: number[]) {
     if (leftUnwritten(err)) return endLost(lineOf(press), n);
     if (refusedForSure(err)) return;
-    for (const opening of new Set([press.opening, ...openings])) lostLists.set(opening, [...(lostLists.get(opening) ?? []), { n, line: lineOf(press), late, why: err, list, sight: press.sight }]);
+    const givesBack = list.change?.add.some((id) => !press.pressedRoles?.includes(id) && !press.sight?.kept.includes(id)) ?? false;
+    for (const opening of new Set([press.opening, ...openings])) lostLists.set(opening, [...(lostLists.get(opening) ?? []), { n, line: lineOf(press), late, why: err, list, sight: press.sight, givesBack }]);
   }
 
   function hasWholeLanded(press: ChannelDraft): boolean {
@@ -3458,11 +3459,20 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const now = channelOf(live.channels, press);
     const lists = [...lostLists.values()].flat().filter((one) => one.line === lineOf(press));
     if (!now) return false;
-    const isLate = ({ list }: LostList): boolean => !list.change && list.roles.length > 0;
+    const isLate = ({ list, givesBack }: LostList): boolean => givesBack || (!list.change && list.roles.length > 0);
     const landed = lists.filter((one) => one.list.roles.length > 0 && isShownBy(one.list, live, now) && seersWord(keptIds(live, now)) === seersWord(one.list.roles) && seersWord(one.sight?.kept ?? []) !== seersWord(one.list.roles));
     const last = Math.max(...landed.map(({ n }) => n));
     return landed.length > 0 && lists.some(isLate) && !lists.some((one) => one.n > last && one.list.roles.length > 0 && mayLand(one, live, now));
   }
+
+  function isAllOvertaken(press: ChannelDraft): boolean {
+    const live = roomNow(room);
+    const now = channelOf(live.channels, press);
+    const lists = [...lostLists.values()].flat().filter((one) => one.line === lineOf(press));
+    return now !== undefined && lists.length > 0 && lists.every((one) => isOvertaken(one, live, now));
+  }
+
+  const hasEnded = (press: ChannelDraft): boolean => hasWholeLanded(press) || isAllOvertaken(press);
 
   function isRefusedWhole(press: ChannelDraft): boolean {
     const live = roomNow(room);
@@ -3551,14 +3561,19 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     return item !== undefined && ((!isSpent(form, now) && ((form.stillAdds?.length ?? 0) > 0 || isNotHeld(form.tried.seers, overOf(form), now, item))) || givesRoleAgain(form, now, item) || mayStillChange(form, now, item));
   }
 
-  function closeUnlessNews(held: ChannelDraft) {
-    const form = openNow.current;
+  function closeUnlessNews(held: ChannelDraft, of: Titles, stay: boolean) {
     const now = roomNow(room);
+    const open = openNow.current;
+    const form = open && withoutGone(open, now);
     const item = channelOf(now.channels, held);
-    if (!form || !sameOpening(form, held) || !item || (caretNow()?.start ?? null) !== null) return;
+    const isHere = form !== null && (hasWholeLanded(held) ? lineOf(form) === lineOf(held) : sameOpening(form, held));
+    if (!form || !isHere || !item) return;
     const kept = keptIds(now, item);
     const isHers = nameOwed(form, now, item) || cooldownOwed(form, item) || seersPicked(form) !== seersWord(kept, item.hidden) || isWaiting(form, now);
-    if (!isHers) closeForm(form, () => null);
+    if (isHers) return;
+    if (stay || (caretNow()?.start ?? null) !== null) return form === open ? undefined : setDraft({ ...form, staysOn: true });
+    tell({ whats: [], whys: [], alone: false, of, over: true });
+    closeForm(form, () => null);
   }
 
   function dropOlderDoubts(stored: ChannelDraft) {
