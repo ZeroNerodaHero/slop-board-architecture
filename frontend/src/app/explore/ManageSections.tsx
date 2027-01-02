@@ -2683,28 +2683,30 @@ function withHeardAdds(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
   };
 }
 
-function isSwapped({ roles, was }: ChannelDraft, kept: string[], room: GroupRoom): boolean {
+function isPickedBesideTheirs({ roles, was, onPage }: ChannelDraft, kept: string[], room: GroupRoom): boolean {
   const isLeft = (id: string) => !kept.includes(id) && room.roles.some((role) => role.id === id);
-  const isPicked = roles.some((id) => !was.roles.includes(id) && !kept.includes(id));
-  return isPicked && was.roles.some(isLeft) && kept.some((id) => !was.roles.includes(id) && !roles.includes(id));
+  const isOwnOff = was.roles.some((id) => !roles.includes(id));
+  if (kept.length === 0 && (isOwnOff || onPage)) return false;
+  return roles.some((id) => !was.roles.includes(id)) && (was.roles.some(isLeft) || kept.some((id) => !was.roles.includes(id)));
 }
 
 function besideTheirs(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { roles, was } = draft;
   const isUntaken = draft.touched?.length === 0 && was.hidden;
-  const isBefore = draft.isSent || draft.cleared || draft.onItsWay?.seers || draft.onItsWay?.isPast || draft.instead || draft.lent || (draft.touched && !isUntaken) || draft.stillAdds?.length || draft.tried.seers.length > 0;
+  const isBefore = (draft.isSent && !(draft.saved && draft.beside === undefined)) || draft.cleared || draft.onItsWay?.seers || draft.onItsWay?.isPast || draft.instead || draft.lent || (draft.touched && !isUntaken) || draft.stillAdds?.length || draft.tried.seers.length > 0;
   const isShut = draft.emptied || draft.forAll || item.hidden;
   const above = room.roles.filter((role) => !reaches(room, role.perms)).map((role) => role.id);
   const wasOpen = draft.beside !== undefined || was.roles.every((id) => above.includes(id));
   if (draft.picked?.seers !== true || isDone(draft, 'seers') || isBefore || isShut || isResting(draft) || roles.length === 0) return draft;
   const kept = keptIds(room, item);
-  if (!wasOpen && !isSwapped(draft, kept, room)) return draft;
+  if (!wasOpen && !isPickedBesideTheirs(draft, kept, room)) return draft;
   const beside = draft.beside ?? (wasOpen ? [] : was.roles);
   if (seersWord(kept) === seersWord(beside)) return draft;
   const own = roles.filter((id) => !was.roles.includes(id));
   const taken = beside.filter((id) => !roles.includes(id));
   const theirs = kept.filter((id) => !own.includes(id));
-  return { ...draft, roles: [...own, ...theirs.filter((id) => !taken.includes(id))], opened: false, beside: kept, was: { ...was, roles: theirs } };
+  const next = { ...draft, roles: [...own, ...theirs.filter((id) => !taken.includes(id))], opened: false, beside: kept, was: { ...was, roles: theirs } };
+  return !wasOpen && seersWord(next.roles) === seersWord(kept) ? { ...settledOn(next, item), beside: undefined } : next;
 }
 
 function followed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
@@ -2714,10 +2716,11 @@ function followed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
   return item ? hiddenSince(renewed(nothingLeft(backOnPage(keptOverOwn(everyoneHeard(theirsOverLost(draft, room, item), room, item), room, item), room, item), room, item), room), room, item) : draft;
 }
 
-function besideHers({ beside }: ChannelDraft, press: ChannelDraft): ChannelDraft {
+function besideHers(now: ChannelDraft, press: ChannelDraft): ChannelDraft {
+  const { beside } = now;
   const { roles, was, picked } = press;
   if (!beside || picked?.seers !== true || roles.length === 0) return press;
-  return { ...press, roles: [...new Set([...beside.filter((id) => !was.roles.includes(id)), ...roles.filter((id) => !was.roles.includes(id) || beside.includes(id))])] };
+  return { ...press, cooldown: picked.cooldown || now.picked?.cooldown ? press.cooldown : now.cooldown, roles: [...new Set([...beside.filter((id) => !was.roles.includes(id)), ...roles.filter((id) => !was.roles.includes(id) || beside.includes(id))])] };
 }
 
 function isSettled(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): boolean {
