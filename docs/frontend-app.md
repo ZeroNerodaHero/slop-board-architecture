@@ -201,6 +201,15 @@ after enter on the × the next notice has the focus on its ok, and a second ente
 × of a window, and of a question with yes and no, is heard at once. A click in another place, another key in between,
 and any press after half a second are heard.
 
+Save and cancel of the channel, role and owner role forms in group settings close the form, and a row or an add
+button slides under the pointer. So the rest of that run of clicks reaches nothing, wherever it lands (`spendPress` in
+`infra/double-press.ts`, called by those buttons). With a mouse the browser says which click it is: every click with a
+`detail` over 1 is held, so the person's own double-click time counts, and a single click is heard at once, in the same
+place too. A tap has a `detail` of 1 each time in Chromium and in WebKit, so there the half second and the 48 px of the
+sheets decide. No click, no focus change, no reason opens. It holds also when the form stays open. A key and typed words
+end it, and a press made by a key starts none. A save that itself comes with a `detail` of 2 is sent: Safari tells two
+quick taps as one such click. Opening a form holds nothing.
+
 A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
 entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag
 with the sheets, so a sheet that closes with the press, or a second press, never adds a step. When the shown
