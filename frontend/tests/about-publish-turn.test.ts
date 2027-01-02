@@ -50,7 +50,7 @@ await import('./alias.ts');
 type Button = { onPointerDownCapture?: () => void; onKeyDownCapture?: (e: { key: string; repeat: boolean; preventDefault: () => void }) => void; disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
 type Confirm = { onYes: () => void | Promise<void>; onNo: () => void; error: string };
 type Modal = { id: string; onPatch: (part: { md: string }) => void; onDuplicate: () => void };
-const seen = { saw: [] as string[], more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
+const seen = { saw: [] as string[], home: null as ((path: string) => void) | null, more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
 const nothing = () => undefined;
 const made: Record<string, unknown>[] = [];
 let room = 0;
@@ -179,10 +179,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 
 const { Provider } = await import('jotai');
-const { createElement } = await import('react');
+const { createElement, useEffect } = await import('react');
 const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
-const { MemoryRouter, Route, Routes } = await import('react-router-dom');
+const { MemoryRouter, Route, Routes, useNavigate } = await import('react-router-dom');
 const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { forgetFollowing } = await import('../src/infra/atoms/follow-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
@@ -219,10 +219,27 @@ const edit = async () => {
   seen.edit();
   await becomes(false);
 };
+const Home = () => {
+  const navigate = useNavigate();
+  useEffect(() => {
+    seen.home = navigate;
+    return () => {
+      seen.home = null;
+    };
+  }, [navigate]);
+  return null;
+};
+const leaves = () => until(() => seen.home !== null, 'the page before is there');
+const comesBack = async () => {
+  await leaves();
+  Object.assign(seen, { page: '', saw: [] });
+  flushSync(() => seen.home!('/profile/ann'));
+};
 const profile = () => {
   const root = createRoot(nodeOf('div') as unknown as Element);
   const route = createElement(Route, { path: '/profile/:name', element: createElement(ProfilePage) });
-  flushSync(() => root.render(createElement(Provider, { store }, createElement(MemoryRouter, { initialEntries: ['/profile/ann'] }, createElement(Routes, null, route)))));
+  const home = createElement(Route, { path: '/', element: createElement(Home) });
+  flushSync(() => root.render(createElement(Provider, { store }, createElement(MemoryRouter, { initialEntries: ['/profile/ann'] }, createElement(Routes, null, route, home)))));
   cleanups.push(() => flushSync(() => root.unmount()));
 };
 const opening = async (phone: boolean) => {
@@ -255,7 +272,7 @@ beforeEach(() => {
   made.length = 0;
   room = 0;
   asked.length = 0;
-  Object.assign(seen, { page: '', notice: '', pending: false, button: null, confirm: null, modal: null, modals: 0 });
+  Object.assign(seen, { page: '', notice: '', pending: false, button: null, home: null, confirm: null, modal: null, modals: 0 });
   store.set(meAtom, 'ann');
   store.set(myIdAtom, 'id-ann');
 });
@@ -284,6 +301,7 @@ for (const phone of [true, false]) {
     await opened();
     live = doc('elsewhere');
     press();
+    if (phone) await comesBack();
     await until(() => seen.page === 'elsewhere', 'the own profile shows the published page after done, it kept the old one');
     assert.equal(publishes.length, 0);
   });
@@ -299,6 +317,11 @@ for (const phone of [true, false]) {
     assert.equal(desk.changed, false);
     seen.saw = [];
     press();
+    if (phone) {
+      await leaves();
+      assert.deepEqual(seen.saw, [], 'the own profile shows on the way');
+      await comesBack();
+    }
     await until(() => seen.saw.length > 0, 'the page shows');
     await settle();
     assert.deepEqual([...new Set(seen.saw)], ['elsewhere'], 'the old page flashes after done');
@@ -341,6 +364,7 @@ for (const phone of [true, false]) {
       press();
       await until(() => publishes.length === 1, 'a press on publish goes out');
       await answer(true);
+      if (phone) await comesBack();
       await shows('new');
     });
   }
@@ -363,6 +387,12 @@ for (const phone of [true, false]) {
     await opened();
     seen.saw = [];
     press();
+    if (phone) {
+      await leaves();
+      await settle();
+      assert.deepEqual(seen.saw, []);
+      await comesBack();
+    }
     await until(() => seen.saw.length > 0, 'the page shows');
     const drawn = seen.saw.length;
     await settle();
@@ -378,6 +408,7 @@ for (const [way, phone] of [
     await publishing(phone);
     await turn();
     await answer(true);
+    if (phone) await comesBack();
     await shows('new');
     await turn();
     assert.equal(seen.page, 'new');
@@ -403,6 +434,7 @@ for (const [way, phone] of [
     press();
     await until(() => publishes.length === 1, 'publish goes out again');
     await answer(true);
+    if (!phone) await comesBack();
     await shows('new');
   });
 
@@ -410,6 +442,7 @@ for (const [way, phone] of [
     await publishing(phone);
     await turn();
     await answer(true);
+    if (phone) await comesBack();
     await shows('new');
     await edit();
     press();
@@ -441,6 +474,7 @@ for (const [way, phone] of [
       press();
       await until(() => publishes.length === 1, 'the next press goes out');
       await answer(true);
+      if (phone !== turned) await comesBack();
       await shows('new,more');
       assert.deepEqual([idsOf(live), seen.pending], ['new,more', false]);
     });

@@ -10,6 +10,8 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton'
 
 const ProfileTab = lazyPart(() => import('@/app/profile/ProfilePage').then((m) => ({ default: m.ProfileTab })))
 
+export const bringProfileTab = (): Promise<unknown> => ProfileTab.load()
+
 function ProfileBones() {
   return (
     <Skeleton label="loading profile">

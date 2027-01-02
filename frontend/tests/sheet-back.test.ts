@@ -676,3 +676,41 @@ test('a window that goes after a back counted it in, and never held its place, t
   await on.settle();
   assert.deepEqual([closed, on.where()], [['top', 'account'], 1]);
 });
+
+test('a step out of a page goes past the sheet that is open on it', async () => {
+  const on = tab([page('home'), page('thread'), page('profile')]);
+  const { holdBack, stepOut } = await boot(on);
+  let shut = 0;
+  const letGo = holdBack({ dismiss: () => void shut++ });
+  await on.settle();
+  assert.equal(on.where(), 3);
+  stepOut(1);
+  await on.settle();
+  assert.equal(on.where(), 1);
+  letGo();
+  await on.settle();
+  assert.equal(on.where(), 1);
+  assert.equal(shut, 1);
+});
+
+test('a step out waits for a sheet that is just closing and counts it once', async () => {
+  const on = tab([page('home'), page('thread'), page('profile')]);
+  const { holdBack, stepOut } = await boot(on);
+  const letGo = holdBack({ dismiss: () => undefined });
+  await on.settle();
+  letGo();
+  stepOut(1);
+  await on.settle();
+  await on.settle();
+  assert.equal(on.where(), 1);
+});
+
+test('a step out onto a page opened from a sheet lands under that sheet', async () => {
+  const on = tab([page('people'), page('thread'), sheet('thread'), page('profile')]);
+  const { stepOut } = await boot(on);
+  await on.settle();
+  stepOut(1);
+  await on.settle();
+  await on.settle();
+  assert.equal(on.where(), 1);
+});

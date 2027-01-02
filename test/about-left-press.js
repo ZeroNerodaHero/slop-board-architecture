@@ -244,6 +244,7 @@ const savedElsewhere = (how, next) => async (at) => {
   answer();
   if (how === 'late' && !typed) {
     await tab.locator('#about-editor').waitFor({ state: 'detached' });
+    if (at.phone) await back(at);
     read();
     await wait(1500);
     isSafe('after the publish');
@@ -297,6 +298,7 @@ runAll({
     await at.press('#about-done');
     await until(() => wordsOf(at.api.live).includes('mine'), 'the words are published');
     await at.tab.locator('#about-editor').waitFor({ state: 'detached' });
+    if (at.phone) await back(at);
     await wait(700);
     expect(!(await dot(at)), 'the dot stays after the publish');
     await at.reload();
@@ -464,6 +466,7 @@ runAll({
     await at.shot(at.tab, 'out');
     answer();
     await at.tab.locator('#about-editor').waitFor({ state: 'detached' });
+    if (at.phone) await back(at);
     await until(async () => (await profile(at)).includes('old words'), 'the profile shows the published text');
     expect(at.api.sent === 1, 'it was sent again');
   },
@@ -480,6 +483,7 @@ runAll({
     await at.press('#about-done');
     await until(() => wordsOf(at.api.live) === 'old words|second', 'the next press publishes');
     await at.tab.locator('#about-editor').waitFor({ state: 'detached' });
+    if (at.phone) await back(at);
     await saysNothing(at, 'after it was published');
   },
   'another account on the same browser is told nothing': async (at) => {

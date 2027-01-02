@@ -190,6 +190,10 @@ function onceBack(run: () => void): void {
   window.addEventListener('popstate', again);
 }
 
+export function stepOut(steps: number): void {
+  window.setTimeout(() => onceBack(() => window.history.go(-steps - (marked() ? 1 : 0))), 0);
+}
+
 export function movesAfterSheets(router: Pick<Router, 'navigate'>): void {
   const move = router.navigate as Move;
   const waiting = new Map<unknown, Promise<void>>();

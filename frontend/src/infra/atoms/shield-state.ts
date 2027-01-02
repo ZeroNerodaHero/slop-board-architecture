@@ -46,7 +46,6 @@ export const shieldMarkAtom = atom((get): ShieldMark => {
 
 export const shieldPasskeysAtom = atom<ShieldPasskey[] | null>(null);
 export const unlockSheetAtom = atom(false);
-export const logoutToastAtom = atom('');
 
 let passkeysAsked: Promise<ShieldPasskey[] | null> | null = null;
 

@@ -774,6 +774,9 @@ old drops it (`drop`, the page asks again), or is kept for the page to apply on 
 (`hold`). The socket coming back after a gap drops everything, and so does
 another login: the answer was someone else's.
 
+`bringPage(path)` loads only the code of the page at a path, through the routes' own loaders (`onBringPage` in `router.tsx`),
+and ends when it is here, so a step back can wait for it with the old page on the screen.
+
 ## `report.ts`
 
 The pages report their own failures to the api: one json line to POST /api/errors, same
