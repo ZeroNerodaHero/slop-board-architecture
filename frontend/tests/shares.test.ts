@@ -60,3 +60,11 @@ test('every share file has its own turn, and any other file runs all cases', () 
   assert.deepEqual(['a-1.test.ts', 'a-10.test.ts', 'a-2.test.ts'].map((file) => shareOf(file, list)), [0, 1, 2].map((turn) => ({ turn, of: 3 })))
   for (const file of ['a.cases.ts', 'b.test.ts', 'b-1.test.ts', '']) assert.deepEqual(shareOf(file, list), { turn: 0, of: 1 })
 })
+
+test('the turn of a share file does not hang on the order the folder is read in', () => {
+  const list = Array.from({ length: 12 }, (_, i) => `a-${i + 1}.test.ts`)
+  const turns = (order: string[]) => list.map((file) => shareOf(file, order).turn)
+  const first = turns(list)
+  assert.equal(new Set(first).size, list.length)
+  for (const order of [list.toReversed(), list.toSorted(), [...list.slice(5), ...list.slice(0, 5)]]) assert.deepEqual(turns(order), first)
+})
