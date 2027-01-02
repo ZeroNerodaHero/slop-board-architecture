@@ -2,7 +2,7 @@ import { useAtomValue } from 'jotai';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { AUDIO_BITS_PER_SECOND, MAX_AUDIO_BYTES, MAX_AUDIO_MS, micRefusal, peaksFrom, pickRecorderType, VOICE_CONSTRAINTS } from '@/infra/chat-audio';
-import { leaveVoice, leftVoicesAtom, type LeftVoice, type Seat, seatIs, takeSeat, takeVoice } from '@/infra/failed-lines';
+import { leaveSeat, leaveVoice, leftVoicesAtom, type LeftVoice, type Seat, seatIs, takeSeat, takeVoice } from '@/infra/failed-lines';
 import { type MicLevel, openMicLevel } from '@/infra/mic-level';
 import { HERE } from '@/infra/here';
 
@@ -341,7 +341,9 @@ export function useChatRecorder(who: string | null | undefined, place: string | 
   const getUp = useCallback(() => {
     const was = seat.current;
     seat.current = null;
-    if (was) leave(busy() ? leaveVoice(was) : () => undefined);
+    if (!was) return;
+    leave(busy() ? leaveVoice(was) : () => undefined);
+    leaveSeat(was);
   }, [leave, busy]);
 
   useLayoutEffect(() => {

@@ -31,7 +31,7 @@ import { type Lines, linesCovered } from '@/infra/lines-covered';
 import { lastLogin } from '@/infra/login-mark';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { lockedLine, type SealedState } from '@/infra/shield/dm-logic';
-import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nameNow, nextTurn, placeKept, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
+import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, holdingNames, holdNames, keepFailed, leftVoicesAtom, markEdit, type Marked, moveFailed, nameNow, nextTurn, placeKept, takeFailed, typedSince, voiceWaits } from '@/infra/failed-lines';
 import { boxCloses, boxOpens, closedWordsSent, readBoxes, type TypedWords } from '@/infra/reload-words';
 import { holdsKey, keepKey, letGo, newKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
 import { CHANNEL_COOLDOWN, isWriter, movedWait, NO_WAITS, type SendWaits, type ServerWaits, settledWaits, waitIn, withWait, type Writer } from '@/infra/send-waits';
@@ -420,6 +420,7 @@ export class ChatRoom {
   private stillShown: (Marked & { text: string })[] = [];
   private carried: Pressed[] = [];
   private parked: Parked[] = [];
+  private releaseNames: (() => void) | null = null;
   private resters = new Set<() => void>();
   private recording = false;
   private resting: ReturnType<typeof setTimeout> | null = null;
@@ -673,7 +674,14 @@ export class ChatRoom {
     this.forgetEmpty();
   }
 
+  private holdOwnNames(on: boolean) {
+    const release = this.releaseNames;
+    this.releaseNames = on ? holdNames() : null;
+    release?.();
+  }
+
   private forgetEmpty() {
+    if (this.me === null && this.parked.length === 0) this.holdOwnNames(false);
     if (this.joins.size === 0 && !this.leaving && this.carried.length === 0 && this.parked.length === 0 && rooms.get(this.key) === this) rooms.delete(this.key);
   }
 
@@ -1007,6 +1015,10 @@ export class ChatRoom {
     if (store.get(this.sendingAtom)) return;
     if (!store.get(this.draftAtom).trim() && !this.attach.any()) return;
     if (this.outside()) return this.showNotice(JOIN_FIRST);
+    return holdingNames(() => this.sendNow(whenOpen));
+  }
+
+  private async sendNow(whenOpen: boolean) {
     const again = this.pressed !== null;
     const out = this.press();
     let sealed: (() => Promise<void>) | void;
@@ -1228,12 +1240,14 @@ export class ChatRoom {
       if (sent.place !== this.placeOf(this.channel) && chatErrorAction(answer.error) === 'hang-up') this.showNotice(answer.error);
       else this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, sent);
     };
-    void rtAsk(ask).then(async (answer) => {
-      if (!out.uid || !channelChanged(answer) || !(left || this.inFlight.includes(sent))) return answered(answer);
-      const after = await this.followSent(sent, ask, out.uid, answer);
-      left = after.left;
-      answered(after.answer);
-    });
+    void holdingNames(() =>
+      rtAsk(ask).then(async (answer) => {
+        if (!out.uid || !channelChanged(answer) || !(left || this.inFlight.includes(sent))) return answered(answer);
+        const after = await this.followSent(sent, ask, out.uid, answer);
+        left = after.left;
+        answered(after.answer);
+      })
+    );
     if (left) return;
     const line: ChatLine = {
       id: key,
@@ -1529,6 +1543,7 @@ export class ChatRoom {
     if (!isWriter(store.get(this.waitsAtom), known)) store.set(this.waitsAtom, NO_WAITS);
     this.me = known;
     this.account = store.get(accountAtom);
+    this.holdOwnNames(known !== null);
     store.set(this.phaseAtom, 'connecting');
     rtPerfBegin(topic, 'mount');
     const rt: RtHold = { topic, release: acquireTopic(topic), offs: [], synced: false };

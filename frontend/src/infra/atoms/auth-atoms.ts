@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { dropAllKept, guestKept, keepOnlyOf, markLeaving } from '@/infra/about-kept';
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
-import { renameFailed } from '@/infra/failed-lines';
+import { renameFailed, tidyNames } from '@/infra/failed-lines';
 import { lastLogin, loginChangedSince, tellLogin } from '@/infra/login-mark';
 import { pageShows, tellWriterChanged } from '@/infra/page-account';
 import { dropReloadWords, giveBackWords } from '@/infra/reload-words';
@@ -46,6 +46,7 @@ store.sub(meAtom, () => {
   if (viewer.name === undefined && viewer.login === lastLogin()) viewer.name = now;
   else viewer = { name: now, login: lastLogin() };
   store.set(accountAtom, store.get(accountAtom) + 1);
+  tidyNames();
   store.set(passwordStatusAtom, '');
 });
 

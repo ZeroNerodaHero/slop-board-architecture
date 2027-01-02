@@ -367,6 +367,28 @@ test('the words follow a new name', async () => {
   assert.equal(box().text, 'from ann')
 })
 
+for (const [where, leaves] of [['still open', false], ['closed', true]] as const)
+  for (const voice of [false, true])
+    test(`${voice ? 'a voice message on its way' : 'words in the box'} at a switch wait under the new name, the group ${where}`, async () => {
+      await visit('club')
+      const upload = voice ? await speak() : null
+      if (voice) void chat().send()
+      else chat().setDraft('from ann')
+      await settle(0)
+      if (leaves) await away()
+      account = 'anna'
+      await auth.nameChanged('anna')
+      await settle()
+      if (!leaves) chat().open()
+      await logIn('bob')
+      if (!leaves) chat().open()
+      upload?.finish('v1')
+      await settle(1000)
+      assert.deepEqual(said, [])
+      const lines = store.get(failedLinesAtom).map(({ who, place }) => [who, place])
+      assert.deepEqual(lines, voice || !leaves ? [['anna', 'chat:club/general']] : [])
+    })
+
 test('the words follow their channel to its new name, not to the one that took the old name', async () => {
   await visit('club', 'side')
   chat().setDraft('for side')
