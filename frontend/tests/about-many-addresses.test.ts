@@ -102,5 +102,6 @@ test('a box whose letters the server still takes is saved after a deletion', () 
   assert.equal(text(), faces);
   assert.deepEqual(told, []);
   undo([0, 0]);
-  assert.equal(text(), faces);
+  assert.ok(text() === `hello${faces}`, 'the word is not back');
+  assert.deepEqual(told, []);
 });
