@@ -26,7 +26,7 @@ test('every word has to be in the title or anywhere in the first post, in any or
   assert.ok(cardHolds(one, 'pears green'))
   assert.ok(cardHolds(one, 'APPL ears'))
   assert.ok(!cardHolds(one, 'green plums'))
-  assert.ok(cardHolds(card('b', { excerpt: '[bad](https://a.example)word', opText: '[bad](https://a.example)word' }), 'badword'), 'without the marks')
+  assert.ok(cardHolds(card('b', { excerpt: '**bad** word', opText: '**bad** word' }), 'bad word'), 'without the marks')
 })
 
 test('one more letter only takes threads away', () => {

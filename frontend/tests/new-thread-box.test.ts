@@ -262,12 +262,12 @@ test('the greentext hint is gone and ?format sits at the end of the post as row'
   assert.match(help, /<Button id=\{id\} size="sm" variant="secondary"[\s\S]*?>\s*\?format\s*<\/Button>/)
 })
 
-test('the format dialog is one closable ok dialog with the five rows', async () => {
+test('the format dialog is one closable ok dialog with the four rows', async () => {
   const help = read('app/board/format-help.tsx')
   assert.match(help, /<ConfirmDialog id=\{id\} title="format" closable alone yes="ok" onYes=\{onClose\} onNo=\{onClose\}>/)
   assert.match(help, /font-code/)
   assert.doesNotMatch(help, /shadow-|z-\[/)
-  const FORMAT_ROWS = ['*italic*', '**bold**', '[link](https://example.com)', '# header', '>greentext']
+  const FORMAT_ROWS = ['*italic*', '**bold**', '# header', '>greentext']
   assert.ok(help.includes(`FORMAT_ROWS = [${FORMAT_ROWS.map((row) => `'${row}'`).join(', ')}]`))
   const { parseLine } = await import('../src/app/board/post-format.ts')
   assert.deepEqual(
@@ -278,7 +278,6 @@ test('the format dialog is one closable ok dialog with the five rows', async () 
     [
       ['plain', 'em'],
       ['plain', 'strong'],
-      ['plain', 'link'],
       ['header', 'text'],
       ['green', 'text']
     ]

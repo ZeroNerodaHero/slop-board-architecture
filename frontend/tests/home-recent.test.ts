@@ -54,7 +54,8 @@ test('the card reads all of the words the browser keeps, and knows where they we
   assert.equal(opLines(kept, 300)[0], '>a green line')
   assert.equal(opLines(kept, 300).join('\n').length, kept.trim().length)
   const whole = `${'word '.repeat(40)}and [this](https://a.example`
-  assert.match(opLines(whole, 300)[0] ?? '', /\[this\]\($/)
-  assert.match(opLines(whole)[0] ?? '', / and this$/)
+  assert.match(opLines(whole, 300)[0] ?? '', / and \[this\]$/)
+  assert.match(opLines('[one](https://a.example/x_(y))\'s and [two](http://b.example).')[0] ?? '', /^\[one\]'s and \[two\]\.$/)
+  assert.match(opLines('see [go](https://a.example/Go_(ga')[0] ?? '', /^see \[go\]$/)
   assert.deepEqual(opLines('https://a.example/only-a-link', 300), [])
 })

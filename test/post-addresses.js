@@ -10,7 +10,9 @@ const TYPED = `it is gone now. use this one please.\n\n[${LONG}]${LONG})`;
 const PLAIN = `>see www.example.com/a.\n(https://example.com/wiki/Foo_(bar)) https://127.0.0.1/x https://example.com%2eevil.example/a`;
 const WORD = `https://example.com/${'a'.repeat(700)}`;
 const SIGNS = ['ab\u202ecd', 'ab\u2067cd', '\u2069\u2069\u202eabcd', `ab${'\u2067'.repeat(80)}cd`];
-const NAMED = SIGNS.map((label) => [`go [${label}](https://evil.example/a) end ok`, 'ab', '(evil.example)']);
+const NAMED = SIGNS.map((label) => [`go [${label}](https://a.example%2eevil.example/a end ok`, 'https', '(a.example.evil.example)']);
+const WIKI = 'https://en.wikipedia.org/wiki/Go_(game)';
+const BRACKETED = `[words](https://example.com/a)\n**see [the wiki](${WIKI})** ok\n>*[green](https://example.com/b)*'s\n# [head](https://example.com/c)\n[one](https://example.com/1)[two](https://example.com/2)`;
 const SAID = [
   ...SIGNS.map((words) => [`go https://a.example%2eb.example/${words} end ok`, 'https', '(a.example.b.example)']),
   ...SIGNS.map((words) => [`go https://a.example/${words} end ok`, 'https', null])
@@ -158,7 +160,7 @@ const inOrder = async (page, selector, rows) => {
             chars.push(range.getBoundingClientRect());
           }
         const whole = line.textContent;
-        if (whole.replace(host ? ` ${host}` : '', '') !== text.replace(/\[(.*)\]\(.*?\)/, '$1')) return say(whole);
+        if (whole.replace(host ? ` ${host}` : '', '') !== text) return say(whole);
         const from = whole.indexOf(first);
         const until = whole.lastIndexOf(host ? ` ${host}` : ' end ok');
         const link = chars.slice(from, until).filter(({ width }) => width > 0);
@@ -189,6 +191,22 @@ const CASES = {
     await page.getByText('end ok').nth(SAID.length - 1).waitFor();
     await shot(page, `${named}-chat`);
     await inOrder(page, '#chat-lines [data-id] .whitespace-pre-wrap', SAID);
+  },
+  'words in brackets before an address': async ({ page, thread }, width, named) => {
+    const at = ['https://example.com/a', WIKI, 'https://example.com/b', 'https://example.com/c', 'https://example.com/1', 'https://example.com/2'];
+    const typed = BRACKETED.replaceAll('*', '').replace('# ', '').split('\n');
+    const drawn = (selector) => page.evaluate((selector) => [...document.querySelectorAll(selector)].map((line) => line.textContent), selector);
+    const blue = await start(page, BRACKETED, `${named}-bracketed`, async () => same(await drawn('#thread-preview .flow-root > div'), typed, 'the preview'));
+    if (blue) same(blue, at, 'blue in the preview');
+    same(thread.posts[0].text, BRACKETED, 'the words that were sent');
+    await reply(page, BRACKETED, 2);
+    for (const id of [1, 2]) {
+      same(await drawn(`#p${id} p > span`), typed, `the lines of post ${id}`);
+      same(await linksOf(page, id), at.map((one) => [one, one]), `the links of post ${id}`);
+      same(await page.evaluate((id) => ['strong', 'em', '.text-increase', '.font-semibold.block'].map((mark) => document.querySelectorAll(`#p${id} p ${mark}`).length), id), [1, 1, 1, 1], `bold, italic, green and header of post ${id}`);
+      await inside(page, id);
+    }
+    await asksFirst(page, 1, 1, WIKI);
   },
   'an address in square brackets and one behind it': async ({ page, thread }, width, named) => {
     const blue = await start(page, TYPED, named);

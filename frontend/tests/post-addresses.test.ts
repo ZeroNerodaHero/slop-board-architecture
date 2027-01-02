@@ -41,8 +41,8 @@ const TEXTS: Record<string, string[]> = {
   [`[${LONG}]${LONG})`]: [LONG, LONG],
   [`it is gone.\n\n>see ${LONG}\n# www.example.com`]: [LONG, 'www.example.com'],
   '**bold https://example.com/a** and *www.example.com/b*': ['https://example.com/a', 'www.example.com/b'],
-  '[words](https://example.com/c) (https://example.com/d).': ['words', 'https://example.com/d'],
-  'https://example.com%2eevil.com/a [https://example.com%2eevil.com/a](https://example.com%2eevil.com/a)': Array(2).fill('https://example.com%2eevil.com/a (example.com.evil.com)'),
+  '[words](https://example.com/c) (https://example.com/d).': ['https://example.com/c', 'https://example.com/d'],
+  'https://example.com%2eevil.com/a [https://example.com%2eevil.com/a](https://example.com%2eevil.com/a)': Array(3).fill('https://example.com%2eevil.com/a (example.com.evil.com)'),
   'https://\u0430pple.com': ['https://\u0430pple.com (xn--pple-43d.com)'],
   '>https://user:password@example.com https://127.0.0.1/ https://nodentity.xyz/api/x': [],
   [`https://example.com/${'a'.repeat(600)}`]: []
@@ -56,9 +56,9 @@ test('the preview is blue exactly where the post has a link', () => {
   }
 })
 
-test('a posted address opens like a written link and www opens as https', () => {
-  const [plain, written] = ['https://example.com/a', '[https://example.com/a](https://example.com/a)'].map(posted)
-  assert.equal(plain, written)
+test('an address after words in brackets is the same link as the plain one, and www opens as https', () => {
+  const [plain, written] = ['https://example.com/a', '[words](https://example.com/a)'].map((text) => posted(text).replace(/^.*?<span class="block">|<\/span><\/p>$/g, ''))
+  assert.equal(written, `[words](${plain})`)
   assert.match(posted('www.example.com/a'), /<a data-site="www\.example\.com" class="[^"]*" href="https:\/\/www\.example\.com\/a" target="_blank" rel="noopener noreferrer nofollow ugc">www\.example\.com\/a<\/a>/)
 })
 
@@ -76,16 +76,11 @@ test('a chat line writes the real host behind an address that opens another one'
   assert.deepEqual(linked(said('https://example.com%2fevil.com')), [])
 })
 
-test('a label and the host behind it are kept apart from each other and from the line', () => {
-  const host = '<bdi dir="ltr" class="text-textTertiary"> (evil.com)</bdi>'
+test('an address and the host behind it are kept apart from each other and from the line', () => {
+  const host = '<bdi dir="ltr" class="text-textTertiary"> (a.com.evil.com)</bdi>'
   const label = (words: string, style: string) => `<bdi dir="ltr"${style && ` class="before:content-[var(--open)] after:content-[var(--close)]" style="${style}"`}>${words}</bdi>`
-  for (const [words, style] of [
-    ['a.com', ''],
-    ['a\u202eb', '--open:&#x27;&#x27;;--close:&#x27;\u202c&#x27;'],
-    ['a\u2067b', '--open:&#x27;&#x27;;--close:&#x27;\u2069&#x27;'],
-    ['\u2069\u202eb', '--open:&#x27;\u2066&#x27;;--close:&#x27;\u202c&#x27;']
-  ] as const)
-    for (const draw of [posted, previewed]) assert.ok(draw(`see [${words}](https://evil.com) ok`).includes(label(words, style) + host), JSON.stringify(words))
+  const address = 'https://a.com%2eevil.com'
+  for (const text of [`see ${address} ok`, `see [words](${address}) ok`]) for (const draw of [posted, previewed]) assert.ok(draw(text).includes(label(address, '') + host), text)
   assert.doesNotMatch(posted('[words](https://evil.com) https://example.com'), /<bdi/)
 })
 

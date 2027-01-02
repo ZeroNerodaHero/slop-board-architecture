@@ -61,7 +61,6 @@ test('words that are not plainly typed after the sent ones all stay', () => {
     ['a > b', 'a'],
     ['a # b', 'a'],
     ['**a b**', '**a'],
-    ['[a b](https://example.com)', '[a'],
     ['>>12\na', '>>12\n'],
     ['>>12 a', '>>12']
   ] as const)

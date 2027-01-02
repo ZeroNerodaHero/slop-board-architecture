@@ -28,7 +28,7 @@ All text in a card is plain text: entities decoded, tags stripped, control and i
 
 A board post, the first of a thread or a comment, gets the same card from the same worker code (`board_cards.rs`). It is made in two parts, each with its own row in `board_post_cards (post_id, part, card, image_id, hidden)`:
 
-- `card`: the first link of the post that has no player. Links are found as the page draws them, plain or as `[words](address)`: `post_links.rs` is the rust side of `postLinks` in `post-format.ts`, and both are checked against `frontend/tests/post-link-cases.json`.
+- `card`: the first link of the post that has no player. Links are the plain addresses in the text, as the page draws them: `post_links.rs` is the rust side of `postLinks` in `post-format.ts`, and both are checked against `frontend/tests/post-link-cases.json`.
 - `still`: the picture of the first video link (`og::poster`, "a video's picture" above), and nothing else.
 
 1. The post is stored and told as before. Then a job `{ post, at }` goes on the redis list `unfurl:post-jobs`, 300 at most. It names the post and nobody. The api that takes it reads the links from the post itself.
