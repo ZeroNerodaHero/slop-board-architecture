@@ -6627,7 +6627,7 @@
       "date": "2026-12-18",
       "pr": 1086,
       "how": [
-        "A train takes the newest version that beta ran well for 20 minutes. Under a minute of trouble on beta is forgiven. If none is ready, or the deploy runner is away, it leaves late.",
+        "A train takes the newest version that beta ran well for 20 minutes. Under a minute of trouble on beta is forgiven, once a fresh list shows that none of its containers restarted. If none is ready, or the deploy runner is away, it leaves late.",
         "A pull request with the hotfix label goes after 1 minute on beta.",
         "You can still promote or go back by hand at any time.",
         "Voice never goes by itself. The admin site and the blog go along only when they changed."
