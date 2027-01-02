@@ -3898,6 +3898,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     for (const [key, { form, word, of, isEnded, mayClose }] of leftAsks.current) {
       const item = channelOf(room.channels, wantedOf.current.get(form.opening) ?? form);
       if (mayClose) leftAsks.current.set(key, { form, word, of, isEnded });
+      const besideNow = mayClose ? whyBeside(form) : undefined;
+      if (besideNow !== undefined) {
+        leftAsks.current.delete(key);
+        tell({ ...QUESTION, whys: [messageOf(besideNow)], of });
+        leftDoubts.set(key, { kind: 'beside', press: form, ended: form, why: messageOf(besideNow), of, stay: savedByKeys.current.has(form.opening), window: keepForm });
+        continue;
+      }
       if (mayClose && !isOlderOut(form)) closeUnlessNews(form, of, savedByKeys.current.has(form.opening));
       if (item && seersWord(keptIds(room, item), item.hidden) === word) continue;
       leftAsks.current.delete(key);
@@ -3925,6 +3932,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (window === keepForm && isDoubted(kind, ended ?? press, isOwn)) continue;
       leftDoubts.delete(key);
       if (window !== keepForm) continue;
+      const besideForm = openNow.current && lineOf(openNow.current) === key ? inRoom(openNow.current) : undefined;
+      const besideWhy = kind !== 'beside' && besideForm && hasEndedAll(besideForm) ? whyBeside(besideForm) : undefined;
+      if (besideForm && besideWhy !== undefined) {
+        if (messageOf(besideWhy) !== why) tell({ ...QUESTION, whys: [messageOf(besideWhy)], of });
+        leftDoubts.set(key, { kind: 'beside', press, ended: besideForm, why: messageOf(besideWhy), of, stay, window });
+        continue;
+      }
       tell({ ...QUESTION, whys: [why], of, over: true, ...(hasArrived(press) && { hasLanded: true }) });
       if (kind !== 'lands' && (isHeard || !['doubt', 'lost'].includes(kind) || !isAtRest(press))) closeUnlessNews(press, of, kind === 'comes' ? savedByKeys.current.has(press.opening) : stay);
     }
@@ -4606,8 +4620,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   function followsPastDoubt(asked: ChannelDraft, isToldElse: boolean, onlyOwn = false): unknown {
     const shown = openNow.current;
-    if (!orders || !shown || !sameOpening(shown, asked)) return undefined;
-    const beside = whyBeside(inRoom(shown));
+    if (!orders) return undefined;
+    if (!shown || !sameOpening(shown, asked)) return endedAlls.has(asked) ? whyBeside(withoutAll(asked, roomNow(room), true)) : undefined;
+    const form = inRoom(shown);
+    const itemNow = channelOf(roomNow(room).channels, form);
+    const isAsStored = itemNow !== undefined && seersPicked(form) === seersWord(keptIds(roomNow(room), itemNow), itemNow.hidden);
+    const beside = whyBeside(isAsStored ? { ...form, picked: { ...form.picked, seers: undefined } } : form);
     if (beside !== undefined) return beside;
     if (isToldElse && !onlyOwn && shown.roles.every((id) => shown.was.roles.includes(id)) && landsOnHidden(shown)) return whyLost(lineOf(shown));
     const now = roomNow(room);
@@ -4727,7 +4745,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (field === 'seers') toldRefusals.delete(lineOf(press));
     const kept = keptIds(roomNow(room), channelOf(roomNow(room).channels, press) ?? { name: press.from } as Channel);
     const isOffToo = (one: ChannelDraft | null) => one !== null && lineOf(one) === lineOf(press) && one.opening > press.opening && one.asksWho === true && one.roles.length === 0 && press.roles.some((id) => (one.carriedIn?.includes(id) || one.pressedRoles?.includes(id)) && !kept.includes(id));
-    const isLeft = field === 'seers' && !roleGone(err) && (leavesLater(press, out, null) || allHeld<ChannelDraft>(lineOf(press)).some(({ held }) => held !== press && !out.some((sent) => sameOpening(sent, held)) && isOffToo(wantedOf.current.get(held.opening) ?? held)));
+    const isUnderAll = allHeld<ChannelDraft>(lineOf(press)).some(({ held }) => held.opening > press.opening && isPressedAll(held) && !out.some((sent) => sameOpening(sent, held)));
+    const isLeft = field === 'seers' && !roleGone(err) && (isUnderAll || leavesLater(press, out, null) || allHeld<ChannelDraft>(lineOf(press)).some(({ held }) => held !== press && !out.some((sent) => sameOpening(sent, held)) && isOffToo(wantedOf.current.get(held.opening) ?? held)));
     const isTold = [...refusalHears].map((hears) => hears(press, field, err, out, isLeft)).some(Boolean);
     if (isLeft && !isShown.current) dropsRefused(press, out);
     const told = refusalOf(press, err);
