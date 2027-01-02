@@ -25,7 +25,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type For
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { AutomodSection } from '@/app/explore/AutomodSection';
-import { closeFirst, NOTHING_TOLD, tell } from '@/app/explore/emote-notices';
+import { closeFirst, NOTHING_TOLD, tell, withoutAbout } from '@/app/explore/emote-notices';
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
@@ -1013,7 +1013,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`kick ${member.name}`}
                           className={MEMBER_ACT}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.kick(server, member.name), 'kicked', member.name, undefined, { about: { member: member.name } })}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.kick(server, member.name), 'kicked', member.name, undefined, { about: { member: member.name, mark: 'below' } })}
                         >
                           <RiLogoutBoxRLine aria-hidden size={16} />
                         </button>
@@ -1025,7 +1025,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`ban ${member.name}`}
                           className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.ban(server, member.name, ''), 'banned', member.name, undefined, { about: { member: member.name, isBan: true } })}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.ban(server, member.name, ''), 'banned', member.name, undefined, { about: { member: member.name, mark: 'below', isBan: true } })}
                         >
                           <RiForbidLine aria-hidden size={16} />
                         </button>
@@ -1147,6 +1147,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
   const [q, setQ] = useState('');
   const [told, setTold] = useState(NOTHING_TOLD);
   const [front] = told.notices;
+  const lifted = useRef(new Set<string>());
   const field = useRef<HTMLInputElement | null>(null);
   const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}`);
   const now = useClock(1000, (list.items?.length ?? 0) > 0);
@@ -1154,7 +1155,12 @@ function TimeoutsSection({ server, run }: ManageProps) {
 
   useModEvents((event) => {
     if (event.what !== 'timeout') return;
-    if (event.until === null) return list.put((rows) => rows.filter((t) => t.name !== event.who));
+    if (event.until === null) {
+      lifted.current.add(event.who);
+      setTold((was) => withoutAbout(was, (about) => about === event.who));
+      return list.put((rows) => rows.filter((t) => t.name !== event.who));
+    }
+    lifted.current.delete(event.who);
     const until = event.until;
     if (list.holds(event.who)) return list.put((rows) => rows.map((t) => (t.name === event.who ? { ...t, until } : t)));
     if (list.asked && !nameMatch(event.who, list.asked)) return;
@@ -1163,11 +1169,13 @@ function TimeoutsSection({ server, run }: ManageProps) {
   });
 
   function fails(name: string, tries: string, err: unknown) {
+    if (lifted.current.has(name)) return;
     const notice = `${tries} timeout ${name}: ${whyAlone(err)}`;
     setTold((now) => tell(now, { about: name, line: notice, notice, unseen: true }, true));
   }
 
   async function lift(item: GroupTimeout) {
+    lifted.current.delete(item.name);
     const toldLate = late('lifted', `timeout of ${item.name}`, { press: `lift timeout of ${item.name}`, about: { member: item.name, mark: 'timeout' } });
     try {
       await presses.liftTimeout(server, item.name);
@@ -1178,6 +1186,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
   }
 
   function extend(item: GroupTimeout, add: string) {
+    lifted.current.delete(item.name);
     const toldLate = late('extended', `timeout of ${item.name}`, { about: { member: item.name, mark: 'timeout' } });
     presses.timeout(server, item.name, extendedSeconds(item.until, add), { reason: item.reason, was: item.until, add: Number(add) }).catch((err: unknown) => {
       if (!toldLate(err)) fails(item.name, 'extend', err);
@@ -1186,6 +1195,12 @@ function TimeoutsSection({ server, run }: ManageProps) {
 
   const running = (list.items ?? []).filter((item) => item.until * 1000 > now);
   const gone = (list.items?.length ?? 0) - running.length;
+  const isOver = (name: string) => {
+    const item = list.items?.find((one) => one.name === name);
+    return item ? item.until * 1000 <= now : list.items !== null && !list.hasMore && (!list.asked || nameMatch(name, list.asked) !== undefined);
+  };
+  const left = withoutAbout(told, isOver);
+  if (left !== told) setTold(left);
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -1276,6 +1291,12 @@ function TimeoutsSection({ server, run }: ManageProps) {
   );
 }
 
+interface BanError {
+  text: string;
+  who: string;
+  ends: 'banned' | 'unbanned';
+}
+
 function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks }) {
   const late = useLateError(run);
   const [name, nameNow, setName] = useBox('');
@@ -1285,7 +1306,8 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   const asked = useRef<string | null>(null);
   const [unbanning, setUnbanning] = useState<GroupBan | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<BanError | null>(null);
+  const heard = useRef(new Map<string, 'banned' | 'unbanned'>());
   const field = useRef<HTMLInputElement | null>(null);
   const read = useRef({ after: -1, out: false });
   const list = usePaged<GroupBan, Page<GroupBan>>(readBans, name, banKey, `${server} ${again}`);
@@ -1312,6 +1334,9 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
     if (event.what === 'timeout') return;
     if (event.what === 'late' ? event.at > read.current.after : read.current.out) setAgain((n) => n + 1);
     if (event.what === 'late') return;
+    const { who: whose, what } = event;
+    heard.current.set(whose, what);
+    setError((was) => (was?.who === whose && was.ends === what ? null : was));
     if (event.what === 'unbanned') return list.put((rows) => rows.filter((b) => b.name !== event.who));
     if (!shows(event.who)) return;
     const fresh: GroupBan = { name: event.who, avatar: null, reason: event.reason, banned_at: Math.floor(Date.now() / 1000), by: null };
@@ -1324,6 +1349,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   function ban() {
     if (!who || listed || asked.current === who) return;
     asked.current = who;
+    heard.current.delete(who);
     const toldLate = late('banned', who, { about: { member: who, isBan: true } });
     const same = sameAccount();
     const why = reason.trim();
@@ -1341,7 +1367,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
           } else setAgain((n) => n + 1);
           setReason((now) => (now === reason ? '' : now));
         } catch (err) {
-          if (!turn.cut.aborted && !toldLate(err)) setError(messageOf(err));
+          if (!turn.cut.aborted && !toldLate(err)) fails(who, 'banned', err);
         } finally {
           if (!turn.cut.aborted) {
             if (asked.current === who) asked.current = null;
@@ -1354,14 +1380,19 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
     );
   }
 
+  function fails(whose: string, ends: BanError['ends'], err: unknown) {
+    if (heard.current.get(whose) !== ends) setError({ text: messageOf(err), who: whose, ends });
+  }
+
   async function unban(item: GroupBan) {
+    heard.current.delete(item.name);
     const toldLate = late('unbanned', item.name, { about: { unban: item.name } });
     setBusy(true);
     try {
       await presses.unban(server, item.name);
       list.put((rows) => rows.filter((b) => b.name !== item.name));
     } catch (err) {
-      if (!toldLate(err)) setError(messageOf(err));
+      if (!toldLate(err)) fails(item.name, 'unbanned', err);
     } finally {
       setBusy(false);
       setUnbanning((now) => (now?.name === item.name ? null : now));
@@ -1369,6 +1400,8 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   }
 
   const rows = list.items ?? [];
+  const isListed = rows.some((b) => b.name === error?.who);
+  if (error && (error.ends === 'banned' ? isListed : !isListed && list.items !== null && !list.hasMore && shows(error.who))) setError(null);
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -1473,7 +1506,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
           onNo={() => setUnbanning(null)}
         />
       )}
-      <TextNotice id="bans-error-dialog" text={error} onClose={() => setError('')} />
+      <TextNotice id="bans-error-dialog" text={error?.text ?? ''} onClose={() => setError(null)} />
     </div>
   );
 }

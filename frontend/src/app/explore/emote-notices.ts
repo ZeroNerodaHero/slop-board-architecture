@@ -45,4 +45,6 @@ export const listRead = (now: Told, quietly: boolean): Told => ({ plus: quietly 
 
 export const uploadTurn = (now: Told): Told => ({ plus: null, notices: withoutWaiting(now, LIST) });
 
+export const withoutAbout = (now: Told, isOver: (about: string) => boolean): Told => (now.notices.some(({ about }) => isOver(about)) ? { ...now, notices: now.notices.filter(({ about }) => !isOver(about)) } : now);
+
 export const pressed = ({ notices }: Told, about: string): Told => ({ plus: null, notices: notices.filter((one) => one.about !== about) });

@@ -382,7 +382,7 @@ function withoutErrors(told: Told, isOver: (error: PressError | null | undefined
   return { ...left, ...(isUp && { up }), ...(later.length > 0 && { laterErrors: later }), quiet: true, ...(isOver(line.error) && { line: { ...line, error: null } }) };
 }
 
-export const aboutsTold = ({ line, deletes = [] }: Told): readonly About[] => [line.error, ...deletes.map(({ error }) => error)].flatMap((error) => error?.about ?? []);
+export const aboutsTold = ({ line, deletes = [], laterErrors = [] }: Told): readonly About[] => [line.error, ...deletes.map(({ error }) => error), ...laterErrors].flatMap((error) => error?.about ?? []);
 
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
   [was, open].some((one) => one && (now.line.error?.channel === one.key || lineParts(now).some(({ of = {} }) => Object.hasOwn(of, one.key)))) ? { ...now, quiet: true } : now;
