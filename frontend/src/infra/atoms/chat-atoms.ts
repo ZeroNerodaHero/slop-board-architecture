@@ -174,7 +174,11 @@ let shownLines: Lines | undefined;
 export function chatShown(server: string, lines?: Lines): () => void {
   shownLines = lines;
   store.set(chatShownAtom, server);
-  return () => store.set(chatShownAtom, '');
+  return () => {
+    if (shownLines !== lines) return;
+    shownLines = undefined;
+    store.set(chatShownAtom, '');
+  };
 }
 
 export const chatCovered = () => shownLines !== undefined && linesCovered(shownLines, store.get(chatChannelAtom));

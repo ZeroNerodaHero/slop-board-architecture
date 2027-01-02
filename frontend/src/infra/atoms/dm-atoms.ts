@@ -220,7 +220,8 @@ function personFor(name: string): Person {
 }
 
 let shown = false;
-let shownLines: Lines = () => null;
+const noLines: Lines = () => null;
+let shownLines = noLines;
 let readOwed: number | null = null;
 let readGoing: Read | null = null;
 let readLost: string | null = null;
@@ -266,7 +267,7 @@ store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) readAgain.returned();
 });
 
-export function dmsShown(lines: Lines = () => null): () => void {
+export function dmsShown(lines: Lines = noLines): () => void {
   shown = true;
   shownLines = lines;
   const active = store.get(dmActiveAtom);
@@ -276,6 +277,7 @@ export function dmsShown(lines: Lines = () => null): () => void {
   openAgain.returned();
   return () => {
     shown = false;
+    shownLines = noLines;
     readsLeft();
   };
 }
