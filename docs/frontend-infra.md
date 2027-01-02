@@ -34,6 +34,9 @@ the first is ended at 20 s; left later, both end at once. When the account chang
 end and the question is asked anew. Answers shared by several lists (`/api/board-threads`) end when the last
 of them is left (`join`).
 
+An ask for older news in the news window (`app/home/news-pages.ts`) has a `Stay` of its own: silence ends it, and the
+last row says so with `try again`.
+
 ## `upload-limit.ts`
 
 When an upload is given up: on the board (`uploadInTime` in api.ts: pictures, files and voice messages) and in chat

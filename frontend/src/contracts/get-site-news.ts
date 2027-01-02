@@ -31,9 +31,9 @@ export function getSiteNews(options?: RequestOptions): Promise<GetSiteNewsRespon
   return request<GetSiteNewsResponse>('GET', `/api/news?limit=${NEWS_PAGE}`, undefined, options)
 }
 
-export function getOlderNews(before: string, at?: string): Promise<GetSiteNewsResponse> {
+export function getOlderNews(before: string, at?: string, options?: RequestOptions): Promise<GetSiteNewsResponse> {
   const query = new URLSearchParams({ limit: String(NEWS_PAGE), before, ...(at ? { at } : {}) })
-  return request<GetSiteNewsResponse>('GET', `/api/news?${query}`)
+  return request<GetSiteNewsResponse>('GET', `/api/news?${query}`, undefined, options)
 }
 
 export async function getNewsTitles(): Promise<SiteNewsTitle[]> {
