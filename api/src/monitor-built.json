@@ -2815,7 +2815,7 @@
       "pr": 68,
       "how": [
         "Pick the roles that see it. Others do not see the channel at all. A role you gave and another owner took off again is dark when you open the channel, and your next save leaves it off. If a role you picked was deleted before you save, the rest of the save is stored and the red line says so. In a hidden channel, or when you also took a role off, no role is lit then and the next save asks who sees it.",
-        "If its last role is deleted, the channel stays hidden until you open it or pick a role. If you take back a pick that is already stored and no other role is left, saving shows it again and asks you to pick everyone or a role; until you do, a new name or cooldown is saved and the question stays while your pick can still arrive.",
+        "If its last role is deleted, the channel stays hidden until you open it or pick a role. If you take back a pick that is already stored and no other role is left, saving asks you to pick everyone or a role and the role stays dark; until you do, a new name or cooldown is saved and the question stays while your pick can still arrive.",
         "Your choice only counts for the channel you opened, never for another one that got its name meanwhile. If another owner changes who sees it while two saves of yours are on a slow line, the second one does not undo that: the line says changed somewhere else.",
         "Voice channels work the same way."
       ],
