@@ -765,6 +765,7 @@ const ChatLog = memo(function ChatLog({
   const unpaid = useRef<(() => number) | null>(null);
   const lastTop = useRef(0);
   const justJoined = useRef(false);
+  const toldEarly = useRef(false);
   const snapFrame = useRef(0);
   const restTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const glideFrame = useRef(0);
@@ -1337,10 +1338,10 @@ const ChatLog = memo(function ChatLog({
       }
       if (el.scrollTop < OLDER_PX) loadOlder();
       loadNewer();
-      if (justJoined.current) rests();
+      if (justJoined.current || (toldEarly.current && !owesAway())) rests();
       noteSpot();
     },
-    [room, loadOlder, loadNewer, rests, noteSpot, dropListAim]
+    [room, loadOlder, loadNewer, rests, owesAway, noteSpot, dropListAim]
   );
 
   useLayoutEffect(() => {
@@ -1678,8 +1679,12 @@ const ChatLog = memo(function ChatLog({
       atBottomStateChange={(atBottom) => {
         cameDown.current = atBottom;
         justJoined.current = false;
-        if (!atBottom) repin();
-        else if (!landing.current && !heldAway(scroller.current) && !owesAway()) reachEnd();
+        toldEarly.current = false;
+        const el = scroller.current;
+        if (!atBottom) return repin();
+        if (landing.current || heldAway(el) || owesAway()) return;
+        if (following.current || isAway() || !el || atEnd(el)) reachEnd();
+        else toldEarly.current = true;
       }}
       totalListHeightChanged={repin}
       startReached={loadOlder}
