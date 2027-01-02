@@ -6852,6 +6852,34 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
     })
 
+  test(`a role picked in the form opened again is stored beside the role saved before cancel when that save breaks twice while the later one waits, in a hidden channel, saved by ${by}`, async () => {
+    byOther({ roles: [], hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await save()
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    assert.deepEqual([rolePuts(), waits.length, lost], [['one/roles ["red"]'], 1, null])
+    await press('channel-cancel')
+    await press('channel-open-one')
+    assert.deepEqual(lit('role-red', 'role-blue'), [true, false])
+    await press('channel-role-blue')
+    await save()
+    await pass(500)
+    assert.deepEqual([rolePuts().length, waits.length, lit('role-red', 'role-blue')], [1, 1, [true, true]])
+    breaksOnce()
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    storing = true
+    await answerAll()
+    assert.deepEqual([rolePuts().slice(2), parts.at(-1)], [['one/roles ["red","blue"]'], { add: ['red', 'blue'], remove: [] }])
+    assert.deepEqual([rolesKept(), room.channels.find((one) => one.name === 'one')?.hidden ?? false, inWindow(), has('channel-name')], [['blue', 'red'], false, '', by === 'the keys'])
+    if (by === 'the keys') assert.deepEqual([lit('role-red', 'role-blue'), keys.save!.dirty], [[true, true], false])
+    assert.deepEqual(await closesTold(), [[], []])
+  })
+
   for (const [form, starts, shown, sends] of [
     ['the same form', async () => undefined, only('blue'), []],
     ['the same form where she took it back, which keeps her everyone to be saved', () => press('channel-role-blue'), only('everyone'), ['one/roles []']],
