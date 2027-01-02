@@ -3593,7 +3593,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   const isOwnLanded = (line: string, n: number, live: GroupRoom, now: Channel): boolean => [...lostLists.values()].some((all) => all.some((one) => one.line === line && one.n < n && isShownBy(one.list, live, now)));
 
-  const isOvertaken = ({ n, line, late, sight }: LostList, live: GroupRoom, now: Channel): boolean => late && sight?.isPast === true && !isOwnLanded(line, n, live, now);
+  const followsUnnumbered = (line: string, n: number, live: GroupRoom, now: Channel): boolean => [...lostLists.values()].some((all) => all.some((one) => one.line === line && one.n < n && !one.late && landingChanges(one.list, live, now)));
+
+  const isOvertaken = ({ n, line, late, sight }: LostList, live: GroupRoom, now: Channel): boolean => late && sight?.isPast === true && !isOwnLanded(line, n, live, now) && !followsUnnumbered(line, n, live, now);
 
   function isSpent(open: ChannelDraft, live: GroupRoom): boolean {
     const lists = lostLists.get(open.opening) ?? [];
