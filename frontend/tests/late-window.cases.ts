@@ -5438,7 +5438,7 @@ for (const by of ['the keys', 'the button']) {
     ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })]
   ]
   for (const how of ['in turn', 'at once'])
-    test(`an older list without an answer keeps its own reason when a waiting role is held back ${how}, saved by ${by}`, async () => {
+    test(`a waiting role held back ${how} is told as not allowed over an older list without an answer, goes dark and leaves the form open, saved by ${by}`, async () => {
       withThree({ roles: ['red', 'blue', 'green'] })
       await openOne()
       await press('channel-role-blue')
@@ -5456,7 +5456,9 @@ for (const by of ['the keys', 'the button']) {
         await answerAll()
       }
       await pass(1000)
-      assert.equal(inWindow(), here('channel visibility not saved: could not reach the server'))
+      assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: not allowed', true])
+      await mayOrder(true)
+      assert.deepEqual(lit('role-red'), [false])
     })
 
   const blueDeleted = async () => {
@@ -12516,6 +12518,95 @@ for (const [part, what, picks] of WITHOUT_POWER) {
     assert.deepEqual(puts.map((one) => one.replace(/^news/, 'one')).sort(), ['one "third"'])
   })
 }
+
+const firstAnswered = async () => {
+  waits.splice(0)[0]!.go()
+  await pass(500)
+}
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  test(`settings: a role held back is told once when the last of three names saved without the power is stored, and the form stays open, saved by ${by}`, async () => {
+    await openOne()
+    await picksRole()
+    await mayOrder(false)
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await save()
+    type('channel-name', 'newsy')
+    await save()
+    await firstAnswered()
+    type('channel-name', 'newsyy')
+    await save()
+    await firstAnswered()
+    assert.equal(inWindow(), '')
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [['one "news"', 'news "newsy"', 'newsy "newsyy"'], true, 'channel visibility not saved: not allowed', []])
+    await mayOrder(true)
+    assert.deepEqual([lit('role-red'), keys.save!.dirty], [[false], false])
+  })
+
+test('settings: a role ticked with the power back stays lit and goes alone with the next save when the one held back is told as not allowed', async () => {
+  await openOne()
+  await picksRole()
+  await mayOrder(false)
+  slow = /^PUT /
+  await nameAndSave('news')
+  await mayOrder(true)
+  assert.deepEqual(lit('role-red', 'role-blue'), [true, false])
+  await press('channel-role-blue')
+  await answerAll()
+  assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), lit('role-red', 'role-blue')], [[], true, 'channel visibility not saved: not allowed', [false, true]])
+  await saveKey()
+  await pass(500)
+  assert.deepEqual([rolePuts(), parts, inWindow(), lit('role-red', 'role-blue')], [['news/roles ["blue"]'], [{ add: ['blue'], remove: [] }], '', [false, true]])
+})
+
+test('settings: a role held back is sent by a second save by the keys with the power back, and nothing is told once it is stored', async () => {
+  await openOne()
+  await picksRole()
+  await mayOrder(false)
+  slow = /^PUT /
+  type('channel-name', 'news')
+  await saveKey()
+  await mayOrder(true)
+  await saveKey()
+  await answerAll()
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown, lit('role-red'), keys.save!.dirty], [['one "news"', 'news/roles ["red"]'], true, '', [], [true], false])
+})
+
+test('settings: a cooldown refused as out of range stays lit with its reason when a name is saved after it without the power', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await saveKey()
+  await mayOrder(false)
+  await nameAndSave('news')
+  lost = [/\/cooldown$/, () => says(400, { error: 'cooldown: 0 to 120 seconds' })]
+  await answerAll()
+  lost = null
+  const line = 'channel cooldown not saved: cooldown: 0 to 120 seconds'
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/cooldown 30', 'one "news"'], true, line])
+  await mayOrder(true)
+  assert.deepEqual([lit('cooldown-30', 'cooldown-0'), inWindow()], [[true, false], line])
+})
+
+test('settings: a role the server refuses once the power is gone goes dark with the words of the server, and is not sent later', async () => {
+  await openOne()
+  await picksRole()
+  slow = /^PUT /
+  await submit('channel-name')
+  await mayOrder(false)
+  lost = [/\/roles$/, () => says(403, { error: "you can't say who sees a channel" })]
+  await answerAll()
+  lost = null
+  const line = "channel visibility not saved: you can't say who sees a channel"
+  assert.deepEqual([has('channel-name'), inWindow()], [true, line])
+  await mayOrder(true)
+  assert.deepEqual([lit('role-red'), keys.save!.dirty, inWindow()], [[false], false, line])
+  puts.length = 0
+  await nameAndSave('news')
+  await pass(500)
+  assert.deepEqual([puts, inWindow()], [['one "news"'], ''])
+})
 
 for (const [part, picks, heardAs, later] of [
   ['a cooldown', picksCooldown(30), { cooldown: 30 }, { cooldown: 60 }],
@@ -27000,6 +27091,16 @@ for (const [over, starts] of QUESTIONS) {
     assert.deepEqual([has('channel-name'), inWindow()], [true, KEEPS])
     await answerAll()
     assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], true, KEEPS])
+  })
+  test(`the one who made the channel keeps the form that asks about ${over} when the power to answer is gone while a name is out and the name is sent once more after a break`, async () => {
+    await starts()
+    puts.length = 0
+    slow = /^PUT /
+    await nameAndSave('solo')
+    await mayOrder(false)
+    breaksOnce()
+    await answerAll()
+    assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [['one "solo"'], true, KEEPS])
   })
 }
 
