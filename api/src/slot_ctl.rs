@@ -1022,6 +1022,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             let timed_out = matches!(fault, RunError::TimedOut);
             let landed = matches!(fault, RunError::Landed(_));
             let not_pulled = matches!(fault, RunError::NotPulled);
+            let not_sent = matches!(fault, RunError::NotSent);
             let (status, error) = match fault {
                 RunError::Failed(error) | RunError::Landed(error) => ("error", error),
                 RunError::NotPulled => ("error", REFUSED.to_owned()),
@@ -1051,6 +1052,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                     before.map(|c| c.version).filter(|v| vnum(v).is_some()).unwrap_or_default()
                 };
                 ctl.save(&event, |disk| {
+                    if not_sent && by_hand && disk.live_top == plan.version {
+                        disk.live_top = top_before;
+                    }
                     if plan.op == "promote" {
                         disk.run_ended(&plan, extra.rollback, &error);
                     }
@@ -1223,6 +1227,10 @@ impl Ctl {
         self.follow.lock().unwrap_or_else(|e| e.into_inner()).runner_seen = Some((Instant::now(), seen.clone()));
         seen
     }
+}
+
+pub(crate) fn runner_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(crate::script_run::ANSWER_WAIT).redirect(reqwest::redirect::Policy::none()).build()
 }
 
 pub(crate) fn ctl(dir: PathBuf, token: String, runner_url: String, runner_token: String, github: Option<Arc<GitHubGate>>, http: reqwest::Client) -> Arc<Ctl> {

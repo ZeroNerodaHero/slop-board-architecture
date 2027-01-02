@@ -3277,6 +3277,7 @@ async fn train_check(app: &App, watch: &crate::live_follow::Watch, step: &crate:
 async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateTime<Utc>) -> (String, String, String, bool) {
     use crate::live_follow::{newer, Beta, Step};
     use crate::slot_ctl::Promoted;
+    let still_away = app.slots.runner_still_away().await;
     let mut beta = match api_health(&app.hooks, &app.cfg.live.beta_url).await {
         Ok(health) => match (beta_pages(&app.hooks, &app.cfg.live.beta_url).await, app.slots.slot_on(crate::slot_ctl::FOLLOWER)) {
             (Err(e), _) => Beta { trouble: Some(format!("beta {e}")), ..Beta::default() },
@@ -3362,7 +3363,7 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         app.slots.change_train(|t| t.board.waiting.clone_from(&status));
         (status, version, from, false)
     };
-    if app.slots.runner_still_away().await {
+    if still_away {
         return away(version, from);
     }
     let (admin, blog) = app.slots.with_owed(diff.admin, diff.blog, &from, now);
@@ -4302,7 +4303,7 @@ pub async fn run() -> anyhow::Result<()> {
             std::env::var("SLOTS_RUNNER_URL").unwrap_or_default(),
             std::env::var("SLOTS_RUNNER_TOKEN").unwrap_or_default(),
             Some(github_for_slots),
-            reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(crate::script_run::ANSWER_WAIT).build()?,
+            crate::slot_ctl::runner_client()?,
         ),
         follow_alerts: Arc::default(),
         wake: Arc::default(),
@@ -6813,7 +6814,8 @@ mod tests {
         }
 
         fn runner_at(&mut self, addr: std::net::SocketAddr) -> std::net::SocketAddr {
-            self.app.slots = crate::slot_ctl::ctl(self.dir.clone(), DEPLOY_TOKEN.into(), format!("http://{addr}/run"), "runner-token-0123456789abcdef0123".into(), None, quick(false));
+            let github = Some(self.app.github.clone());
+            self.app.slots = crate::slot_ctl::ctl(self.dir.clone(), DEPLOY_TOKEN.into(), format!("http://{addr}/run"), "runner-token-0123456789abcdef0123".into(), github, crate::slot_ctl::runner_client().unwrap());
             self.app.slots.set_live_on(true);
             self.app.slots.set_trains(self.app.cfg.live.trains);
             self.restart();
@@ -7045,6 +7047,7 @@ mod tests {
     #[tokio::test]
     async fn while_the_runner_is_away_the_page_says_so_and_nothing_is_marked_as_used() {
         let mut r = Rail::new("rail-away").await;
+        r.fake.lock().unwrap().files = vec![file("blog/web/src/app.tsx", "modified")];
         r.merge("v902", 12).await;
         r.run(89).await;
         let before = state_file(&r);
@@ -7071,8 +7074,70 @@ mod tests {
         r.runner_at(addr);
         assert_eq!(r.tick(10).await, "runner is away, v903 waits", "a restart of stats keeps the train");
         open_door(addr, site).await;
-        assert_eq!(r.tick(10).await, "promoted v903 from v901");
+        assert_eq!(r.tick(10).await, "promoted v903 from v901 with blog");
         assert_eq!((r.runs(), r.last()), (1, left("train", "v903", "v901")));
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_that_is_refused_too_does_not_use_the_train_up() {
+        for pressed in ["v902", "v903"] {
+            let mut r = Rail::new(&format!("rail-refused-hand-{pressed}")).await;
+            r.merge("v902", 12).await;
+            r.run(89).await;
+            let addr = closed_door();
+            let site = r.runner_at(addr);
+            assert_eq!(r.tick(60).await, "runner is away, v902 waits");
+            assert_eq!(by_hand(&r.app, pressed).await, 503);
+            assert_eq!(state_file(&r)["live_top"], "v901");
+            assert_eq!(state_file(&r)["current"]["main"]["failed"], true, "the person is still told");
+            assert_eq!(r.tick(10).await, "runner is away, v902 waits");
+            open_door(addr, site).await;
+            r.tick(10).await;
+            assert_eq!((r.runs(), r.last()), (1, left("train", "v902", "v901")), "after {pressed} by hand");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_while_the_runner_is_asked_is_not_written_over() {
+        let mut r = Rail::new("rail-away-hand").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        let addr = closed_door();
+        let site = r.runner_at(addr);
+        assert_eq!(r.tick(60).await, "runner is away, v902 waits");
+        let app = r.app.clone();
+        let asked = move || {
+            let app = app.clone();
+            async move {
+                assert_eq!(by_hand(&app, "v903").await, 200);
+                StatusCode::NOT_FOUND
+            }
+        };
+        let run = move |Json(plan): Json<Value>| async move { StatusCode::from_u16(reqwest::Client::new().post(format!("http://{site}/run")).json(&plan).send().await.unwrap().status().as_u16()).unwrap() };
+        let door = tokio::net::TcpListener::bind(addr).await.unwrap();
+        tokio::spawn(async move { axum::serve(door, Router::new().route("/run/follow", get(asked)).route("/run", post(run))).await.unwrap() });
+        let status = r.tick(10).await;
+        assert_eq!((sent_to_main(&r.fake), r.live()), (vec!["v903 hand".to_owned()], "v903".to_owned()), "{status}");
+    }
+
+    #[tokio::test]
+    async fn a_plan_that_was_sent_and_redirected_to_a_closed_port_is_not_sent_again() {
+        let mut r = Rail::new("rail-redirect").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        let (addr, nobody) = (closed_door(), closed_door());
+        r.runner_at(addr);
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = sent.clone();
+        let run = move || async move {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (StatusCode::TEMPORARY_REDIRECT, [("location", format!("http://{nobody}/run"))])
+        };
+        let door = tokio::net::TcpListener::bind(addr).await.unwrap();
+        tokio::spawn(async move { axum::serve(door, Router::new().route("/run", post(run))).await.unwrap() });
+        assert!(r.tick(60).await.starts_with("failed v902 (runner refused)"));
+        r.run(3).await;
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -7140,6 +7205,7 @@ mod tests {
         let status = r.tick(60).await;
         assert!(status.starts_with("v902 failed its check (") && status.ends_with(") and the rollback to v901 failed (runner is unreachable)"), "{status}");
         assert_eq!(r.app.slots.live_status()["last"]["action"], "rollback failed");
+        assert_eq!(state_file(&r)["current"]["main"]["failed"], true);
     }
 
     #[tokio::test]
