@@ -3357,6 +3357,14 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         app.slots.audit_live("hold", &version, "held", &detail);
         return (format!("held {version} ({detail}) until someone promotes it"), version, from, false);
     }
+    let away = |version: String, from: String| {
+        let status = format!("runner is away, {version} waits");
+        app.slots.change_train(|t| t.board.waiting.clone_from(&status));
+        (status, version, from, false)
+    };
+    if app.slots.runner_still_away().await {
+        return away(version, from);
+    }
     let (admin, blog) = app.slots.with_owed(diff.admin, diff.blog, &from, now);
     let services = app.slots.live_plan(admin, blog);
     let started = crate::slot_ctl::Live { kind: kind.into(), ..live_record("started", &version, &from, "", services.clone(), ("", "")) };
@@ -3372,6 +3380,10 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         Promoted::Busy => {
             app.slots.train_stays(state, due);
             return (format!("runner busy, {version} waits"), version, from, false);
+        }
+        Promoted::Away => {
+            app.slots.train_stays(state, due);
+            return away(version, from);
         }
         Promoted::Refused(why) | Promoted::Replaced(why) => {
             app.slots.train_stays(state, due);
@@ -3672,6 +3684,7 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
         other => {
             let e = match other {
                 Promoted::Busy => "runner busy".to_owned(),
+                Promoted::Away => crate::slot_ctl::UNREACHABLE.to_owned(),
                 Promoted::TimedOut => "timed out".to_owned(),
                 Promoted::Refused(e) | Promoted::Failed(e) => e,
                 Promoted::Done | Promoted::Replaced(_) => String::new(),
@@ -6799,6 +6812,14 @@ mod tests {
             self.watch = self.app.slots.kept_watch();
         }
 
+        fn runner_at(&mut self, addr: std::net::SocketAddr) -> std::net::SocketAddr {
+            self.app.slots = crate::slot_ctl::ctl(self.dir.clone(), DEPLOY_TOKEN.into(), format!("http://{addr}/run"), "runner-token-0123456789abcdef0123".into(), None, quick(false));
+            self.app.slots.set_live_on(true);
+            self.app.slots.set_trains(self.app.cfg.live.trains);
+            self.restart();
+            self.app.cfg.live.live_url.trim_start_matches("http://").trim_end_matches("/live").parse().unwrap()
+        }
+
         fn live(&self) -> String {
             self.fake.lock().unwrap().live.clone()
         }
@@ -6957,6 +6978,168 @@ mod tests {
         r.fake.lock().unwrap().answers.push_back((false, 423, 0));
         assert_eq!(r.tick(60).await, "runner busy, v902 waits");
         assert_eq!(r.tick(10).await, "promoted v902 from v901");
+    }
+
+    fn closed_door() -> std::net::SocketAddr {
+        static TRIED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        loop {
+            let tried = TRIED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let port = 20_000 + (std::process::id().wrapping_mul(97).wrapping_add(tried) % 12_000) as u16;
+            if let Ok(free) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                return free.local_addr().unwrap();
+            }
+        }
+    }
+
+    async fn open_door(addr: std::net::SocketAddr, site: std::net::SocketAddr) {
+        let door = tokio::net::TcpListener::bind(addr).await.unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut came, _)) = door.accept().await {
+                tokio::spawn(async move {
+                    let mut there = tokio::net::TcpStream::connect(site).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut came, &mut there).await;
+                });
+            }
+        });
+    }
+
+    async fn sent_to(came: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut got = vec![];
+        while !got.ends_with(b"}") && came.read_buf(&mut got).await.is_ok_and(|n| n > 0) {}
+        String::from_utf8(got).unwrap()
+    }
+
+    async fn answer_once_then_close(addr: std::net::SocketAddr, then: impl FnOnce() + Send + 'static) {
+        use tokio::io::AsyncWriteExt;
+        let door = tokio::net::TcpListener::bind(addr).await.unwrap();
+        tokio::spawn(async move {
+            let (mut came, _) = door.accept().await.unwrap();
+            drop(door);
+            assert!(sent_to(&mut came).await.starts_with("POST /run "));
+            then();
+            came.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{}").await.unwrap();
+        });
+    }
+
+    fn state_file(r: &Rail) -> Value {
+        serde_json::from_slice(&std::fs::read(r.dir.join("slot-state.json")).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_runner_that_refuses_one_connection_at_the_hour_does_not_use_the_version_up() {
+        let mut r = Rail::new("rail-refused").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        let addr = closed_door();
+        let site = r.runner_at(addr);
+        let refused = r.tick(60).await;
+        open_door(addr, site).await;
+        let next = r.tick(10).await;
+        assert_eq!((r.runs(), r.live()), (1, "v902".to_owned()), "first '{refused}', 10 seconds later '{next}'");
+        assert_eq!((next.as_str(), r.last()), ("promoted v902 from v901", left("train", "v902", "v901")));
+        assert_eq!(r.run(130).await, "current v902, nothing new");
+        assert_eq!(r.runs(), 1, "it leaves once");
+    }
+
+    #[tokio::test]
+    async fn while_the_runner_is_away_the_page_says_so_and_nothing_is_marked_as_used() {
+        let mut r = Rail::new("rail-away").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        let before = state_file(&r);
+        let addr = closed_door();
+        let site = r.runner_at(addr);
+        assert_eq!(r.tick(60).await, "runner is away, v902 waits");
+        assert_eq!(r.app.slots.train_status(false)["waiting"], "runner is away, v902 waits");
+        assert_eq!(r.app.slots.train_status(false)["next_version"], "v902");
+        let after = state_file(&r);
+        for same in ["live_top", "live", "owed", "current"] {
+            assert_eq!(after[same], before[same], "{same}");
+        }
+        assert_eq!(after["train"]["due"], "2027-01-01T20:00:00Z");
+        assert_eq!(r.app.slots.live_status()["failed"], false);
+        let tried = || std::fs::read_to_string(r.dir.join("slot-audit.jsonl")).unwrap().lines().filter(|l| l.contains("runner is unreachable")).count();
+        assert_eq!(tried(), 1);
+        for _ in 0..30 {
+            assert_eq!(r.tick(10).await, "runner is away, v902 waits");
+        }
+        let tried = || std::fs::read_to_string(r.dir.join("slot-audit.jsonl")).unwrap().lines().filter(|l| l.contains("runner is unreachable")).count();
+        assert_eq!(tried(), 1, "a runner that stays away does not fill the audit file");
+        r.merge("v903", 13).await;
+        assert_eq!(r.run(25).await, "runner is away, v903 waits", "the newest ready version takes the train");
+        r.runner_at(addr);
+        assert_eq!(r.tick(10).await, "runner is away, v903 waits", "a restart of stats keeps the train");
+        open_door(addr, site).await;
+        assert_eq!(r.tick(10).await, "promoted v903 from v901");
+        assert_eq!((r.runs(), r.last()), (1, left("train", "v903", "v901")));
+    }
+
+    #[tokio::test]
+    async fn a_hotfix_waits_for_a_runner_that_refuses_the_connection() {
+        let mut r = Rail::new("rail-refused-hotfix").await;
+        r.fake.lock().unwrap().labelled = vec![12];
+        r.merge("v902", 12).await;
+        r.tick(30).await;
+        let addr = closed_door();
+        let site = r.runner_at(addr);
+        assert_eq!(r.tick(60).await, "runner is away, v902 waits");
+        open_door(addr, site).await;
+        assert_eq!(r.tick(10).await, "promoted v902 from v901 as a hotfix");
+        assert_eq!(r.runs(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_error_after_the_plan_was_sent_never_sends_it_again() {
+        let mut r = Rail::new("rail-cut").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        let addr = closed_door();
+        r.runner_at(addr);
+        let door = tokio::net::TcpListener::bind(addr).await.unwrap();
+        let got = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let kept = got.clone();
+        tokio::spawn(async move {
+            while let Ok((mut came, _)) = door.accept().await {
+                let sent = sent_to(&mut came).await;
+                kept.lock().unwrap().push(sent);
+            }
+        });
+        assert_eq!(r.tick(60).await, "failed v902 (runner is unreachable), live left as the runner left it");
+        assert_eq!(r.tick(10).await, "v902 failed (runner is unreachable), waits for a newer build");
+        r.run(130).await;
+        let got = got.lock().unwrap();
+        assert_eq!((got.len(), got[0].contains("\"op\":\"promote\"")), (1, true), "the next train does not send it either");
+        assert_eq!(state_file(&r)["live_top"], "v902");
+    }
+
+    #[tokio::test]
+    async fn a_second_roll_that_is_refused_is_not_a_train_that_never_left() {
+        let mut r = Rail::new("rail-second-roll").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        let addr = closed_door();
+        r.runner_at(addr);
+        r.app.slots.set_landed(Arc::new(|_, _| Box::pin(async { Err("1 of 2 instances not on v902".to_owned()) })));
+        answer_once_then_close(addr, || {}).await;
+        assert_eq!(r.tick(60).await, "failed v902 (1 of 2 instances not on v902; the second roll failed: runner is unreachable), live left as the runner left it");
+        assert!(r.tick(10).await.ends_with(", waits for a newer build"));
+        assert_eq!(state_file(&r)["live_top"], "v902");
+    }
+
+    #[tokio::test]
+    async fn a_rollback_the_runner_refuses_is_still_told_as_failed() {
+        let mut r = Rail::new("rail-refused-back").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        r.fake.lock().unwrap().news_down = true;
+        let addr = closed_door();
+        r.runner_at(addr);
+        let fake = r.fake.clone();
+        answer_once_then_close(addr, move || fake.lock().unwrap().live = "v902".into()).await;
+        let status = r.tick(60).await;
+        assert!(status.starts_with("v902 failed its check (") && status.ends_with(") and the rollback to v901 failed (runner is unreachable)"), "{status}");
+        assert_eq!(r.app.slots.live_status()["last"]["action"], "rollback failed");
     }
 
     #[tokio::test]

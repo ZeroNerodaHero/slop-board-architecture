@@ -217,6 +217,7 @@ struct Marks {
     replacing: Option<(chrono::DateTime<chrono::Utc>, Option<chrono::DateTime<chrono::Utc>>)>,
     runner_swap: Option<Instant>,
     checking_live: bool,
+    runner_away: bool,
 }
 
 pub(crate) struct CheckingLive(Arc<Ctl>);
@@ -861,6 +862,7 @@ fn already_on(cur: Option<&Current>, plan: &Plan, redeploy: bool, finished_since
 
 enum RunError {
     Busy,
+    NotSent,
     TimedOut,
     Failed(String),
     Landed(String),
@@ -953,6 +955,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     if by_hand && changed.is_none() && !matches!(ran, Err(RunError::Busy)) {
         log::warn!("main {} by hand: no answer on whether admin or blog changed, the next version sends both", plan.version);
     }
+    let train = plan.op == "promote" && extra.by_auto && !extra.rollback;
     match ran {
         Ok(()) => {
             let ms = started.elapsed().as_millis() as u64;
@@ -988,8 +991,9 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             }
             Ok(Json(json!({ "ok": true, "slot": plan.slot, "version": plan.version, "services": plan.services, "duration_ms": ms })))
         }
-        Err(RunError::Busy) => {
-            let event = note("busy", BUSY, 0);
+        Err(fault) if matches!(fault, RunError::Busy) || (train && matches!(fault, RunError::NotSent)) => {
+            let (status, error, code) = if matches!(fault, RunError::Busy) { ("busy", BUSY, StatusCode::LOCKED) } else { ("error", UNREACHABLE, StatusCode::BAD_GATEWAY) };
+            let event = note(status, error, 0);
             if kept {
                 let slot = plan.slot.clone();
                 ctl.save(&event, |disk| {
@@ -1011,7 +1015,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             } else {
                 ctl.audit(&event);
             }
-            Err((StatusCode::LOCKED, Json(json!({ "error": BUSY }))))
+            Err((code, Json(json!({ "error": error }))))
         }
         Err(fault) => {
             let ms = started.elapsed().as_millis() as u64;
@@ -1021,6 +1025,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             let (status, error) = match fault {
                 RunError::Failed(error) | RunError::Landed(error) => ("error", error),
                 RunError::NotPulled => ("error", REFUSED.to_owned()),
+                RunError::NotSent => ("error", UNREACHABLE.to_owned()),
                 _ => ("timed out", TIMED_OUT.to_owned()),
             };
             if landed && plan.op == "promote" && !extra.by_auto {
@@ -1084,6 +1089,7 @@ async fn check_landed(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunEr
         Ok(()) => {}
         Err(RunError::Failed(e)) => return Err(RunError::Landed(format!("{first}; the second roll failed: {e}"))),
         Err(RunError::NotPulled) => return Err(RunError::Landed(format!("{first}; the second roll failed: {REFUSED}"))),
+        Err(RunError::NotSent) => return Err(RunError::Landed(format!("{first}; the second roll failed: {UNREACHABLE}"))),
         Err(RunError::Busy) => return Err(RunError::Landed(format!("{first}; the runner was busy for a second roll"))),
         Err(e) => return Err(e),
     }
@@ -1111,7 +1117,11 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
         .json(&wire)
         .send()
         .await
-        .map_err(|e| if e.is_timeout() && !e.is_connect() { RunError::TimedOut } else { RunError::Failed(UNREACHABLE.into()) })?;
+        .map_err(|e| match (e.is_connect(), e.is_timeout()) {
+            (true, _) => RunError::NotSent,
+            (_, true) => RunError::TimedOut,
+            _ => RunError::Failed(UNREACHABLE.into()),
+        })?;
     if res.status() == reqwest::StatusCode::LOCKED {
         return Err(RunError::Busy);
     }
@@ -1135,6 +1145,7 @@ async fn call_runner(ctl: &Ctl, plan: &Plan, extra: &Extra) -> Result<(), RunErr
 pub(crate) const RUNNER_SWAP_WAIT: Duration = Duration::from_secs(150);
 const RUNNER_SEEN_FOR: Duration = Duration::from_secs(15);
 const RUNNER_SWAP_EVERY: Duration = Duration::from_millis(500);
+const RUNNER_AWAY_ASK: Duration = Duration::from_secs(15);
 
 impl Ctl {
     pub(crate) fn runner_swapping(&self) -> bool {
@@ -1151,6 +1162,17 @@ impl Ctl {
             tokio::time::sleep(RUNNER_SWAP_EVERY).await;
         }
         self.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_swap = None;
+    }
+
+    pub(crate) async fn runner_still_away(&self) -> bool {
+        if !self.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_away {
+            return false;
+        }
+        let url = format!("{}/follow", self.runner_url.trim_end_matches('/'));
+        let asked = self.http.get(url).bearer_auth(&self.runner_token).timeout(RUNNER_AWAY_ASK).send().await;
+        let away = asked.is_err_and(|e| e.is_connect());
+        self.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_away = away;
+        away
     }
 
     async fn ask_runner_follow(&self) -> Option<Value> {
@@ -1431,6 +1453,7 @@ pub(crate) async fn follow_main(ctl: &Arc<Ctl>, latest: &str) -> Followed {
 
 pub(crate) enum Promoted {
     Busy,
+    Away,
     Done,
     TimedOut,
     Refused(String),
@@ -1863,6 +1886,10 @@ async fn run_live_turn(ctl: &Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, v
     match run_and_save(ctl.clone(), turn, plan, AUTO.into(), "stats".into(), false, arrived, extra).await {
         Ok(_) => Promoted::Done,
         Err((code, _)) if code == StatusCode::LOCKED => Promoted::Busy,
+        Err((code, _)) if code == StatusCode::BAD_GATEWAY => {
+            ctl.marks.lock().unwrap_or_else(|e| e.into_inner()).runner_away = true;
+            Promoted::Away
+        }
         Err((code, _)) if code == StatusCode::CONFLICT => Promoted::Done,
         Err((code, _)) if code == StatusCode::GATEWAY_TIMEOUT => Promoted::TimedOut,
         Err((_, Json(body))) => Promoted::Failed(body["error"].as_str().unwrap_or("runner refused").to_owned()),
