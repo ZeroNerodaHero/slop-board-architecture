@@ -133,7 +133,7 @@ test('at most three new threads come in at once, and a list with room takes them
   assert.equal(settleHeld(few, { ...bare, shown: few.map((item) => item.id), pool: [...news, ...few], since: 1000, most: 16, grows: true }).length, 11)
 })
 
-test('a hidden word in the title or anywhere in the text hides the thread, without marks and links', () => {
+test('a hidden word in the title or anywhere in the text hides the thread, an address too', () => {
   const words = { words: ['rotten'] }
   const cards = [
     card('tech', 'fine', 1, 'nothing here'),
@@ -143,8 +143,8 @@ test('a hidden word in the title or anywhere in the text hides the thread, witho
     { ...card('tech', 'link', 1, 'short'), opText: 'see [this](https://example.com/rotten)' }
   ]
   const hidden = hiddenThreads(cards, words)
-  assert.deepEqual([...hidden].sort(), ['tech/deep', 'tech/label', 'tech/title'])
-  assert.deepEqual(classifiedThreads([{ color: 'a', cards }], [], hidden).map((item) => item.slug).sort(), ['fine', 'link'])
+  assert.deepEqual([...hidden].sort(), ['tech/deep', 'tech/label', 'tech/link', 'tech/title'])
+  assert.deepEqual(classifiedThreads([{ color: 'a', cards }], [], hidden).map((item) => item.slug).sort(), ['fine'])
   assert.equal(hiddenThreads(cards, { words: [] }), NONE_HIDDEN)
   assert.equal(hiddenThreads(cards, { words: ['absent'] }), NONE_HIDDEN)
 })

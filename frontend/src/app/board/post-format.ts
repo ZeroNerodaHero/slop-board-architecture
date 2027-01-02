@@ -2,13 +2,12 @@ import { cloneElement, createElement, type ReactNode } from 'react'
 
 import type { Signs } from '../../shared-components/about/sign-font.ts'
 import { markedPieces, type Pieces } from '../../shared-components/direction-marks.ts'
-import { realHost, shownHost } from '../../utils/real-host.ts'
+import { realHost } from '../../utils/real-host.ts'
 
 export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'bare'; href: string; text: string; host: string | null }
   | { kind: 'quote'; id: number; text: string }
-  | { kind: 'link'; href: string; label: string; text: string; host: string | null }
   | { kind: 'em' | 'strong'; children: Inline[] }
 
 export type LinkPart = Extract<Inline, { href: string }>
@@ -23,13 +22,10 @@ export interface FormatParts {
 }
 
 export const POSTER_FROM = 'a poster put this link here.'
-const LABEL_MAX = 120
 const DEST_MAX = 500
 const ACTING_PATHS = ['/api', '/chat/', '/rt', '/events', '/voice', '/_slot/', '/link', '/oauth']
 const OPEN_BEFORE = new Set(['(', '[', '{', '"', "'", '>', '\u201c', '\u2018', '\u00ab'])
 const OPEN_AFTER = new Set(['[', '(', '"', "'", '\u201c', '\u2018', '\u00ab'])
-const LINK_OPENERS = new Set(['*', '(', '[', '{', '"', "'", '\u201c', '\u2018', '\u00ab'])
-const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
 const HOST_MAX = 80
 const LOCAL_TLDS = new Set(['localhost', 'local', 'localdomain', 'internal', 'lan', 'home', 'arpa'])
 const DEST_BAD = new Set(['<', '>', '"', '`', '\\', '[', ']'])
@@ -76,10 +72,12 @@ function charAt(line: string, at: number): string | undefined {
 
 function bareEnd(line: string, from: number, starOpen: boolean): number {
   const extra: Record<string, number> = { ')': 0, '}': 0 }
+  const bracketed = from >= 2 && line.startsWith('](', from - 2)
   let end = from
   for (; end < line.length; end++) {
     const ch = line.charAt(end)
     if (space(ch) || DEST_BAD.has(ch) || BARE_STOPS.has(ch)) break
+    if (bracketed && ch === ')' && extra[ch] === 0) break
     for (const close in BARE_PAIRS) {
       if (ch === close) extra[close]!++
       else if (ch === BARE_PAIRS[close]) extra[close]!--
@@ -92,27 +90,6 @@ function bareEnd(line: string, from: number, starOpen: boolean): number {
     end--
   }
   return end
-}
-
-function gap(ch: string | undefined): boolean {
-  return ch === undefined || ch === ' ' || ch === '\t'
-}
-
-function standsAlone(line: string, at: number, end: number): boolean {
-  let left = at
-  for (let n = 0; n < 4 && left > 0; n++) {
-    const ch = line.charAt(left - 1)
-    if (!LINK_OPENERS.has(ch) && !(ch === '>' && left - 1 === 0)) break
-    left--
-  }
-  if (!gap(charBefore(line, left))) return false
-  let right = end
-  for (let n = 0; n < 6; n++) {
-    const ch = charAt(line, right)
-    if (ch === undefined || !PUNCT.test(ch)) break
-    right += ch.length
-  }
-  return gap(charAt(line, right))
 }
 
 function startsHttp(text: string, at: number): number {
@@ -205,118 +182,11 @@ export function safeHref(dest: string, origin?: string): string | null {
   return withoutList(url)
 }
 
-const SCRIPTS = [
-  /\p{Script=Latin}/u,
-  /\p{Script=Cyrillic}/u,
-  /\p{Script=Greek}/u,
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u,
-  /\p{Script=Hangul}/u,
-  /\p{Script=Arabic}/u,
-  /\p{Script=Hebrew}/u,
-  /\p{Script=Devanagari}/u,
-  /\p{Script=Thai}/u
-]
-const WORD = /[\p{L}\p{N}\p{M}]/u
-const LETTER = /\p{L}/u
-const PUNCT = /\p{P}/u
-
-function oneScript(word: string[]): boolean {
-  let script: RegExp | null = null
-  for (const ch of word) {
-    if (!LETTER.test(ch)) continue
-    if (script) {
-      if (!script.test(ch)) return false
-      continue
-    }
-    script = SCRIPTS.find((each) => each.test(ch)) ?? null
-    if (!script) return false
-  }
-  return true
-}
-
-const UNSEEN = /[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
-
-const NOT_PLAIN = /[\p{Lm}\ua78f]|(?![0-9])\p{N}|>>[0-9]/u
-const MARK = /\p{M}/u
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u
-
-function plainLabel(label: string): boolean {
-  if (UNSEEN.test(label)) return false
-  const normal = label.normalize('NFKC')
-  if (NOT_PLAIN.test(normal) || !LETTER_OR_DIGIT.test(normal)) return false
-  const chars = Array.from(normal)
-  let word: string[] = []
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i] ?? ''
-    if (WORD.test(ch)) {
-      if (word.length === 0 && MARK.test(ch)) return false
-      word.push(ch)
-      continue
-    }
-    if (!oneScript(word)) return false
-    word = []
-    if (ch === ' ') {
-      if (i === 0 || i === chars.length - 1 || chars[i - 1] === ' ') return false
-      continue
-    }
-    if (!PUNCT.test(ch)) return false
-    if (WORD.test(chars[i - 1] ?? '') && WORD.test(chars[i + 1] ?? '')) return false
-  }
-  return oneScript(word)
-}
-
-function sameAddress(label: string, href: string): boolean {
-  return /^[\x21-\x7e]+$/.test(label) && safeHref(label) === href
-}
-
-function labelHost(label: string, href: string): string | null {
-  if (sameAddress(label, href)) return realHost(label, href)
-  if (plainLabel(label)) return null
-  return shownHost(href)
-}
-
-function readLink(line: string, at: number, origin?: string): { end: number; href: string; label: string } | null {
-  let close = -1
-  const labelLimit = Math.min(line.length, at + 1 + LABEL_MAX + 1)
-  for (let i = at + 1; i < labelLimit; i++) {
-    const ch = line.charAt(i)
-    if (ch === '[') return null
-    if (ch === ']') {
-      close = i
-      break
-    }
-  }
-  if (close < 0 || line.charAt(close + 1) !== '(') return null
-  const start = close + 2
-  if (startsHttp(line, start) === 0) return null
-  let depth = 0
-  let end = -1
-  const destLimit = Math.min(line.length, start + DEST_MAX + 1)
-  for (let i = start; i < destLimit; i++) {
-    const ch = line.charAt(i)
-    if (ch === '(') depth++
-    else if (ch === ')') {
-      if (depth === 0) {
-        end = i
-        break
-      }
-      depth--
-    } else if (DEST_BAD.has(ch) || space(ch)) return null
-  }
-  if (end < 0) return null
-  const href = safeHref(line.slice(start, end), origin)
-  if (!href) return null
-  const label = line.slice(at + 1, close)
-  if (label.length === 0 || !label.trim()) return null
-  return { end: end + 1, href, label }
-}
-
 type Stars = { kind: 'stars'; text: string; open: boolean; close: boolean; pair: number; opened: boolean }
 type Token = Inline | Stars
 
 function tokens(line: string, origin?: string): Token[] {
   const out: Token[] = []
-  const bidi = BIDI.test(line)
   let starOpen = false
   let from = 0
   const flush = (to: number) => {
@@ -351,17 +221,6 @@ function tokens(line: string, origin?: string): Token[] {
       }
       i = end
       continue
-    }
-    if (ch === '[') {
-      const link = readLink(line, i, origin)
-      if (link) {
-        flush(i)
-        const alone = !bidi && standsAlone(line, i, link.end)
-        const host = alone ? labelHost(link.label, link.href) : shownHost(link.href)
-        out.push({ kind: 'link', href: link.href, label: link.label, text: line.slice(i, link.end), host })
-        from = i = link.end
-        continue
-      }
     }
     if (ch === '*') {
       let j = i
@@ -484,7 +343,6 @@ function plainParts(parts: Inline[]): string {
   let out = ''
   for (const part of parts) {
     if ('children' in part) out += plainParts(part.children)
-    else if (part.kind === 'link') out += part.label
     else out += part.text
   }
   return out
@@ -494,35 +352,12 @@ export function plainLine(line: string): string {
   return plainParts(parseLine(line).parts)
 }
 
-function httpPrefix(dest: string): boolean {
-  const lower = dest.toLowerCase()
-  return lower.startsWith('http://') || lower.startsWith('https://') || 'http://'.startsWith(lower) || 'https://'.startsWith(lower)
-}
-
-function trimCut(line: string): string {
-  const open = line.lastIndexOf('[')
-  if (open < 0 || line.length - open > LABEL_MAX + DEST_MAX + 3) return line
-  const close = line.indexOf('](', open)
-  if (close < 0) return line
-  const label = line.slice(open + 1, close)
-  if (!label.trim() || label.length > LABEL_MAX || label.includes(']')) return line
-  const dest = line.slice(close + 2)
-  if (!httpPrefix(dest)) return line
-  let depth = 0
-  for (const ch of dest) {
-    if (space(ch) || DEST_BAD.has(ch)) return line
-    if (ch === '(') depth++
-    else if (ch === ')' && --depth < 0) return line
-  }
-  return line.slice(0, open) + label
-}
-
 export function plainPost(text: string, cut = false): string {
   const lines = normalize(text).split('\n')
   return lines
     .map((line, i) => {
       if (!cut || i !== lines.length - 1) return plainLine(line)
-      return plainParts(parseLine(trimCut(line), undefined, true).parts)
+      return plainParts(parseLine(line, undefined, true).parts)
     })
     .join('\n')
 }
@@ -538,9 +373,14 @@ export function plainSnippet(text: string, max: number): string {
 }
 
 const URLS = /(?:https?:\/\/|www\.)\S+/gi
+const BRACKETED_URLS = /\]\(https?:\/\/[^\s()]*(?:\([^\s()]*\)[^\s()]*)*(?:\)|\(\S*)?/gi
+
+export function dropBracketedUrls(text: string): string {
+  return text.replace(BRACKETED_URLS, ']')
+}
 
 function stripUrls(text: string): string {
-  return text.replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
+  return dropBracketedUrls(text).replace(URLS, '').replace(/[ \t]{2,}/g, ' ').trim()
 }
 
 export function opLines(text: string, most = 140): string[] {
@@ -578,7 +418,7 @@ export function postLinks(text: string, origin?: string): LinkPart[] {
   const found: LinkPart[] = []
   const walk = (parts: Inline[]) => {
     for (const part of parts) {
-      if (part.kind === 'link' || part.kind === 'bare') found.push(part)
+      if (part.kind === 'bare') found.push(part)
       else if (part.kind === 'em' || part.kind === 'strong') walk(part.children)
     }
   }
@@ -598,8 +438,6 @@ export function renderInline(parts: Inline[], with_: FormatParts, key = ''): Rea
         return with_.link(part.href, part.text, k, part.host)
       case 'quote':
         return with_.quote ? with_.quote(part.id, k) : part.text
-      case 'link':
-        return with_.link(part.href, part.label, k, part.host)
       case 'em':
         return createElement('em', { key: k, className: 'italic' }, ...renderInline(part.children, with_, `${k}.`))
       case 'strong':

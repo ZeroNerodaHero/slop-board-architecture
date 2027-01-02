@@ -27,7 +27,7 @@ test('a thread found by its text is left out for a hidden word that its line doe
 })
 
 test('only words a reader sees count, as on the board', () => {
-  assert.deepEqual(shown([thread('link', { excerpt: 'a [good link](https://example.com/rotten) here' })]), ['link'])
+  assert.deepEqual(shown([thread('split', { excerpt: 'a *rot*ten core' }), thread('marked', { excerpt: 'a *rotten* core' }), thread('link', { excerpt: 'a [good link](https://example.com/rotten) here' })]), ['split'])
 })
 
 test('a thread without its first text is judged by its title and its line', () => {

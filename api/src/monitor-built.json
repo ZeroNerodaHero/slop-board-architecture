@@ -1119,14 +1119,14 @@
       "id": "small-markdown",
       "group": "posting",
       "name": "small markdown",
-      "what": "Posts can have italic, bold, links, headers and greentext.",
+      "what": "Posts can have italic, bold, headers and greentext, and a web address is a link.",
       "where": "any thread or reply you write",
       "date": "2026-12-18",
       "pr": 983,
       "how": [
-        "Write *italic*, **bold**, [link](https://example.com), # header or >greentext.",
-        "A link shows its site in brackets when its words or its address could mislead.",
-        "A plain web address is a link too, also one that starts with www."
+        "Write *italic*, **bold**, # header or >greentext.",
+        "A link shows its site in brackets when its address could mislead.",
+        "A web address is a link by itself, also one that starts with www."
       ],
       "also": [
         "formatting",
@@ -1148,7 +1148,7 @@
       "pr": 983,
       "how": [
         "It opens a small window with each example and how it looks.",
-        "The examples are italic, bold, a link, a header and greentext."
+        "The examples are italic, bold, a header and greentext."
       ],
       "also": [
         "format help",

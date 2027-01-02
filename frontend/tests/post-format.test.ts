@@ -22,8 +22,6 @@ function show(parts: Inline[]): string {
           return part.text
         case 'quote':
           return `q(${part.id})`
-        case 'link':
-          return `link(${part.label} → ${part.href})`
         default:
           return `${part.kind}(${show(part.children)})`
       }
@@ -52,7 +50,6 @@ const html = (text: string) =>
   )
 
 const same = (text: string) => assert.equal(fmt(text), text, text)
-const noLink = (text: string) => assert.ok(!parseInline(text, ORIGIN).some((part) => part.kind === 'link'), text)
 
 test('old posts keep their text exactly', () => {
   const cases = [
@@ -185,7 +182,7 @@ test('a bare address leaves the closing mark outside it', () => {
 
 const LONG = 'https://www.example.com/r/words/comments/1yy1ibt/some_long_title_of_a_page_that_never_ends_here/'
 const pieces = (parts: Inline[]): string =>
-  parts.map((part) => (part.kind === 'bare' ? `<${part.text}>` : part.kind === 'link' ? `<${part.label}|${part.href}>` : part.kind === 'quote' ? `q${part.id}` : 'children' in part ? `${part.kind}(${pieces(part.children)})` : part.text)).join('')
+  parts.map((part) => (part.kind === 'bare' ? `<${part.text}>` : part.kind === 'quote' ? `q${part.id}` : 'children' in part ? `${part.kind}(${pieces(part.children)})` : part.text)).join('')
 const drawnAs = (text: string, want: string) => assert.equal(pieces(parseLine(text, ORIGIN).parts), want, text)
 
 test('a plain address is a link to itself with the words as typed', () => {
@@ -208,7 +205,7 @@ test('a plain address is a link to itself with the words as typed', () => {
 
 test('the shape Billy typed is two links with the brackets around them as text', () => {
   drawnAs(`[${LONG}]${LONG})`, `[<${LONG}>]<${LONG}>)`)
-  drawnAs(`[${LONG}](${LONG})`, `<${LONG}|${LONG}>`)
+  drawnAs(`[${LONG}](${LONG})`, `[<${LONG}>](<${LONG}>)`)
 })
 
 test('an address ends before a bracket or a sign that is never part of it', () => {
@@ -247,7 +244,7 @@ test('a refused address stays plain text, whole and unchanged', () => {
   }
 })
 
-test('an address with a look-alike host shows the real one behind it, as a written link does', () => {
+test('an address with a look-alike host shows the real one behind it', () => {
   const host = (text: string) => postLinks(text, ORIGIN)[0]?.host
   assert.equal(host('https://\u0430pple.com/a'), 'xn--pple-43d.com')
   assert.equal(host('www.\u0430pple.com'), 'xn--pple-43d.com')
@@ -274,8 +271,8 @@ test('an address that opens another host than the typed one shows the real one b
 test('the links of a post come in the order they are drawn', () => {
   const text = 'a https://example.com/1 **b [two](https://example.com/2) www.example.com/3**\r\n\r\n>[x](https://127.0.0.1) https://example.com/4\n# *https://example.com/1*'
   assert.deepEqual(
-    postLinks(text, ORIGIN).map((part) => `${part.kind} ${part.href}`),
-    ['bare https://example.com/1', 'link https://example.com/2', 'bare https://www.example.com/3', 'bare https://example.com/4', 'bare https://example.com/1']
+    postLinks(text, ORIGIN).map((part) => part.href),
+    ['https://example.com/1', 'https://example.com/2', 'https://www.example.com/3', 'https://example.com/4', 'https://example.com/1']
   )
 })
 
@@ -296,24 +293,48 @@ test('a header is one level on its own line', () => {
 test('marks inside a greentext line keep it green', () => {
   assert.equal(line('>*tips fedora*'), 'green[>em(tips fedora)]')
   assert.equal(line('>be **me**'), 'green[>be strong(me)]')
-  assert.equal(line('>see [x](https://a.example)'), 'green[>see link(x → https://a.example/)]')
+  assert.equal(line('>see [x](https://a.example)'), 'green[>see [x](https://a.example)]')
 })
 
-test('links', () => {
-  assert.equal(fmt('[site](https://example.com)'), 'link(site → https://example.com/)')
-  assert.equal(fmt('[x](http://example.com)'), 'link(x → http://example.com/)')
-  assert.equal(fmt('[x](HTTPS://EXAMPLE.COM/Path)'), 'link(x → https://example.com/Path)')
-  assert.equal(fmt('[wiki](https://en.wikipedia.org/wiki/Foo_(bar))'), 'link(wiki → https://en.wikipedia.org/wiki/Foo_(bar))')
-  assert.equal(fmt('(see [wiki](https://en.wikipedia.org/wiki/Foo_(bar)))'), '(see link(wiki → https://en.wikipedia.org/wiki/Foo_(bar)))')
-  assert.equal(fmt('**[x](https://a.example)**'), 'strong(link(x → https://a.example/))')
-  assert.equal(fmt('[**x**](https://a.example)'), 'link(**x** → https://a.example/)')
-  assert.equal(fmt('[a](https://a.example) [b](https://b.example)'), 'link(a → https://a.example/) link(b → https://b.example/)')
-  assert.equal(fmt('[>>12](https://a.example)'), 'link(>>12 → https://a.example/)')
-  assert.equal(fmt('![alt](https://a.example/a.png)'), '!link(alt → https://a.example/a.png)')
-  assert.equal(fmt('[example.com](https://www.example.com/x)'), 'link(example.com → https://www.example.com/x)')
-  assert.equal(fmt('[x](https://a.example/?token=abc)'), 'link(x → https://a.example/?token=abc)')
-  assert.equal(fmt('[x](https://nodentity.xyz/board/tech)'), 'link(x → https://nodentity.xyz/board/tech)')
+test('words in brackets before an address stay as typed, and only the address is a link', () => {
+  const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)'
+  for (const [before, at, after] of [
+    ['[site](', 'https://example.com', ')'],
+    ['[x](', 'HTTPS://EXAMPLE.COM/Path', ')'],
+    ['[x](', 'www.example.com/a', ')'],
+    ['see [wiki](', wiki, ').'],
+    ['(see [wiki](', wiki, '))'],
+    ['[wiki](', wiki, ")'s"],
+    ['[x](', 'https://a.example', ')7'],
+    ['[x](', 'https://a.example', ').com'],
+    ['![alt](', 'https://a.example/a.png', ')'],
+    ['[a [b] c](', 'https://a.example', ')'],
+    ['[](', 'https://a.example', ')'],
+    ['>[x](', 'https://a.example', ')'],
+    ['[paypal.com](', 'https://evil.example', ')']
+  ] as const) {
+    drawnAs(before + at + after, `${before}<${at}>${after}`)
+    assert.equal(plainPost(before + at + after), before + at + after)
+  }
+  drawnAs('[a](https://a.example)[b](https://b.example)', '[a](<https://a.example>)[b](<https://b.example>)')
+  drawnAs('(https://example.com/a)b', '(<https://example.com/a)b>')
   assert.doesNotMatch(html('![alt](https://a.example/a.png)'), /<img/)
+})
+
+test('italic, bold, a header and greentext work around an address and around words in brackets before it', () => {
+  const at = 'https://example.com/a'
+  for (const [typed, drawn] of [[at, `<${at}>`], [`[x](${at})`, `[x](<${at}>)`]] as const) {
+    drawnAs(`*${typed}*`, `em(${drawn})`)
+    drawnAs(`**see ${typed}** ok`, `strong(see ${drawn}) ok`)
+    drawnAs(`***${typed}***`, `strong(em(${drawn}))`)
+    for (const [text, kind] of [[`# ${typed}`, 'header'], [`>${typed}`, 'green']] as const) {
+      const parsed = parseLine(text, ORIGIN)
+      assert.equal(parsed.kind, kind)
+      assert.equal(pieces(parsed.parts), (kind === 'green' ? '>' : '') + drawn)
+    }
+  }
+  drawnAs(`[**x**](${at})`, `[strong(x)](<${at}>)`)
+  drawnAs(`[*x](${at})* y`, `[em(x](<${at}>)) y`)
 })
 
 test('only absolute http and https addresses become links', () => {
@@ -366,38 +387,13 @@ test('only absolute http and https addresses become links', () => {
     '[x](http://192.168.1.1/reboot)',
     '[x](http://router/)',
     `[x](https://a.example/${'a'.repeat(490)})`,
-    `[${'a'.repeat(121)}](https://a.example)`,
-    '[](https://a.example)',
-    '[ ](https://a.example)',
-    '[a [b] c](https://a.example)',
     '[go](https://a..com)'
   ]
   for (const text of hostile) {
-    noLink(text)
-    for (const part of postLinks(text, ORIGIN)) assert.ok(part.kind === 'bare' && safeHref(part.text.replace(/^www/, 'https://www'), ORIGIN) === part.href && text.includes(part.text), text)
+    for (const part of postLinks(text, ORIGIN)) assert.ok(safeHref(part.text.replace(/^www/, 'https://www'), ORIGIN) === part.href && text.includes(part.text), text)
     assert.doesNotMatch(html(text), /href="(?!https:\/\/)|<img|<script/, text)
   }
   for (const text of ['[x](javascript:alert(1))', '[x](JaVaScRiPt:alert(1))', '[x](data:text/html,hi)', '[x](//evil.example)']) same(text)
-})
-
-test('a spoofing label still links but shows where it goes', () => {
-  for (const text of ['[www.google.com](https://evil.example)', '[`paypal.com`](https://evil.com)', '[paypal.com\u2026](https://evil.com)', '[paypal.com\u2122](https://evil.com)', '[\uff50\uff41\uff59\uff50\uff41\uff4c\uff0e\uff43\uff4f\uff4d](https://evil.com)']) {
-    const link = parseInline(text, ORIGIN).find((part) => part.kind === 'link')
-    assert.ok(link && link.kind === 'link' && link.host !== null, text)
-  }
-})
-
-test('a link label never carries a hidden character, and a bidi trick outside the label still links', () => {
-  assert.equal(fmt('\u202e[x](https://a.example)'), '\u202elink(x → https://a.example/)')
-  assert.equal(fmt('[x](https://аpple.com)'), 'link(x → https://xn--pple-43d.com/)')
-})
-
-test('nested brackets and parentheses fall back to text or link the inner one', () => {
-  assert.equal(fmt('[a [b](https://b.example)]'), '[a link(b → https://b.example/)]')
-  assert.equal(fmt('[[x]](https://a.example)'), '[[x]](https://a.example)')
-  assert.equal(fmt('[x](https://a.example/((a)))'), 'link(x → https://a.example/((a)))')
-  assert.equal(fmt('[x](https://a.example/(a)'), '[x](https://a.example/(a)')
-  noLink('[x](https://a.example/(a)')
 })
 
 test('safeHref refuses what is not plain http or https', () => {
@@ -408,31 +404,30 @@ test('safeHref refuses what is not plain http or https', () => {
   assert.equal(safeHref('https://u@a.example'), null)
 })
 
-test('quote links work as before and only count outside links', () => {
+test('quote links work as before also inside brackets before an address', () => {
   assert.equal(fmt('>>123 and >>45'), 'q(123) and q(45)')
   assert.equal(fmt('*>>12 yes*'), '*q(12) yes*')
   assert.equal(fmt('**hi** >>9'), 'strong(hi) q(9)')
-  assert.deepEqual(quoteIds('>>1 [>>2](https://a.example) >>3'), [1, 3])
+  assert.deepEqual(quoteIds('>>1 [>>2](https://a.example) >>3'), [1, 2, 3])
   assert.equal(fmt('https://example.com/>>123'), 'https://example.com/q(123)')
   assert.equal(fmt('see https://example.com>>45 ok'), 'see https://example.comq(45) ok')
   assert.deepEqual(quoteIds('https://example.com/>>123 and http://a.example/x>>9'), [123, 9])
-  assert.ok(!parseInline('https://example.com/>>123', ORIGIN).some((part) => part.kind === 'link'))
   assert.match(html('>>7'), /<button>&gt;&gt;7<\/button>/)
 })
 
 test('plain text drops the marks and keeps the words', () => {
-  assert.equal(plainPost('**a** [b](https://a.example) # c'), 'a b # c')
+  assert.equal(plainPost('**a** [b](https://a.example) # c'), 'a [b](https://a.example) # c')
   assert.equal(plainPost('# title'), 'title')
   assert.equal(plainPost('>be *me*'), '>be me')
   assert.equal(plainPost('2*3*4 and f**k'), '2*3*4 and f**k')
-  assert.equal(plainPost('see [label](https://exam', true), 'see label')
-  assert.equal(plainPost('see [label](', true), 'see label')
+  assert.equal(plainPost('see [label](https://exam', true), 'see [label](https://exam')
+  assert.equal(plainPost('see [label](', true), 'see [label](')
   assert.equal(plainPost('see [lab', true), 'see [lab')
   assert.equal(plainPost('hey **bol', true), 'hey **bol')
   assert.equal(plainPost('hey **bol'), 'hey **bol')
   assert.equal(plainPost('**read this https://example.com/very', true), '**read this https://example.com/very')
   assert.equal(plainPost('*see >>12 and', true), '*see >>12 and')
-  assert.equal(plainPost('**bold [a](https://a.com) and', true), '**bold a and')
+  assert.equal(plainPost('**bold [a](https://a.com) and', true), '**bold [a](https://a.com) and')
   assert.equal(plainPost('2*3*4 \\*x', true), '2*3*4 \\*x')
   assert.equal(plainPost('**done** and *x', true), 'done and *x')
   assert.equal(plainSnippet('x'.repeat(10) + ' *a', 13), 'xxxxxxxxxx *a')

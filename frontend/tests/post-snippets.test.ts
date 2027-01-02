@@ -10,42 +10,7 @@ const { parseInline, parseLine, plainSnippet, quoteIdsOf } = await import('../sr
 const ORIGIN = 'https://nodentity.xyz'
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
-function hostOf(text: string) {
-  const link = parseInline(text, ORIGIN).find((part) => part.kind === 'link')
-  assert.ok(link && link.kind === 'link', `${JSON.stringify(text)} is a link`)
-  return link.host
-}
-
 const cut = (text: string, max: number) => plainSnippet(Array.from(text).slice(0, max).join(''), max)
-
-test('a link followed by sentence punctuation and a space or the line end shows no host', () => {
-  for (const text of [
-    'see [here](https://a.example).',
-    'see [here](https://a.example). next',
-    '[here](https://a.example), and',
-    'is it [here](https://a.example)?',
-    '([here](https://a.example))',
-    '"[here](https://a.example)"',
-    'wow [here](https://a.example)!!',
-    'see [here](https://a.example)...'
-  ])
-    assert.equal(hostOf(text), null, text)
-})
-
-test('a link glued to a word, a dot or another link shows the host', () => {
-  for (const text of [
-    'pay[pal](https://evil.com)',
-    '7[a](https://evil.com)',
-    'paypal.[com](https://evil.com)',
-    '[pay](https://evil.com)pal',
-    '[a](https://evil.com)7',
-    '[paypal](https://evil.com).com',
-    "[paypal](https://evil.com)'s",
-    '[paypal](https://evil.com)...com',
-    '[paypal.](https://evil.com)[com](https://evil.com)'
-  ])
-    assert.equal(hostOf(text), 'evil.com', text)
-})
 
 test('a cut snippet keeps what the thread page would show as text', () => {
   assert.match(cut('c'.repeat(120) + ' I only run *nix at home and at work', 140), / I only run \*nix at ?$/)
@@ -54,12 +19,12 @@ test('a cut snippet keeps what the thread page would show as text', () => {
   assert.match(cut('e'.repeat(121) + ' handlers[name](handleClick) runs first', 140), / handlers\[name\]\(han$/)
 })
 
-test('a cut snippet drops a mark or link the cut left unfinished at its end', () => {
+test('a cut snippet drops a mark the cut left unfinished at its end', () => {
   assert.match(cut('a'.repeat(132) + ' **bold** move', 140), /a bold$/)
-  assert.match(cut('b'.repeat(90) + ' [wiki](https://en.wikipedia.org/wiki/Go_(game)_strategy_and_tactics) is deep', 140), /b wiki$/)
-  assert.match(cut('f'.repeat(120) + ' see [the label](https://exa', 140), /f see the label$/)
+  assert.ok(cut('b'.repeat(90) + ' [wiki](https://en.wikipedia.org/wiki/Go_(game)_strategy_and_tactics) is deep', 140).endsWith('b [wiki](https://en.wikipedia.org/wiki/Go_(game)_st'))
+  assert.ok(cut('f'.repeat(120) + ' see [the label](https://exa', 140).endsWith('f see [the label](htt'))
   assert.match(cut('g'.repeat(130) + ' ok **done', 140), /ok \*\*done$/)
-  assert.equal(plainSnippet('**a** and [b](https://a.example)', 140), 'a and b')
+  assert.equal(plainSnippet('**a** and [b](https://a.example)', 140), 'a and [b](https://a.example)')
 })
 
 test('the word filter reads the text without marks', () => {
@@ -95,14 +60,3 @@ test('quote ids are kept per text and the replied-to words per reply', () => {
   assert.match(read('app/board/compose.tsx'), /const replyWords = useMemo\(\(\) => \(reply \? plainPost\(reply\.text\) : ''\), \[reply\]\)/)
 })
 
-test('a long label of punctuation stays cheap', () => {
-  const unit = '[a' + '⁗'.repeat(118) + 'a](https://a.example) '
-  const text = unit.repeat(Math.ceil(20_000 / unit.length))
-  let best = Infinity
-  for (let k = 0; k < 3; k++) {
-    const start = performance.now()
-    parseInline(text, ORIGIN)
-    best = Math.min(best, performance.now() - start)
-  }
-  assert.ok(best < 1500, `${best} ms`)
-})

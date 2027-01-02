@@ -359,7 +359,7 @@ pages and in the new thread preview: the player tiles of its video links, the sa
 (`EmbedTiles` and `embedOf` in `ChatEmbeds.tsx`, `chat.md` "embeds"). The first two video links of a
 post get one, the same video twice is one, and nothing of the other site loads before a press. The
 links come from `postLinks` (`post-format.ts`): every address of the post that passes `safeHref`, in
-order, plain or as `[words](address)`. `show embeds` turns them off here too. Quotes, search results,
+order. `show embeds` turns them off here too. Quotes, search results,
 strips and the catalog have no players. Browser check: `test/thread-embeds.js`.
 
 `post.still` is our own copy of the picture of the first video, shown in its tile before the press, and
@@ -383,10 +383,9 @@ A phone that holds the end or a post (`pin` in `ThreadPage.tsx`) keeps that inst
 
 The one formatter for board post text. It parses into a small tree and draws it as React
 elements (`renderInline`); it never makes an HTML string. Callers pass how a link and a `>>123`
-quote are drawn, and a written link and a bare address go through the same `link`: the thread page
-uses `PostLink` and the quote button (`quotes.tsx`), the new thread preview draws blue words, the
-format dialog uses `PostLink`. `postLinks(text)` lists the links of a post in the order they are
-drawn, both kinds (`kind` is `link` or `bare`), each with its `href`.
+quote are drawn: the thread page uses `PostLink` and the quote button (`quotes.tsx`), the new thread
+preview draws blue words. `postLinks(text)` lists the links of a post in the order they are drawn, each
+with its `href`.
 
 What a post can use, and nothing else:
 
@@ -398,78 +397,57 @@ What a post can use, and nothing else:
   `int *p` and `snake_case` stay as typed. Never across lines; bold inside italic and italic
   inside bold, nothing deeper; `***x***` is both. Four or more stars are text. A mark that does
   not close is drawn as typed.
-- `[label](https://...)`: a link only when the address starts `http://` or `https://`, has no
-  space, control or hidden character, backslash, quote or angle bracket, parses with no base,
-  has a dotted host of at most 80 characters that is not an ip and ends in a real top-level
-  name (two or more ASCII letters, or `xn--`; not `localhost`, `local`, `localdomain`,
-  `internal`, `lan`, `home` or `arpa`), no user or password, is at most 500 characters, and is
-  not one of this site's acting paths. That check compares the host (any scheme or port, a
-  leading `www.` ignored) against the page's own origin, which every caller gets by default (the
-  preview, the dialog, snippets and reply counts too), and reads the path percent-decoded up to
-  three times, lowercased and with slashes collapsed. It refuses anything under `/api`, `/chat/`,
-  `/rt`, `/events`, `/voice`, `/_slot/`, `/link` and `/oauth`, a path with a backslash or a `.`
-  or `..` segment, and a path that would still change on a fourth decode. On this site a `list`
-  query parameter is taken out of the address, since the board pages read it and it sticks in
-  the sidebar. The label is 1 to 120 characters of plain text. Anything else stays the
-  text that was typed. The anchor is `ExternalLink` with `ugc`, and its leave dialog's go link
-  carries `ugc` too.
-- A link shows no host only when it stands alone and its label is plain words or exactly its
-  address (ASCII, same scheme, host, port, path, query and fragment, its host typed as it is). Otherwise the real host
-  follows the label inside the anchor in the dim colour: `label (evil.com)`, lowercased, in
-  punycode, without a leading `www.`, kept apart from the label (`LinkWords.tsx`). Text or an unseen character right beside a link can finish
-  another site's name (`paypal.com/[login](...)`, `[paypal](...)<zero width>.com`), so:
-  - Stands alone: going back from `[` past at most four of `* ( [ { " ' “ ‘ «` (or a `>` that
-    starts the line) there is the line start, a space or a tab; going on from `)` past at most
-    six punctuation marks there is the line end, a space or a tab. So `see [here](...).` and
-    `([here](...))` show no host, while `pay[pal](...)`, `[a](...)=1`, `@[x](...)`, `![alt](...)`,
-    two touching links and a link beside a no-break, hair or zero-width space all show it. A
-    line holding a bidi control has no link that stands alone.
-  - Plain words: the typed label has no whitespace but U+0020 and no control, format or
-    default-ignorable character; after NFKC it is words of letters, digits and marks from one
-    script each (Latin; Cyrillic; Greek; Han with kana; Hangul; Arabic; Hebrew; Devanagari;
-    Thai), single spaces, and punctuation not between two word characters. It also needs at
-    least one letter or digit, no digit outside `0-9`, no modifier letter or U+A78F, no word
-    starting with a mark, and no `>>` before a digit, so a label like `>>12` always shows its
-    host.
 - `# ` (with spaces, not a tab) at the start of a line, followed by text: a header, body size and semibold. `#1`, `##`
   and an indented `#` are text.
 - `>` lines stay green (`greenLine`) and can hold the marks above; `>>123` is a quote link as
   before.
 - There are no escapes: a backslash stays as typed, and a star after one is not a mark.
 
-Known limits: a plain label shows no destination before the press, and on a phone with the
-leave-site word turned off nothing does. Private addresses are refused by the shape of the name
+Known limits: private addresses are refused by the shape of the name
 only, so a public name that points at a private address (`192.168.1.1.nip.io`, `fritz.box`) is not
 caught. A snippet line that starts with `>` once its marks are removed is green there
-(`# >implying`, `[>click](...) x`). Old text that changes: stars around a word set off by spaces
+(`# >implying`). Old text that changes: stars around a word set off by spaces
 or `( [ { " ' >` turn it italic or bold (`*sigh*`, `find . -name '*test*'`, `ls *2023*`), a
-`# ` line turns into a header, and a `>>12` inside a link's label is no longer a quote. Search
-and hide words read the text without marks, so a word only in a link's address does not match.
-A label with an apostrophe or hyphen inside a word, an emoji, or a script outside the nine shows
-its host. This site's acting paths are a list: a new acting route must be added to
+`# ` line turns into a header. Search and hide words read the text without marks, the addresses in it too.
+This site's acting paths are a list: a new acting route must be added to
 `ACTING_PATHS`. Sibling hosts count as other sites, which is as safe as any outside link because
 the login cookie has no `Domain`.
 
-A bare `https://...`, `http://...` or `www....` address (not right behind a letter or digit) is a link to
-itself: its words are the address as typed, `www.` opens as https, and it goes through the same `safeHref` as
-a written link. What that refuses is plain text, whole. When the browser opens another host than the
-typed one (`example.com%2eevil.com`, letters outside ASCII), the real host follows it, like after a written link
-(`realHost` in `utils/real-host.ts`, which chat links use too; capitals and a port do not count). An address is one opaque piece: no mark is read inside
+There is no special form for a link. An `https://...`, `http://...` or `www....` address (not right behind a
+letter or digit) is a link to itself: its words are the address as typed, and `www.` opens as https. Every one
+goes through `safeHref`, and what that refuses is plain text, whole. An address has no space, control or hidden
+character, backslash, quote or angle bracket, parses with no base, has a dotted host of at most 80 characters
+that is not an ip and ends in a real top-level name (two or more ASCII letters, or `xn--`; not `localhost`,
+`local`, `localdomain`, `internal`, `lan`, `home` or `arpa`), no user or password, is at most 500 characters,
+and is not one of this site's acting paths. That check compares the host (any scheme or port, a leading `www.`
+ignored) against the page's own origin, which every caller gets by default (the preview, snippets and reply
+counts too), and reads the path percent-decoded up to three times, lowercased and with slashes collapsed. It
+refuses anything under `/api`, `/chat/`, `/rt`, `/events`, `/voice`, `/_slot/`, `/link` and `/oauth`, a path
+with a backslash or a `.` or `..` segment, and a path that would still change on a fourth decode. On this site a
+`list` query parameter is taken out of the address, since the board pages read it and it sticks in the sidebar.
+The anchor is `ExternalLink` with `ugc`, and its leave dialog's go link carries `ugc` too.
+
+When the browser opens another host than the typed one (`example.com%2eevil.com`, letters outside ASCII), the real host follows it inside the anchor in the dim
+colour, in punycode and without a leading `www.` (`LinkWords.tsx`, `realHost` in `utils/real-host.ts`, which chat links use too; capitals and a port do not count). An address is one opaque piece: no mark is read inside
 it. It ends before a space, `[`, `]`, `<`, `>`, `"`, a backtick, a backslash and the wide punctuation a chat link
 ends at (`LinkedText.tsx`). Stars, closing punctuation and an unmatched `)` or `}` at its end are left outside
 it, so `*see https://x.com*` is italic, `(address)` links the address alone and `Foo_(bar)` stays whole. A trailing star stays in the address unless a star mark is open and the star follows a
 letter, digit or `)`, so `https://example.com/pub/*` keeps its star.
 
+`[words](https://site.com)` was a link form until January 2027. Now it is drawn as typed, in old posts too, with
+the plain address in it as a link. Right behind `](` an address ends before the first `)` that has no `(` of its
+own, whatever follows, so `[words](https://site.com)'s` links the address alone. `post_links.rs` has the same rule.
+
 Places that show a cut or one-line version (catalog and sidebar excerpts, list rows, home feed
 and bulletin, reply quotes, the replying-to strip, the quote hover and sheet) take
 `plainPost`/`plainSnippet`: the words with the marks taken out. A snippet cut by the server
 (140, 120 or 280 characters) removes only marks whose pair is inside it, plus what the cut left
-unfinished at the very end of its last line: a link whose address is still `http`-shaped (its
-label stays) and a star run cut in half with its opener (`**bold*`). Anything that would be
-plain words on the thread page, such as `*nix`, `[aside` or `handlers[name](han`, stays.
+unfinished at the very end of its last line: a star run cut in half with its opener (`**bold*`). Anything
+that would be plain words on the thread page, such as `*nix`, `[aside` or `handlers[name](han`, stays.
+Places that leave addresses out (`opLines`, the reply lines of the bulletin) take the brackets around one with
+it, so `[words](https://site.com)` is `[words]` there (`dropBracketedUrls`).
 The filter of the thread list (`matchesQuery`) and the hide-words filter read that same text without marks.
-Reply counts (`backlinkCounts`) use `quoteIdsOf`, kept per post text, so a `>>123` inside a link
-label does not count and a render does not parse the thread again. The reply box keeps the
+Reply counts (`backlinkCounts`) use `quoteIdsOf`, kept per post text, so a render does not parse the thread again. The reply box keeps the
 replied-to words per reply, not per keystroke.
 
 One pass per line, with every look-ahead bounded, so a long line of stars or brackets costs
@@ -478,7 +456,7 @@ time in step with its length (`tests/post-format.test.ts`).
 ## `frontend/src/app/board/format-help.tsx`
 
 `FormatButton` is the `?format` button in the new thread box; `FormatDialog` is the `format`
-dialog it opens: a closable `ConfirmDialog` with one `ok` and five
+dialog it opens: a closable `ConfirmDialog` with one `ok` and four
 rows, the typed text in mono on the left and the post's look on the right, drawn by the
 formatter.
 

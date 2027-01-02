@@ -3,7 +3,6 @@ use url::{Host, Url};
 
 use crate::og;
 
-const LABEL_MAX: usize = 120;
 const DEST_MAX: usize = 500;
 const HOST_MAX: usize = 80;
 const ACTING_PATHS: [&str; 8] = ["/api", "/chat/", "/rt", "/events", "/voice", "/_slot/", "/link", "/oauth"];
@@ -114,9 +113,10 @@ fn safe(dest: &[char], site: Option<&str>) -> Option<Url> {
 fn bare_end(line: &[char], from: usize, star_open: bool) -> usize {
     let mut round = 0i32;
     let mut curly = 0i32;
+    let bracketed = from >= 2 && line[from - 2..from] == [']', '('];
     let mut end = from;
     while let Some(&c) = line.get(end) {
-        if space(c) || DEST_BAD.contains(c) || og::STOPS.contains(c) {
+        if space(c) || (bracketed && c == ')' && round == 0) || DEST_BAD.contains(c) || og::STOPS.contains(c) {
             break;
         }
         match c {
@@ -144,46 +144,6 @@ fn bare_end(line: &[char], from: usize, star_open: bool) -> usize {
 
 fn closes(c: char) -> bool {
     c.len_utf16() == 1 && (word(c) || c == ')' || c == '*')
-}
-
-fn written_link(line: &[char], at: usize, site: Option<&str>) -> Option<(usize, Url)> {
-    let mut units = 0;
-    let mut close = at + 1;
-    loop {
-        match *line.get(close)? {
-            ']' => break,
-            '[' => return None,
-            c => units += c.len_utf16(),
-        }
-        if units > LABEL_MAX {
-            return None;
-        }
-        close += 1;
-    }
-    let start = close + 2;
-    if line.get(close + 1) != Some(&'(') || !starts_http(line, start) {
-        return None;
-    }
-    let mut depth = 0;
-    let mut units = 0;
-    let mut end = start;
-    loop {
-        let c = *line.get(end)?;
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 0 => break,
-            ')' => depth -= 1,
-            c if space(c) || DEST_BAD.contains(c) => return None,
-            _ => {}
-        }
-        units += c.len_utf16();
-        if units > DEST_MAX {
-            return None;
-        }
-        end += 1;
-    }
-    let url = safe(&line[start..end], site)?;
-    line[at + 1..close].iter().any(|c| !space(*c)).then_some((end + 1, url))
 }
 
 fn opens(line: &[char], at: usize, end: usize) -> bool {
@@ -216,13 +176,6 @@ fn in_line(line: &[char], site: Option<&str>, found: &mut Vec<Url>) {
             found.extend(safe(&text, site));
             i = end;
             continue;
-        }
-        if line[i] == '[' {
-            if let Some((end, url)) = written_link(line, i, site) {
-                found.push(url);
-                i = end;
-                continue;
-            }
         }
         if line[i] == '*' {
             let end = (i..line.len()).find(|at| line[*at] != '*').unwrap_or(line.len());

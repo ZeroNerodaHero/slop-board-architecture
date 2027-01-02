@@ -1,5 +1,5 @@
 import { postLead } from '@/app/board/lead'
-import { greenLine, plainSnippet } from '@/app/board/post-format'
+import { dropBracketedUrls, greenLine, plainSnippet } from '@/app/board/post-format'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import type { FeedPost, ThreadCard } from '@/contracts/model'
 import { cardWords } from '@/shared-components/text-bound'
@@ -191,7 +191,7 @@ export function classifiedThreads(boards: { color: string; cards: ThreadCard[] }
 }
 
 function clean(line: string): string {
-  return line.replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
+  return dropBracketedUrls(line).replace(/https?:\/\/\S+/g, '').replace(/[ \t]+/g, ' ').trim()
 }
 
 function replyWords(lines: string[]): { text: string; green: boolean } {
