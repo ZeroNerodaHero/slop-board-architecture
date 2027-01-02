@@ -8,7 +8,7 @@ const SHARE = /^(.+)-\d+\.test\.ts$/
 
 export const shareOf = (file: string, files: string[]) => {
   const cases = SHARE.exec(file)?.[1]
-  const all = files.filter((one) => cases && SHARE.exec(one)?.[1] === cases)
+  const all = files.filter((one) => cases && SHARE.exec(one)?.[1] === cases).sort()
   return { turn: Math.max(all.indexOf(file), 0), of: Math.max(all.length, 1) }
 }
 
