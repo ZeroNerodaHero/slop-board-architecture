@@ -3,7 +3,7 @@ import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
 import { deleteChannel, editChannel, hearChannelName, reloadRoom, roomAtom, setChannelOrder, timesNameHeard } from '@/infra/atoms/room-atoms';
-import { pressedOn } from '@/infra/in-turn';
+import { pressedNow, pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
 import { isRepeat, foundStored, mayStillLand, storedSince, unlessCut, unlessOvertaken } from '@/infra/own-saves';
@@ -343,7 +343,7 @@ export const presses = {
       at: [server, 'delete role', id],
       doing: 'deleted',
       tries: `delete ${roleOf(server, id)}`,
-      send: () => api.deleteRole(server, id),
+      send: () => api.deleteRole(server, id, pressedNow()),
       look: whether(server, (room) => !room.roles.some((role) => role.id === id))
     }),
   holdRole: (server: string, id: string, name: string, holds: boolean) => {

@@ -11,6 +11,7 @@ const { roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { refusalWords, undone } = await import('../src/infra/unsaved.ts')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
+const { SAVE_PAGE } = await import('../src/infra/save-page.ts')
 
 Object.assign(globalThis, { window: new EventTarget(), document: new EventTarget() })
 
@@ -161,6 +162,26 @@ for (const [how, look, told] of [
       globalThis.fetch = fetch
     }
   })
+
+test('a deleted role names its page and the number of its press, a new one each time', async () => {
+  const { fetch } = globalThis
+  const sent: { method: string; path: string; turn: Record<string, unknown> }[] = []
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    sent.push({ method: init.method!, path, turn: JSON.parse(init.body as string).turn })
+    return new Response(null, { status: 204 })
+  }) as typeof fetch
+  try {
+    await presses.deleteRole('garden', 'r1')
+    await presses.deleteRole('garden', 'r1')
+  } finally {
+    globalThis.fetch = fetch
+  }
+  assert.deepEqual(sent.map(({ method, path }) => `${method} ${path}`), Array(2).fill('DELETE /api/groups/garden/roles/r1'))
+  assert.deepEqual(Object.keys(sent[0]!.turn), ['page', 'n'])
+  assert.equal(sent[1]!.turn.page, SAVE_PAGE)
+  assert.equal(sent[0]!.turn.page, SAVE_PAGE)
+  assert.equal(sent[1]!.turn.n, (sent[0]!.turn.n as number) + 1)
+})
 
 const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true }
 const ROLE = { name: 'new role', color: '#58a6ff', perms: PERMS, channels: [], cooldown: 0 }

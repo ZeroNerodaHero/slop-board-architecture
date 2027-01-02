@@ -347,6 +347,12 @@ struct RoleIn {
     turn: Option<Turn>,
 }
 
+#[derive(Deserialize)]
+struct RoleGone {
+    #[serde(default)]
+    turn: Option<Turn>,
+}
+
 #[derive(Deserialize, Default)]
 struct PermsPart {
     appearance: Option<bool>,
@@ -1004,18 +1010,39 @@ async fn hold_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &s
     }
 }
 
-async fn keep_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, id: uuid::Uuid, channels: &[String]) -> Result<(), sqlx::Error> {
+async fn write_hidden(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, channels: Vec<(uuid::Uuid, Value)>, hidden: bool, by: save_turns::By<'_>) -> Result<(), sqlx::Error> {
+    let (uids, books): (Vec<uuid::Uuid>, Vec<Option<Value>>) = channels
+        .into_iter()
+        .map(|(uid, stored)| {
+            let mut book = save_turns::Book::of(stored);
+            book.seers_changed(by);
+            (uid, book.changed())
+        })
+        .unzip();
+    sqlx::query(
+        "UPDATE channels c SET hidden = $3, save_turns = COALESCE(noted.book, c.save_turns)
+         FROM unnest($1::uuid[], $2::jsonb[]) AS noted(uid, book) WHERE c.uid = noted.uid",
+    )
+    .bind(uids)
+    .bind(books)
+    .bind(hidden)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn keep_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, group: &str, id: uuid::Uuid, channels: &[String], by: save_turns::By<'_>) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO channel_roles (server, channel, role_id) SELECT $1, unnest($2::text[]), $3 ON CONFLICT DO NOTHING")
         .bind(group)
         .bind(channels)
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("UPDATE channels SET hidden = false WHERE server = $1 AND name = ANY($2) AND hidden").bind(group).bind(channels).execute(&mut **tx).await?;
-    Ok(())
+    let kept: Vec<(uuid::Uuid, Value)> = sqlx::query_as("SELECT uid, save_turns FROM channels WHERE server = $1 AND name = ANY($2)").bind(group).bind(channels).fetch_all(&mut **tx).await?;
+    write_hidden(tx, kept, false, by).await
 }
 
-async fn hide_what_it_alone_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: uuid::Uuid) -> Result<(), sqlx::Error> {
+async fn hide_what_it_alone_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: uuid::Uuid, by: save_turns::By<'_>) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT 1 FROM channels WHERE uid = ANY(ARRAY(
              SELECT c.uid FROM channel_roles kept JOIN channels c ON c.server = kept.server AND c.name = kept.channel WHERE kept.role_id = $1
@@ -1024,15 +1051,15 @@ async fn hide_what_it_alone_keeps(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>
     .bind(id)
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
-        "UPDATE channels c SET hidden = true FROM channel_roles kept
-         WHERE kept.role_id = $1 AND kept.server = c.server AND kept.channel = c.name AND NOT c.home AND NOT c.hidden
+    let alone: Vec<(uuid::Uuid, Value)> = sqlx::query_as(
+        "SELECT c.uid, c.save_turns FROM channel_roles kept JOIN channels c ON c.server = kept.server AND c.name = kept.channel
+         WHERE kept.role_id = $1 AND NOT c.home AND NOT c.hidden
            AND NOT EXISTS (SELECT 1 FROM channel_roles other WHERE other.server = c.server AND other.channel = c.name AND other.role_id <> $1)",
     )
     .bind(id)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(())
+    write_hidden(tx, alone, true, by).await
 }
 
 async fn kept_and_seen(db: &sqlx::PgPool, id: uuid::Uuid, who: uuid::Uuid, admin: bool) -> Result<Vec<String>, sqlx::Error> {
@@ -1109,7 +1136,7 @@ async fn create_role(
     }
     kept_channels(&mut *tx, &group, &me, who.id, &body.channels).await?;
     let channels: Vec<String> = channels.into_iter().map(|(name, _)| name).collect();
-    keep_channels(&mut tx, &group, id, &channels).await?;
+    keep_channels(&mut tx, &group, id, &channels, save_turns::by(who.id, &body.turn)).await?;
     let seq = save_turns::of_group(&mut tx, &group).await?.seq();
     tx.commit().await?;
     log::info!("{}: role {name} in {group}", who.name);
@@ -1252,8 +1279,14 @@ async fn save_role(s: &AppState, group: &str, id: uuid::Uuid, who: &crate::auth:
     Ok(Json(role))
 }
 
-async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String, uuid::Uuid)>, Me(me): Me) -> Result<StatusCode, ApiError> {
+async fn delete_role(
+    State(s): State<AppState>,
+    Path((group, id)): Path<(String, uuid::Uuid)>,
+    Me(me): Me,
+    body: Result<Option<Json<RoleGone>>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(login)?;
+    let turn = body.ok().flatten().and_then(|Json(body)| body.turn);
     let group = server(&s.db, &group).await?;
     let me = shaper(&s, who.id, &group).await?;
     if !me.reaches(role_perms(&s.db, &group, id).await?) {
@@ -1268,7 +1301,7 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
     if alone_keeps_unseen(&mut tx, id, who.id, me.admin).await? {
         return Err(keeps_what_you_miss());
     }
-    hide_what_it_alone_keeps(&mut tx, id).await?;
+    hide_what_it_alone_keeps(&mut tx, id, save_turns::by(who.id, &turn)).await?;
     let done: Option<bool> = sqlx::query_scalar("DELETE FROM roles WHERE id = $1 AND group_name = $2 RETURNING EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.role_id = roles.id)")
         .bind(id)
         .bind(&group)
@@ -3494,7 +3527,7 @@ mod tests {
 
         let fresh: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'fresh', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
         let mut tx = pool.begin().await.unwrap();
-        keep_channels(&mut tx, &group, fresh, &["lounge".to_string()]).await.unwrap();
+        keep_channels(&mut tx, &group, fresh, &["lounge".to_string()], None).await.unwrap();
         tx.commit().await.unwrap();
         assert!(!groups::may_see(&pool, &group, "lounge", Some(al), false).await.unwrap(), "a new role nobody holds keeps the channel from the members in it");
 
@@ -3955,6 +3988,202 @@ mod tests {
             let hidden: bool = sqlx::query_scalar("SELECT hidden FROM channels WHERE server = $1 AND name = 'both'").bind(&k.group).fetch_one(&k.db).await.unwrap();
             assert!(!hidden, "{order}: her first role was written over it");
         }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn everyone_that_waited_opens_no_channel_its_deleted_role_hid() {
+        after_a_deleted_yellow("gyd", "everyone").await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn everyone_behind_a_slow_red_opens_no_channel_a_deleted_role_hid() {
+        after_a_deleted_yellow("gyl", "red, then everyone").await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn red_taken_off_in_a_list_that_still_has_the_deleted_role_hides_nothing() {
+        after_a_deleted_yellow("gyt", "red, then red off").await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_lone_slow_everyone_opens_a_channel_its_deleted_role_hid() {
+        after_a_deleted_yellow("gyw", "a lone everyone").await;
+    }
+
+    async fn after_a_deleted_yellow(tag: &str, order: &str) {
+        let k = keeps(tag).await;
+        saves_of(&k).await;
+        let red = k.roles["staff"];
+        let path = "/channels/both/roles";
+        let save = async |who: &str, mut body: Value, turn: Value| {
+            body["turn"] = turn;
+            k.send("PUT", who, path, body).await
+        };
+        let yellow = async || k.send("POST", "owner", "/roles", json!({ "name": "yellow", "color": "#ffff00" })).await.1["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap();
+        let everyone = || json!({ "roles": [] });
+        let sees = async || -> (Vec<uuid::Uuid>, bool) {
+            let hidden = sqlx::query_scalar("SELECT hidden FROM channels WHERE server = $1 AND name = 'both'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+            (k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect(), hidden)
+        };
+        for (i, (named, older_before, older_after)) in [(true, false, false), (false, false, false), (true, true, false), (false, false, true), (true, false, true)].into_iter().enumerate() {
+            let what = format!("his page is named {named}, an older api wrote before {older_before}, after {older_after}");
+            let older = async |writes: bool| {
+                if writes {
+                    sqlx::query("UPDATE channels SET save_turns = save_turns #- '{fields,seers,rest}' #- '{fields,seers,made}' WHERE server = $1").bind(&k.group).execute(&k.db).await.unwrap();
+                }
+            };
+            let kept_then_deleted = async || {
+                let role = yellow().await;
+                assert!(k.send("PUT", "helper", path, json!({ "roles": [role] })).await.0.is_success(), "{what}");
+                older(older_before).await;
+                let seen = k.seen("owner", Some("both")).await;
+                let gone = k.ask("DELETE", "helper", &format!("/roles/{role}"));
+                let gone = if named { gone.json(&json!({ "turn": { "page": format!("his {i}"), "n": 1 } })) } else { gone };
+                assert_eq!(gone.send().await.unwrap().status(), StatusCode::NO_CONTENT, "{what}");
+                older(older_after).await;
+                assert_eq!(sees().await, (vec![], true), "{what}");
+                (role, seen)
+            };
+            let page = format!("hers {i}");
+
+            let (role, seen) = kept_then_deleted().await;
+            if order == "a lone everyone" {
+                assert!(save("owner", everyone(), json!({ "page": page, "n": 1 })).await.0.is_success(), "{what}: it names nothing it had seen");
+                assert_eq!(sees().await, (vec![], false), "{what}");
+                continue;
+            }
+            if order == "everyone" {
+                assert!(is_left(save("owner", everyone(), json!({ "page": page, "n": 1, "seen": seen })).await), "{what}");
+                assert!(is_left(save("owner", everyone(), json!({ "page": format!("new {page}"), "n": 1, "seen": seen, "after": [[page, 1]] })).await), "{what}: after a reload too");
+                let off = save("owner", json!({ "roles": [], "add": [], "remove": [role] }), json!({ "page": page, "n": 2, "seen": seen })).await;
+                assert_eq!((off.0, &off.1["hidden"]), (StatusCode::OK, &json!(true)), "{what}: yellow off is what is stored");
+                assert_eq!(save("owner", json!({ "roles": [role] }), json!({ "page": page, "n": 3, "seen": seen })).await.0, StatusCode::NOT_FOUND, "{what}: the role is gone");
+                assert_eq!(sees().await, (vec![], true), "{what}: it stays hidden");
+                let seen = k.seen("owner", Some("both")).await;
+                assert!(save("owner", everyone(), json!({ "page": page, "n": 4, "seen": seen })).await.0.is_success(), "{what}");
+                assert_eq!(sees().await, (vec![], false), "{what}: who has seen it hidden opens it");
+                continue;
+            }
+            let first = save("owner", json!({ "roles": [role, red], "add": [red], "remove": [] }), json!({ "page": page, "n": 1 })).await;
+            assert!(first.0.is_success(), "{what}: a first save is written whenever it comes");
+            let next = if order == "red, then everyone" { everyone() } else { json!({ "roles": [role], "add": [], "remove": [red] }) };
+            assert!(is_left(save("owner", next, json!({ "page": page, "n": 2, "seen": seen })).await), "{what}");
+            assert_eq!(sees().await, (vec![red], false), "{what}: kept to red");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn her_own_deleted_role_holds_back_her_other_tab_and_not_her_own_page() {
+        let k = keeps("gyo").await;
+        saves_of(&k).await;
+        let path = "/channels/both/roles";
+        let blue = k.roles["helpers"];
+        let yellow = async || k.send("POST", "owner", "/roles", json!({ "name": "yellow", "color": "#ffff00" })).await.1["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap();
+        let save = async |who: &str, roles: &[uuid::Uuid], turn: Value| k.send("PUT", who, path, json!({ "roles": roles, "turn": turn })).await;
+        for (i, (his, names, [waiting, next, reloaded, tab])) in [
+            (false, true, [true, true, true, false]),
+            (false, false, [false, false, false, false]),
+            (true, true, [false, false, false, false]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (case, written) in [("waiting", waiting), ("next", next), ("reloaded", reloaded), ("tab", tab)] {
+                let what = format!("{case}, moss changed it before {his}, her page is named {names}");
+                let page = format!("{case} {i}");
+                let role = yellow().await;
+                assert!(save("owner", &[role], json!({ "page": page, "n": 1 })).await.0.is_success(), "{what}");
+                let seen = k.seen("owner", Some("both")).await;
+                if his {
+                    assert!(save("helper", &[blue], json!({ "page": page, "n": 1 })).await.0.is_success(), "{what}");
+                    assert!(save("helper", &[role], json!({ "page": page, "n": 2 })).await.0.is_success(), "{what}");
+                }
+                let gone = if names { json!({ "turn": { "page": page, "n": 3 } }) } else { json!({}) };
+                assert_eq!(k.send("DELETE", "owner", &format!("/roles/{role}"), gone).await.0, StatusCode::NO_CONTENT, "{what}");
+                let turn = match case {
+                    "waiting" => json!({ "page": page, "n": 2, "seen": seen }),
+                    "next" => json!({ "page": page, "n": 4, "seen": seen }),
+                    "reloaded" => json!({ "page": format!("new {page}"), "n": 1, "seen": seen, "after": [[page, 3]] }),
+                    _ => json!({ "page": format!("tab {page}"), "n": 9, "seen": seen }),
+                };
+                let said = save("owner", &[], turn).await;
+                assert_eq!((said.0.is_success(), is_left(said.clone())), (written, !written), "{what}: {}", said.1);
+                let hidden: bool = sqlx::query_scalar("SELECT hidden FROM channels WHERE server = $1 AND name = 'both'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+                assert_eq!(hidden, !written, "{what}");
+            }
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_deleted_role_that_hides_nothing_is_no_change_of_who_sees_a_channel() {
+        let k = keeps("gyn").await;
+        saves_of(&k).await;
+        let books = async || -> Vec<Value> { sqlx::query_scalar("SELECT save_turns FROM channels WHERE server = $1 ORDER BY name").bind(&k.group).fetch_all(&k.db).await.unwrap() };
+        let before = books().await;
+        let seen = k.seen("owner", Some("both")).await;
+        let turn = json!({ "turn": { "page": "h", "n": 1 } });
+        for role in ["helpers", "shapers"] {
+            assert_eq!(k.send("DELETE", "helper", &format!("/roles/{}", k.roles[role]), turn.clone()).await.0, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(books().await, before, "red still keeps it");
+        for (who, status) in [("member", StatusCode::FORBIDDEN), ("nobody", StatusCode::UNAUTHORIZED)] {
+            for body in [turn.clone(), json!({ "turn": 7 })] {
+                assert_eq!(k.send("DELETE", who, &format!("/roles/{}", k.roles["staff"]), body).await.0, status, "{who}");
+            }
+        }
+        assert_eq!(books().await, before, "who may not delete a role counts nothing");
+        let waited = k.send("PUT", "owner", "/channels/both/roles", json!({ "roles": [], "turn": { "page": "p", "n": 1, "seen": seen } })).await;
+        assert!(waited.0.is_success(), "{}", waited.1);
+        assert!(!k.all_kept().await.iter().any(|(channel, _)| channel == "both"), "everyone is written over red");
+        assert_eq!(k.send("DELETE", "helper", &format!("/roles/{}", k.roles["staff"]), json!({ "turn": 7 })).await.0, StatusCode::NO_CONTENT, "a turn that cannot be read holds no delete back");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_role_that_keeps_a_channel_is_a_change_of_who_sees_it() {
+        let k = keeps("gyk").await;
+        saves_of(&k).await;
+        let path = "/channels/both/roles";
+        let everyone = async |who: &str, turn: Value| k.send("PUT", who, path, json!({ "roles": [], "turn": turn })).await;
+        for (i, (was_hidden, named)) in [(false, true), (false, false), (true, true), (true, false)].into_iter().enumerate() {
+            let what = format!("hidden before {was_hidden}, the page is named {named}");
+            for (case, written) in [("hers", false), ("his page", named), ("his other tab", false)] {
+                sqlx::query("DELETE FROM channel_roles WHERE server = $1 AND channel = 'both'").bind(&k.group).execute(&k.db).await.unwrap();
+                sqlx::query("UPDATE channels SET hidden = $2 WHERE server = $1 AND name = 'both'").bind(&k.group).bind(was_hidden).execute(&k.db).await.unwrap();
+                let seen = k.seen("owner", Some("both")).await;
+                let page = format!("{case} {i}");
+                let mut body = json!({ "name": format!("green {i} {case}"), "color": "#00ff00", "channels": ["both"] });
+                if named {
+                    body["turn"] = json!({ "page": page, "n": 2 });
+                }
+                let (status, made) = k.send("POST", "helper", "/roles", body).await;
+                assert_eq!(status, StatusCode::CREATED, "{what}: {made}");
+                assert!(made["turn"].is_null() && made["seq"].is_null(), "{what}: the answer is as before");
+                let (who, from) = match case {
+                    "hers" => ("owner", page.clone()),
+                    "his page" => ("helper", page.clone()),
+                    _ => ("helper", format!("tab {page}")),
+                };
+                let said = everyone(who, json!({ "page": from, "n": 1, "seen": seen })).await;
+                assert_eq!((said.0.is_success(), is_left(said.clone())), (written, !written), "{what}, {case}: {}", said.1);
+                assert_eq!(k.all_kept().await.iter().any(|(channel, _)| channel == "both"), !written, "{what}, {case}");
+                assert_eq!(k.send("DELETE", "helper", &format!("/roles/{}", made["id"].as_str().unwrap()), json!({})).await.0, StatusCode::NO_CONTENT);
+            }
+        }
+        let books = async || -> Vec<Value> { sqlx::query_scalar("SELECT save_turns FROM channels WHERE server = $1 ORDER BY name").bind(&k.group).fetch_all(&k.db).await.unwrap() };
+        let before = books().await;
+        assert_eq!(k.send("POST", "helper", "/roles", json!({ "name": "bare", "color": "#00ff00", "turn": { "page": "h", "n": 1 } })).await.0, StatusCode::CREATED);
+        assert_eq!(books().await, before, "one that keeps none changes none");
         k.done().await;
     }
 
