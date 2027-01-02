@@ -9521,7 +9521,7 @@ for (const by of ['the keys', 'the button']) {
       if (where === 'closes settings') await shut()
       else await press('manage-tab-roles')
       await pass(1000)
-      assert.deepEqual([[...new Set(stage.shown)], whats.at(-1)], TOLD(where === 'closes settings' ? 'not allowed' : 'pick everyone or a role'))
+      assert.deepEqual(toldNow(), TOLD(where === 'closes settings' ? 'not allowed' : 'pick everyone or a role'))
       stage.shown.length = 0
       ;(globalThis as unknown as { told: { close: () => void } }).told.close()
       await pass(1000)
@@ -9695,6 +9695,217 @@ for (const by of ['the keys', 'the button']) {
       await pass(1000)
       assert.deepEqual([rolesKept(), isHiddenNow(), stage.shown], [[], false, []])
       assert.doesNotMatch(inWindow(), /pick everyone/)
+    })
+
+  const saysOk = async () => {
+    stage.shown.length = 0
+    ;(globalThis as unknown as { told: { close: () => void } }).told.close()
+    await pass(500)
+  }
+  const backToForm = async () => {
+    slow = null
+    await press('manage-tab-channels')
+    await press('channel-open-one')
+    await pass(300)
+  }
+  const asksLater = async (id = 'blue') => {
+    await elsewhere({ roles: [id] })
+    await press(`channel-role-${id}`)
+    await save()
+    await pass(1000)
+  }
+  const questionUp = async () => {
+    await takesOff()
+    await refuses()
+    await stores()
+    await pass(1000)
+    assert.deepEqual([darkAll(), inWindow()], [NONE_LIT, PICKS])
+  }
+
+  for (const [answer, id, lights, ends] of [
+    ['another role', 'channel-role-blue', [false, false, true, false], ['blue']],
+    ['everyone', 'channel-seers-everyone', [true, false, false, false], []]
+  ] as [string, string, boolean[], string[]][])
+    test(`${answer} pressed while the question stands that took the place of the refusal takes the question away at the press, and the refusal stands until that save is stored, saved by ${by}`, async () => {
+      await questionUp()
+      await press(id)
+      assert.deepEqual([darkAll(), inWindow()], [lights, REFUSED])
+      slow = /^PUT /
+      await save()
+      await pass(300)
+      assert.deepEqual([waits.length, inWindow()], [1, REFUSED])
+      await stores()
+      await pass(1000)
+      assert.deepEqual([rolesKept(), isHiddenNow(), inWindow(), stage.shown], [ends, false, '', []])
+    })
+
+  test(`a later save with its own question is told by the line after an older question was told by a notice she pressed ok on, and a later close tells nothing of the old refusal, saved by ${by}`, async () => {
+    await takesOff()
+    await press('manage-tab-roles')
+    await refuses()
+    assert.deepEqual(toldNow(), TOLD('pick everyone or a role'))
+    await saysOk()
+    await stores()
+    await backToForm()
+    await asksLater()
+    assert.deepEqual([rolesKept(), darkAll(), inWindow()], [['blue'], NONE_LIT, PICKS])
+    assert.deepEqual(await closesTold(), [[], []])
+  })
+
+  test(`a refusal told by a notice on another part that she pressed ok on does not come back when a later question is taken back, and a later close tells nothing, saved by ${by}`, async () => {
+    await hangs(['red'])
+    await saves('blue')
+    await press('manage-tab-roles')
+    await refuses()
+    assert.deepEqual(toldNow(), TOLD('not allowed'))
+    await saysOk()
+    await stores()
+    await backToForm()
+    await asksLater('green')
+    assert.equal(inWindow(), PICKS)
+    await press('channel-role-green')
+    assert.deepEqual([darkAll(), inWindow()], [GREEN, ''])
+    await press('channel-role-green')
+    await save()
+    await pass(1000)
+    assert.equal(inWindow(), PICKS)
+    assert.deepEqual(await closesTold(), [[], []])
+  })
+
+  test(`a refusal told when settings were closed over its question is not told again when they are closed over a later one, saved by ${by}`, async () => {
+    await questionUp()
+    await shut()
+    await pass(1000)
+    assert.deepEqual(toldNow(), TOLD('not allowed'))
+    await saysOk()
+    await settingsAgain()
+    await asksLater()
+    assert.equal(inWindow(), PICKS)
+    assert.deepEqual(await closesTold(), [[], []])
+  })
+
+  test(`a stored role of hers lights, everyone is dark and nothing is sent when another owner opens the channel and gives it back after the page lit everyone, saved by ${by}`, async () => {
+    await takesOff(false, { roles: [] }, storesGreen)
+    await refuses()
+    await stores()
+    assert.deepEqual(darkAll(), [true, false, false, false])
+    slow = null
+    puts.length = 0
+    await elsewhere({ roles: [] })
+    await elsewhere({ roles: ['green'] })
+    if (has('channel-name')) {
+      assert.deepEqual(darkAll(), GREEN)
+      if (by === 'the keys') assert.equal(keys.save!.dirty, false)
+      else await save()
+      await pass(1000)
+    }
+    assert.deepEqual([puts, rolesKept(), stage.shown], [[], ['green'], []])
+    assert.doesNotMatch(inWindow(), /pick everyone/)
+  })
+
+  test(`the refusal stands when she puts the stored role back on after both were taken off and saved and a cooldown was saved in the same form, saved by ${by}`, async () => {
+    await bothOff(false, true)
+    await press('channel-cooldown-30')
+    await save()
+    await pass(300)
+    await refuses()
+    await stores()
+    await pass(1000)
+    assert.equal(inWindow(), PICKS)
+    if (!has('channel-name')) await press('channel-open-one')
+    await press('channel-role-green')
+    assert.deepEqual([darkAll(), inWindow()], [GREEN, REFUSED])
+  })
+
+  test(`one notice tells not allowed for the part she lost, and the question is told nowhere, when the power over channels goes while it stands and another part comes up, saved by ${by}`, async () => {
+    await questionUp()
+    whats.length = 0
+    GONE[0]![1]()
+    heard({ what: 'seers' })
+    await pass(1000)
+    assert.deepEqual([has('channel-name'), toldNow()], [false, TOLD('not allowed')])
+    await saysOk()
+    assert.deepEqual(await closesTold(), [[], []])
+  })
+
+  const readThenAsked = async () => {
+    await takesOff(false)
+    await refuses()
+    await stores()
+    assert.equal(inWindow(), REFUSED)
+    await save()
+    await pass(1000)
+    assert.deepEqual([inWindow(), stage.shown], [PICKS, []])
+  }
+
+  test(`nothing is told when she closes settings over the question after she read the refusal in the line, saved by ${by}`, async () => {
+    await readThenAsked()
+    assert.deepEqual(await closesTold(), [[], []])
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+    assert.deepEqual([inWindow(), stage.shown], ['', []])
+  })
+
+  test(`cancel over the question leaves the refusal she never read as the line at the top, and no notice comes, saved by ${by}`, async () => {
+    await questionUp()
+    await press('channel-cancel')
+    await pass(500)
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, TOP('not allowed'), []])
+  })
+
+  for (const ends of ['a later save of who sees the channel is stored', 'she ticks the refused role again and that is answered', 'she closes settings', 'she opens another part'])
+    test(`cancel over the question leaves the refusal she had read as the line at the top, no notice comes, and the line goes when ${ends}, saved by ${by}`, async () => {
+      await readThenAsked()
+      await press('channel-cancel')
+      await pass(500)
+      assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, TOP('not allowed'), []])
+      if (ends === 'she closes settings') {
+        assert.deepEqual(await closesTold(), [[], []])
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-channels')
+      } else if (ends === 'she opens another part') {
+        await press('manage-tab-roles')
+        await pass(500)
+        await press('manage-tab-channels')
+      } else {
+        await press('channel-open-one')
+        slow = /^PUT /
+        await saves(ends.startsWith('she') ? 'red' : 'blue')
+        assert.deepEqual([waits.length, inWindow()], [1, REFUSED])
+        await stores()
+      }
+      assert.deepEqual([inWindow(), stage.shown], ['', []])
+    })
+
+  for (const where of ['settings are closed', 'another part is open'])
+    test(`nothing is lit and her save asks and sends nothing for who sees the channel when another owner took a stored role off and gave it back before its form was first opened, while ${where}, and the role she picked beside it is refused for sure, saved by ${by}`, async () => {
+      withThree({ roles: ['green'] })
+      if (where.startsWith('another')) {
+        await inChannels()
+        await press('manage-tab-roles')
+      }
+      await elsewhere({ roles: [] })
+      await elsewhere({ roles: ['green'] })
+      if (where.startsWith('another')) await press('manage-tab-channels')
+      else await inChannels()
+      await press('channel-open-one')
+      slow = /^PUT /
+      await press('channel-role-red')
+      await save()
+      breaksOnce()
+      waits.splice(0, 1)[0]!.go()
+      await pass(500)
+      await reopens()
+      await press('channel-role-green')
+      await save()
+      await pass(300)
+      await refuses()
+      puts.length = 0
+      await stores()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), rolesKept(), darkAll(), inWindow(), stage.shown], [[], ['green'], NONE_LIT, PICKS, []])
     })
 
   test(`everyone pressed after the saved take-off answers the question, and her next save opens the channel, when the role beside it is refused for sure, saved by ${by}`, async () => {
