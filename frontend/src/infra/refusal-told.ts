@@ -464,6 +464,13 @@ export function withoutOwn(told: Told, of: Titles, open: OpenForm | null): Told 
   return { ...withParts({ ...now, ...stays }, parts), where, ...(news && { unread: news }), ...(ended.length > 0 && { over: ended }) };
 }
 
+export function pressedOver(now: Told, { of = {}, stays }: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
+  const left = withoutOwn(now, of, open);
+  const isUp = now.where.unsaved !== 'closed' || now.form !== undefined;
+  const stood = stays && isUp && allParts(now).some((one) => isAbout(one, stays) && stays.whats.every((what) => one.whats.includes(what)) && stays.whys.every((why) => one.whys.includes(why)));
+  return stood ? withUnsaved(left, stays, open, sights) : left;
+}
+
 function withoutEnded({ over = [], ...now }: Told): Told {
   return over.reduce(withoutOver, now);
 }
