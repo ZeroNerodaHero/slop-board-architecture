@@ -17943,8 +17943,9 @@ for (const first of ['role-red', 'seers-everyone'] as const)
       if (first === 'role-red' || late) assert.match(inWindow(), /pick everyone or a role$/)
       else assert.equal(inWindow(), '')
       if (late) await elsewhere(stored)
-      const closes = first === 'seers-everyone' && !late
+      const closes = first === 'seers-everyone'
       assert.equal(has('channel-name'), !closes)
+      if (closes) assert.equal(inWindow(), '')
       if (later) await elsewhere({ roles: [...later] })
       if (closes) await opensClosed()
       assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), later ? [false, false, true] : [first !== 'role-red', first === 'role-red', false])
@@ -17974,6 +17975,82 @@ for (const [what, saves, sent] of [
     await pass(1000)
     assert.deepEqual([puts, inWindow(), has('channel-name'), stage.shown, store.get(waitingAtom)], [sent, '', false, [], []])
   })
+
+const savesOfHidden = async (...saves: (readonly string[])[]) => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  for (const ids of saves) await pickAndSave(...ids.map((id) => `channel-${id}`))
+}
+const namesAgain = async (byKeys = false) => {
+  await press('channel-cancel')
+  await press('channel-open-one')
+  type('channel-name', 'news')
+  await (byKeys ? saveKey() : submit('channel-name'))
+}
+const isOpened = () => elsewhere({ roles: [], hidden: false })
+const nothingAsked = (sent: string[], isOpen = false) => assert.deepEqual([puts, inWindow(), has('channel-name'), stage.shown, store.get(waitingAtom)], [sent, '', isOpen, [], []])
+
+test('settings: the question about a role saved and taken off before cancel ends when another owner opens the channel, and the form opened again closes', async () => {
+  await savesOfHidden(['role-red'], ['role-red'])
+  await namesAgain()
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([has('channel-name'), inWindow()], [true, 'channel visibility not saved: pick everyone or a role'])
+  await isOpened()
+  nothingAsked(['one/roles ["red"]', 'one "news"'])
+})
+
+for (const [what, saves, first] of [
+  ['a role was saved and taken off', [['role-red'], ['role-red']], 'one/roles ["red"]'],
+  ['everyone was saved and a role pressed on and off', [['seers-everyone'], ['role-red', 'role-red']], 'one/roles []']
+] as const)
+  test(`settings: another owner who opens the channel while the name sent at once is out leaves nothing asked and the form closes, after ${what} before cancel`, async () => {
+    await savesOfHidden(...saves)
+    await namesAgain()
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(1000)
+    assert.deepEqual(waits.map(({ ask }) => ask), ['PUT /api/groups/slop/channels/one'])
+    await isOpened()
+    await answerAll()
+    nothingAsked([first, 'one "news"'])
+  })
+
+for (const cancels of [false, true])
+  test(`settings: a role saved and taken off in one form is not asked about once another owner opened the channel after both, ${cancels ? 'also after cancel' : 'and the form closes'}`, async () => {
+    await savesOfHidden(['role-red'], ['role-red'])
+    if (cancels) await press('channel-cancel')
+    await isOpened()
+    breaksOnce()
+    await answerAll()
+    await pass(1000)
+    nothingAsked(['one/roles ["red"]'])
+  })
+
+for (const byKeys of [false, true]) {
+  test(`settings: a cooldown saved with a role pressed on and off before cancel and a name saved by the ${byKeys ? 'keys' : 'button'} leave the form ${byKeys ? 'open' : 'closed'} with nothing asked when another owner opens the channel`, async () => {
+    await savesOfHidden(['role-red', 'role-red', 'cooldown-60'])
+    await namesAgain(byKeys)
+    await isOpened()
+    const [first] = waits.splice(0)
+    byOther({ cooldown: 60 })
+    first!.go()
+    await pass(500)
+    await answerAll()
+    await pass(1000)
+    nothingAsked(['one/cooldown 60', 'one "news"'], byKeys)
+  })
+  test(`settings: a role saved after everyone and taken off while everyone is still out never leaves and is not asked about, the name saved by the ${byKeys ? 'keys' : 'button'}`, async () => {
+    await savesOfHidden(['seers-everyone'], ['role-red'], ['role-red'])
+    await namesAgain(byKeys)
+    await isOpened()
+    breaksOnce()
+    await answerAll()
+    await pass(1000)
+    nothingAsked(['one/roles []', 'one "news"'], byKeys)
+  })
+}
 
 test('settings: everyone refused after another owner opened the channel tells nothing and closes the form, also with a role pressed on and off since', async () => {
   byOther({ hidden: true })
