@@ -3,7 +3,8 @@ import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { fire, isMacLike, type Save, type SaveContext } from '@/infra/save-shortcut';
 
 export const PRESS_MS = 120;
-const LAYER = 'dialog:modal, [aria-modal="true"]';
+const DIALOG = 'dialog:modal';
+const LAYER = `${DIALOG}, [aria-modal="true"]`;
 
 type SaveShortcut = {
   dirty: boolean;
@@ -30,7 +31,9 @@ function shown(el: Element): boolean {
 }
 
 function topLayer(): Element | null {
-  const open = [...document.querySelectorAll(LAYER)].filter(shown);
+  const layers = [...document.querySelectorAll(LAYER)].filter(shown);
+  const inDialogs = layers.filter((layer) => layer.closest(DIALOG));
+  const open = inDialogs.length > 0 ? inDialogs : layers;
   if (open.length === 0) return null;
   const active = document.activeElement;
   const holding = active ? open.filter((layer) => layer.contains(active)) : [];

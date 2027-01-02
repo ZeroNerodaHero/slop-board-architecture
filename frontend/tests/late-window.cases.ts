@@ -2951,6 +2951,24 @@ for (const early of [false, true])
     assert.deepEqual([puts, has('channel-name')], [['one/roles []'], false])
   })
 
+test('everyone pressed at the question ends its line before the save when the role that got no answer was already on the page', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await elsewhere({ roles: ['red'], hidden: false })
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts, lit('seers-everyone', 'role-red'), inWindow()], [[], [false, false], 'channel visibility not saved: pick everyone or a role'])
+  await press('channel-seers-everyone')
+  await pass(300)
+  assert.deepEqual([puts, lit('seers-everyone', 'role-red'), inWindow(), stage.shown], [[], [true, false], '', []])
+  await submit('channel-name')
+  await pass(600)
+  assert.deepEqual([puts, has('channel-name'), stage.shown], [['one/roles []'], false, []])
+})
+
 const redTwice = async (how: 'answered' | 'heard first' | 'sent at once') => {
   byOther({ hidden: true })
   await openOne()
