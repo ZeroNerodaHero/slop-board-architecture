@@ -18040,6 +18040,28 @@ for (const [part, why, line] of [
     await pass(1000)
     assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, `${line}: ${why}`, []])
   })
+
+test('settings: a role ticked on and off in the form opened again over one that was changed somewhere else sends nothing, and the button closes the form and moves the line to the top', async () => {
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await saveKey()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  lost = [/^PUT /, () => saveLeft()]
+  await answerAll()
+  await pass(500)
+  lost = null
+  const LINE = 'channel visibility not saved: changed somewhere else'
+  assert.deepEqual([has('channel-name'), inWindow()], [true, LINE])
+  puts.length = 0
+  await press('channel-role-red')
+  await press('channel-role-red')
+  assert.equal(inWindow(), LINE)
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '#one visibility not saved: changed somewhere else', []])
+})
 type LeftWaiting = { start?: ByOther; mine?: string[]; news?: ByOther; meanwhile?: () => unknown; stored: ByOther; gap?: () => unknown }
 const litAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
 const pressing = (...ids: string[]) => async () => {
