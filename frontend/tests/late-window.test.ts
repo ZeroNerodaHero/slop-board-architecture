@@ -18040,6 +18040,128 @@ for (const [part, why, line] of [
     await pass(1000)
     assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, `${line}: ${why}`, []])
   })
+type LeftWaiting = { start?: ByOther; mine?: string[]; news?: ByOther; meanwhile?: () => unknown; stored: ByOther; gap?: () => unknown }
+const litAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
+const pressing = (...ids: string[]) => async () => {
+  for (const id of ids) await press(`channel-${id}`)
+}
+const leftWhileWaiting = async ({ start = {}, news, meanwhile, stored, gap }: LeftWaiting) => {
+  withThree(start)
+  await openOne()
+  seenAt(7)
+  await pass(300)
+  slow = /^PUT /
+  await pickAndSave('channel-cooldown-15')
+  await pickAndSave('channel-role-red')
+  if (news) await elsewhere(news)
+  byOther({ cooldown: 15 })
+  slow = new RegExp(`${ROLES_PUT.source}|${GROUP_READ.source}`)
+  waits.splice(0)[0]!.go()
+  await pass(300)
+  await meanwhile?.()
+  byOther(stored)
+  lost = [ROLES_PUT, saveLeft]
+  const out = waits.splice(0)
+  const saves = out.filter(({ ask }) => ROLES_PUT.test(ask))
+  assert.equal(saves.length, 1)
+  turns.length = 0
+  for (const { go } of [...saves, ...out.filter((one) => !saves.includes(one))]) go()
+  await pass(300)
+  await gap?.()
+  slow = null
+  await goAll(waits.splice(0))
+  await pass(300)
+}
+const LEFT_LINE = 'channel visibility not saved: changed somewhere else'
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const [what, order, shown, sent] of [
+    ['her role pressed off while its save is out', { meanwhile: pressing('role-red'), stored: { roles: ['blue'] } }, [false, false, true, false], []],
+    ['her role pressed off while its save is out, in a channel kept to another role', { start: { roles: ['blue'] }, meanwhile: pressing('role-red'), stored: { roles: ['blue', 'green'] } }, [false, false, true, true], []],
+    ['a second role picked while the save is out', { meanwhile: pressing('role-green'), stored: { roles: ['blue'] } }, [false, false, true, true], [{ add: ['green'], remove: [] }]],
+    ['a second role picked while the save is out and the change is heard', { news: { roles: ['blue'] }, meanwhile: pressing('role-green'), stored: { roles: ['blue'] } }, [false, false, true, true], [{ add: ['green'], remove: [] }]],
+    ['a role pressed on and off before the group is read', { stored: { roles: ['blue'] }, gap: pressing('role-red', 'role-red') }, [false, false, true, false], []],
+    ['a role picked again before the group is read, where another one was swapped', { start: { roles: ['green'] }, stored: { roles: ['blue'] }, gap: pressing('role-red') }, [false, true, true, false], [{ add: ['red'], remove: [] }]]
+  ] as [string, LeftWaiting, boolean[], unknown[]][])
+    test(`settings: a role that waited and was changed somewhere else leaves the form on what is stored beside her picks: ${what}, saved by ${by}`, async () => {
+      await leftWhileWaiting(order)
+      assert.deepEqual([litAll(), inWindow()], [shown, LEFT_LINE])
+      puts.length = 0
+      parts.length = 0
+      type('channel-name', 'solo')
+      await save()
+      await pass(600)
+      assert.deepEqual([parts, puts.at(-1), rolePuts().length, inWindow()], [sent, 'one "solo"', sent.length, ''])
+      assert.equal(has('channel-name'), by === 'the keys')
+    })
+
+test('settings: a role stored by a second save follows another owner when the group is read late', async () => {
+  storing = true
+  await leftWhileWaiting({
+    stored: { roles: ['blue'] },
+    gap: async () => {
+      const read = waits.splice(0)
+      await press('channel-role-red')
+      await press('channel-cooldown-30')
+      slow = COOLDOWN_PUT
+      await saveKey()
+      await pass(300)
+      byOther({ roles: ['blue'] })
+      const cooldown = waits.splice(0)
+      await goAll(read)
+      byOther({ cooldown: 30 })
+      slow = null
+      await goAll(cooldown)
+    }
+  })
+  assert.deepEqual([litAll(), inWindow(), keys.save!.dirty], [[false, false, true, false], '', false])
+  puts.length = 0
+  type('channel-name', 'solo')
+  await saveKey()
+  await pass(300)
+  assert.deepEqual([puts, has('channel-name')], [['one "solo"'], true])
+})
+
+test('settings: a cooldown stored by a second save follows another owner while the name beside it is out', async () => {
+  const read = await overtakenBy('channel-cooldown-30', { cooldown: 60 }, COOLDOWN_PUT)
+  const held = waits.splice(0)
+  await press('channel-cooldown-30')
+  type('channel-name', 'news')
+  slow = PUT_ONE
+  await saveKey()
+  await pass(300)
+  const name = waits.splice(0)
+  assert.deepEqual([name.length, puts], [1, ['one/cooldown 30']])
+  byOther({ cooldown: 60 })
+  waits.push(...held)
+  await read()
+  assert.deepEqual([lit('cooldown-0', 'cooldown-15', 'cooldown-30', 'cooldown-60'), inWindow()], [[false, false, false, true], ''])
+  puts.length = 0
+  await goAll(name)
+  keptAs('news')
+  byOther({ cooldown: 60 })
+  await press('channel-role-red')
+  await saveKey()
+  await pass(300)
+  assert.deepEqual([puts.filter((put) => put.includes('cooldown')), lit('cooldown-30', 'cooldown-60')], [[], [false, true]])
+})
+
+test('settings: a role and a cooldown stored by saves sent at once leave nothing to save, and follow another owner afterwards', async () => {
+  storing = true
+  await openOne()
+  slow = /^PUT /
+  await press('channel-role-red')
+  await saveKey()
+  await press('channel-cooldown-30')
+  await saveKey()
+  breaksOnce()
+  byOther({ roles: ['red'], cooldown: 30 })
+  await answerAll()
+  await pass(300)
+  assert.deepEqual([lit('role-red', 'cooldown-30'), keys.save!.dirty], [[true, true], false])
+  await elsewhere({ roles: ['red', 'blue'], cooldown: 60 })
+  await elsewhere({ roles: ['blue'], cooldown: 15 })
+  assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-15', 'cooldown-30'), keys.save!.dirty, inWindow()], [[false, true, true, false], false, ''])
+})
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
