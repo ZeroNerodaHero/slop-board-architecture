@@ -8880,6 +8880,67 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn db_a_card_whose_job_was_lost_is_tried_again_after_minutes() {
+        let at = Carded::new("cdj").await;
+        let tid = card_thread(&at.s.db, at.board, "kept", false, false, 1.0).await;
+        let link = format!("https://example.com/lost/{}", at.slug);
+        let post = at.say(tid, "p1", &link).await;
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1);
+        assert_eq!(board_cards::tests::queued(&at.s, post).await.len(), 1, "the job is taken and its api stops");
+        board_cards::tests::minutes_pass(&at.s, post, 2).await;
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 0, "the first job may still be at work");
+        board_cards::tests::minutes_pass(&at.s, post, 4).await;
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1, "a lost job is followed by a second one");
+        assert_eq!(board_cards::tests::queued(&at.s, post).await.len(), 1);
+
+        crate::unfurl::pretend_page(&at.s, &link, Some("words the database refuses \0")).await;
+        board_cards::tests::try_now(&at.s, post).await;
+        assert_eq!(at.card("kept", post).await, Value::Null);
+        board_cards::tests::minutes_pass(&at.s, post, 6).await;
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1, "a card that was not stored is tried again");
+        assert_eq!(board_cards::tests::queued(&at.s, post).await.len(), 1);
+        crate::unfurl::pretend_page(&at.s, &link, Some("the page")).await;
+        board_cards::tests::try_now(&at.s, post).await;
+        assert_eq!(at.card("kept", post).await["title"], json!("the page"));
+        assert!(board_cards::tests::tried_for(&at.s, post).await > 80_000);
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_site_is_not_asked_more_often_because_jobs_are_lost() {
+        let at = Carded::new("cdm").await;
+        let tid = card_thread(&at.s.db, at.board, "kept", false, false, 1.0).await;
+        let long = Duration::from_secs(25);
+        let slow = at.say(tid, "p1", &format!("https://example.com/slow/{}", at.slug)).await;
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1);
+        board_cards::tests::queued(&at.s, slow).await;
+        board_cards::tests::try_queued(&at.s, slow, 0, Duration::ZERO).await;
+        assert!(board_cards::tests::tried_for(&at.s, slow).await > 80_000, "a site that is too slow is left alone for a day");
+
+        let lost = at.say(tid, "p1", &format!("https://example.com/often/{}", at.slug)).await;
+        for _ in 0..3 {
+            assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1);
+            board_cards::tests::queued(&at.s, lost).await;
+            assert!((151..=300).contains(&board_cards::tests::tried_for(&at.s, lost).await), "longer than a job can wait and work");
+            board_cards::tests::minutes_pass(&at.s, lost, 6).await;
+        }
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1);
+        board_cards::tests::queued(&at.s, lost).await;
+        assert!(board_cards::tests::tried_for(&at.s, lost).await > 80_000, "a job that is lost each time waits for a day");
+
+        let late = at.say(tid, "p1", &format!("https://example.com/late/{}", at.slug)).await;
+        assert_eq!(board_cards::tests::read_again(&at.s, tid).await, 1);
+        board_cards::tests::queued(&at.s, late).await;
+        board_cards::tests::try_queued(&at.s, late, 400, long).await;
+        assert!(board_cards::tests::tried_for(&at.s, late).await > 60, "the mark is the one of a newer job");
+        board_cards::tests::try_queued(&at.s, late, 130, long).await;
+        assert!((1..=60).contains(&board_cards::tests::tried_for(&at.s, late).await), "a job that waited too long is tried again in a minute");
+        at.clear().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn db_cards_are_limited_by_poster_by_address_and_for_all_boards() {
         let mut at = Carded::new("cdl").await;
         let own = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
