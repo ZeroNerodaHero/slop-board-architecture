@@ -17,6 +17,7 @@ interface Broke {
 export interface Turn<P> {
   cut: AbortSignal;
   broke?: (err: unknown, field?: string) => void;
+  unheard?: () => boolean;
   pressed: Pressed;
   late: boolean;
   leaving?: { before: P[]; pressed: Pressed[]; cut: () => void; broke?: Broke };
@@ -71,7 +72,13 @@ export function allHeld<P>(key: string, untold = false): { held: P; n: number }[
   return all.flatMap(({ holds, pressed }, i) => (holds && all.findIndex((one) => one.pressed === pressed) === i ? [{ held: holds() as P, n: pressed.n }] : []));
 }
 
-const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: (err, field) => sentOnceMore(line, press, { err, field }), pressed: press.pressed, late: waited });
+const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: (err, field) => sentOnceMore(line, press, { err, field }), unheard: () => keptBeside(line, press), pressed: press.pressed, late: waited });
+
+function keptBeside(line: Line, press: Press): boolean {
+  if (line.untold.length === 0 || line.waiting.length === 0) return false;
+  line.untold = [...line.untold.filter((one) => one !== press), press];
+  return true;
+}
 
 async function runLine(key: string, line: Line, first: Press): Promise<void> {
   try {

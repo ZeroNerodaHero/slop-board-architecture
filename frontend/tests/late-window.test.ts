@@ -19034,9 +19034,94 @@ for (const [how, taps] of [['put back', ['channel-cooldown-30', 'channel-cooldow
     lost = null
     breaksOnce()
     puts.length = 0
+    assert.deepEqual([lit('role-red'), inWindow()], [[true], ''])
+    await next()
+    assert.deepEqual([lit('role-red'), inWindow()], [[true], ''])
     await answeredInOrder()
     await pass(1000)
-    assert.deepEqual([[...new Set(puts.filter((put) => put.includes('cooldown')))], stage.shown, has('channel-name')], [[taps.length > 0 ? 'one/cooldown 0' : 'one/cooldown 15'], [], true])
+    assert.deepEqual([[...new Set(puts.filter((put) => put.includes('cooldown')))], [...new Set(rolePuts())], stage.shown, has('channel-name'), inWindow()], [[taps.length > 0 ? 'one/cooldown 0' : 'one/cooldown 15'], ['one/roles ["red"]'], [], false, ''])
+  })
+
+const RED_LOST = 'channel visibility not saved: no answer here'
+const redBehindBlue = async () => {
+  const next = async () => {
+    waits.splice(0, 1)[0]!.go()
+    await pass(300)
+  }
+  const again = async () => {
+    await press('channel-cancel')
+    await press('channel-open-one')
+  }
+  await openOne()
+  slow = /^PUT /
+  for (const role of ['blue', 'red']) {
+    await pickAndSave(`channel-role-${role}`)
+    breaksOnce()
+    await next()
+    await again()
+  }
+  return { next, again }
+}
+const redUnanswered = () => {
+  lost = [ROLES_PUT, () => (lost = null, says(502, { error: 'no answer here' }))]
+}
+
+test('settings: a red that got no answer and is taken along by the next save is told with its own reason when it fails again, and the form stays open', async () => {
+  const { next } = await redBehindBlue()
+  await nameAndSave('news')
+  redUnanswered()
+  await next()
+  assert.deepEqual([lit('role-red', 'role-blue'), inWindow()], [[true, true], ''])
+  puts.length = 0
+  slow = null
+  lost = [ROLES_PUT, () => says(502, { error: 'no answer here' })]
+  await answeredInOrder()
+  await pass(1000)
+  lost = null
+  assert.deepEqual([rolePuts().length > 0, puts.includes('one "news"'), has('channel-name'), lit('role-red', 'role-blue'), inWindow(), stage.shown], [true, true, true, [true, true], 'channel visibility not saved: no answer here', []])
+})
+
+test('settings: a red that got no answer is told until her own save of blue without it is stored', async () => {
+  const { next } = await redBehindBlue()
+  await press('channel-role-red')
+  await saveKey()
+  redUnanswered()
+  await next()
+  assert.deepEqual([lit('role-red', 'role-blue'), inWindow()], [[false, true], RED_LOST])
+  puts.length = 0
+  await answerAll()
+  await pass(1000)
+  assert.deepEqual([has('channel-name'), lit('role-red', 'role-blue'), inWindow(), stage.shown], [true, [false, true], '', []])
+})
+
+test('settings: a red that got no answer is lit and told in the form opened again that nobody touched', async () => {
+  const { next } = await redBehindBlue()
+  redUnanswered()
+  await next()
+  await pass(300)
+  assert.deepEqual([has('channel-name'), lit('role-red', 'role-blue'), inWindow(), stage.shown], [true, [true, true], RED_LOST, []])
+})
+
+for (const then of ['sent at once', 'stored in turn'] as const)
+  test(`settings: a red that got no answer after an older blue broke twice stays lit, and goes out again with the cooldown saved after it, ${then}, with no line`, async () => {
+    const { next, again } = await redBehindBlue()
+    const seen = () => [lit('role-red', 'role-blue'), inWindow(), stage.shown]
+    await press('channel-cooldown-15')
+    await saveKey()
+    redUnanswered()
+    await next()
+    assert.deepEqual(seen(), [[true, true], '', []])
+    await again()
+    assert.deepEqual(seen(), [[true, true], '', []])
+    if (then === 'sent at once') {
+      breaksOnce()
+      await next()
+    }
+    storing = true
+    byOther({ cooldown: 15 })
+    await answerAll()
+    await pass(1000)
+    assert.deepEqual([rolePuts().at(-1), room.roles.filter((one) => (one.channels as string[]).includes('one')).map((one) => one.id).sort(), ...seen()], ['one/roles ["blue","red"]', ['blue', 'red'], [true, true], '', []])
   })
 
 for (const [part, pick, path, lights] of [
@@ -19476,7 +19561,7 @@ test('settings: a red that got no answer is not told any more once her later sav
   breaksOnce()
   await next()
   await again()
-  for (let i = 0; i < 2; i += 1) await press('channel-role-red')
+  await press('channel-role-red')
   await elsewhere({ roles: [], hidden: true })
   await saveKey()
   await again()
