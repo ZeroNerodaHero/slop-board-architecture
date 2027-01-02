@@ -269,6 +269,25 @@ test('words that were read stay read when they are told again with more, or take
   assert.deepEqual(noticeOf(cancelledAfter(t, 0, pressed, false), false), NONE)
 })
 
+test('a refusal read at the top is not told again when a save puts it into the form opened again and that closes at once', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const atTop = told.withUnsaved(NOTHING_TOLD, inForm, null, inSights)
+  t.mock.timers.tick(5000)
+  const saved = told.pressedOver(atTop, { whats: [], whys: [], alone: false, of: inForm.of, stays: inForm }, MUSIC, inSights)
+  assert.ok(saved.form)
+  assert.deepEqual(noticeOf(cancelledAfter(t, 300, saved, false), false), NONE)
+  assert.equal(told.inPlace(cancelledAfter(t, 0, saved, true), null).quiet, true)
+})
+
+test('the words of another channel that were read at the top stay out of the notice when a form is cancelled and its page tells more at once', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const read = told.withUnsaved(NOTHING_TOLD, ofNews, null, inSights)
+  const young = told.withUnsaved(read, inForm, MUSIC, inSights)
+  const held = { ...inForm, whats: ['channel visibility'], whys: ['not allowed'] }
+  const now = cancelledAfter(t, 100, young, false, (at) => told.withUnsaved(at, held, null, { line: false, form: false }))
+  assert.deepEqual(noticeOf(now, false).unsaved?.named, ['music visibility', 'music name'])
+})
+
 test('words read in the notice of a form are not told again when more is refused there and it is cancelled', (t) => {
   t.mock.timers.enable({ apis: ['Date'] })
   const away = told.withNoticeUp(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: false }), false)

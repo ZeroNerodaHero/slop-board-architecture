@@ -454,7 +454,7 @@ function withNext(now: Told, { isRange, ...one }: Unsaved, open: OpenForm | null
     const more = withParts(left, withPart(parts, next));
     const after = told(more, { ...at.line, unsaved: more.line.unsaved }, 'unsaved', sights.line);
     const isBesideKept = parts.some(({ kept }) => kept);
-    const hasRead = (at !== now || isBesideKept || left.isRead) && left.where.unsaved !== 'notice';
+    const hasRead = (at !== now || isBesideKept || left.isRead || left.cancelled !== undefined) && left.where.unsaved !== 'notice';
     return after.where.unsaved === 'notice' && (hasRead || at.unread) ? { ...after, unread: joined(left.unread ?? null, next) } : after;
   }
   const noticed = !sights.form || at.form?.where === 'notice' || at.up !== undefined;
@@ -542,7 +542,9 @@ export function pressedOver(now: Told, { of = {}, stays }: Unsaved, open: OpenFo
   const left = withoutOwn(now, of, open);
   const stood = stays && allParts(now).some((one) => isAbout(one, stays) && stays.whats.every((what) => one.whats.includes(what)) && stays.whys.every((why) => one.whys.includes(why)));
   if (!stood) return left;
-  const again = { ...left, ...(now.since && { since: now.since }) };
+  const isInForm = now.form !== undefined && now.form.opening === open?.opening && isAbout(now.form.unsaved, stays);
+  const since = isInForm || !open ? now.since : { opening: open.opening, parts: stays.whats.map((what) => ({ what, why: whyOf(stays, what), at: LONG_AGO })) };
+  const again = { ...left, ...(since && { since }) };
   const isClosed = now.where.unsaved === 'closed' || now.form?.where === 'closed';
   if (!isClosed) return withUnsaved(again, stays, open, sights);
   const next = withUnsaved(again, stays, open, { line: true, form: true });
