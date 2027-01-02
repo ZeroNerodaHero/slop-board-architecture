@@ -1115,7 +1115,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           onYes={() => {
             const name = handing;
             setHanding(null);
-            void run(() => presses.transfer(server, name), 'transferred', 'group', undefined, { about: { member: name } });
+            void run(() => presses.transfer(server, name), 'transferred', 'group', undefined, { about: { member: name, mark: 'plain' } });
           }}
           onNo={() => setHanding(null)}
         />
@@ -1354,7 +1354,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   }
 
   async function unban(item: GroupBan) {
-    const toldLate = late('unbanned', item.name);
+    const toldLate = late('unbanned', item.name, { about: { unban: item.name } });
     setBusy(true);
     try {
       await presses.unban(server, item.name);

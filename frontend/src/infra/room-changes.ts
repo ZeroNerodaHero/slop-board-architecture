@@ -105,29 +105,38 @@ function withinLoaded(room: GroupRoom, member: GroupMember): boolean {
   return order === 'newest' ? later >= 0 : later <= 0;
 }
 
-export type MemberNews = ReadonlyMap<string, 'left' | 'banned' | 'demoted'>;
+export type MemberNews = ReadonlyMap<string, 'left' | 'banned' | 'unbanned' | 'demoted'>;
 
 const rowOf = (room: GroupRoom, name: string): GroupMember | undefined => room.roster?.find((member) => member.name === name);
+
+export const wasBanned = (name: string, news: MemberNews): boolean => ['banned', 'unbanned'].includes(news.get(name) ?? '');
+
+export const isUnbanned = (room: GroupRoom, name: string, news: MemberNews): boolean => news.get(name) === 'unbanned' || rowOf(room, name) !== undefined;
 
 export function memberGone(room: GroupRoom, member: GroupMember, news: MemberNews): boolean {
   if (!room.roster || rowOf(room, member.name)) return false;
   const last = news.get(member.name);
-  return last === 'left' || last === 'banned' || (withinLoaded(room, member) && withinLoaded(room, { ...member, owner: false }));
+  return last === 'left' || wasBanned(member.name, news) || (withinLoaded(room, member) && withinLoaded(room, { ...member, owner: false }));
 }
 
-export type Mark = 'timeout' | 'owner' | { role: string } | { lacksRole: string } | { timeoutWas: number | null };
+const isRunning = ({ timeout }: GroupMember, now: number): boolean => (timeout ?? 0) * 1000 > now;
 
-export function markGone(room: GroupRoom, name: string, mark: Mark, news: MemberNews): boolean {
+export const nextEnd = (room: GroupRoom, now: number): number => Math.min(...(room.roster ?? []).filter((member) => isRunning(member, now)).map(({ timeout }) => (timeout ?? 0) * 1000));
+
+export type Mark = 'timeout' | 'owner' | 'plain' | { role: string } | { lacksRole: string } | { timeoutWas: number | null };
+
+export function markGone(room: GroupRoom, name: string, mark: Mark, news: MemberNews, now: number): boolean {
   const row = rowOf(room, name);
   if (!row) return mark === 'owner' && news.get(name) === 'demoted';
   if (mark === 'owner') return !row.owner;
-  if (mark === 'timeout') return !row.timeout;
-  if ('timeoutWas' in mark) return !!row.timeout && row.timeout !== mark.timeoutWas;
+  if (mark === 'plain') return row.owner;
+  if (mark === 'timeout') return !isRunning(row, now);
+  if ('timeoutWas' in mark) return isRunning(row, now) && row.timeout !== mark.timeoutWas;
   return 'role' in mark ? !row.roles.some(({ id }) => id === mark.role) : row.roles.some(({ id }) => id === mark.lacksRole);
 }
 
 export function withMemberNews(news: MemberNews, change: GroupChange): MemberNews {
-  if (change.what === 'left' || change.what === 'banned') return new Map(news).set(change.who, change.what);
+  if (change.what === 'left' || change.what === 'banned' || change.what === 'unbanned') return new Map(news).set(change.who, change.what);
   if (change.what !== 'joined' && change.what !== 'owner') return news;
   if (change.what === 'owner' && !change.owner) return new Map(news).set(change.who, 'demoted');
   return new Map([...news].filter(([name]) => name !== change.who));

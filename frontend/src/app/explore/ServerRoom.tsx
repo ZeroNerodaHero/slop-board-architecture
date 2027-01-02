@@ -84,7 +84,7 @@ import {
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
-import { channelTitle, presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
+import { channelTitle, lookAtBan, presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -107,6 +107,8 @@ import {
   roomAtom,
   roomErrorAtom,
   roomGoneAtom,
+  roomInDoubtAtom,
+  linkReturnsAtom,
   memberNewsAtom,
   revokedInvitesAtom,
   rosterMoreAtom,
@@ -114,7 +116,7 @@ import {
   setPinned
 } from '@/infra/atoms/room-atoms';
 import { mayStillLand } from '@/infra/own-saves';
-import { type ChannelRename, channelAfter, markGone, memberGone, seenOf } from '@/infra/room-changes';
+import { type ChannelRename, channelAfter, isUnbanned, markGone, memberGone, nextEnd, seenOf, wasBanned } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
@@ -138,7 +140,8 @@ import {
   frontAtom,
   groupPageUp,
   inPlace,
-  invitesTold,
+  aboutsTold,
+  type About,
   keysOf,
   lineUnits,
   LONGEST_WAIT_MS,
@@ -2326,6 +2329,11 @@ function ManageDialog({
   const [clock, setClock] = useState(Date.now);
   const revoked = useAtomValue(revokedInvitesAtom);
   const memberNews = useAtomValue(memberNewsAtom);
+  const inDoubt = useAtomValue(roomInDoubtAtom);
+  const [lookedUp, setLookedUp] = useState<ReadonlySet<About>>(new Set());
+  const linkReturns = useAtomValue(linkReturnsAtom);
+  const lookedAt = useRef(linkReturns);
+  const bansToLook = useRef(new Set<About>());
   const line = useRef<HTMLParagraphElement | null>(null);
   const formLine = useRef<HTMLParagraphElement | null>(null);
   const form = useRef<OpenForm | null>(null);
@@ -2345,11 +2353,13 @@ function ManageDialog({
   const asksTab = withBans ? 'bans' : 'requests';
   const answers = tabs.some((item) => item.id === asksTab);
   const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab, withBans);
-  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), ({ role, member, invite, ask, mark, isBan }) =>
-    (role !== undefined && !room.roles.some(({ id }) => id === role)) ||
-    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || memberNews.get(member.name) === 'banned')) ||
-    (member !== undefined && mark !== undefined && markGone(room, member.name, mark, memberNews)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) ||
-    (ask !== undefined && asks.list?.some(({ name }) => name === ask) === false));
+  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), (about) => {
+    const { role, member, invite, ask, unban, mark, isBan } = about;
+    return (role !== undefined && !room.roles.some(({ id }) => id === role)) ||    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || wasBanned(member.name, memberNews) || lookedUp.has(about))) ||
+    (unban !== undefined && isUnbanned(room, unban, memberNews)) ||
+    (member !== undefined && mark !== undefined && markGone(room, member.name, mark, memberNews, clock)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) ||
+    (ask !== undefined && asks.list?.some(({ name }) => name === ask) === false);
+  });
   if (left !== told) setTold(left);
   const wasListed = useRef(listed);
   const phoneTabs = useMemo(
@@ -2367,7 +2377,23 @@ function ManageDialog({
     setTold(leftPart);
   }
 
-  const ends = Math.min(...invitesTold(told).map(({ expires_at }) => expires_at ?? Infinity));
+  useEffect(() => {
+    const owed = bansToLook.current;
+    if (lookedAt.current !== linkReturns) aboutsTold(told).forEach((about) => about.isBan && owed.add(about));
+    lookedAt.current = linkReturns;
+    if (inDoubt) return;
+    for (const about of aboutsTold(told)) {
+      const { member } = about;
+      if (!owed.has(about) || !member || !memberGone(room, member, memberNews)) continue;
+      owed.delete(about);
+      lookAtBan(server, member.name).then(
+        () => setLookedUp((now) => new Set(now).add(about)),
+        () => undefined
+      );
+    }
+  }, [inDoubt, linkReturns, told, room, memberNews, server]);
+
+  const ends = Math.min(nextEnd(room, clock), ...aboutsTold(told).map(({ invite }) => invite?.expires_at ?? Infinity));
   useEffect(() => {
     if (ends === Infinity) return;
     const over = setTimeout(() => setClock(Date.now()), Math.min(Math.max(ends - Date.now(), 0), LONGEST_WAIT_MS));
@@ -2465,7 +2491,8 @@ function ManageDialog({
     const pressed = (pressCount.current += 1);
     const [own = press] = Object.keys(afterClose?.(new Error()).of ?? {});
     const member = room.roster?.find(({ name }) => name === about?.member);
-    const hadMark = member !== undefined && about?.mark !== undefined && !markGone(room, member.name, about.mark, memberNews);
+    const hadMark = member !== undefined && about?.mark !== undefined && !markGone(room, member.name, about.mark, memberNews, clock);
+    const wasUnbanned = about?.unban !== undefined && isUnbanned(room, about.unban, memberNews);
     if (!work) return setTold((now) => withoutPress(now, own));
     setTold((now) => pressedBeside(now, form.current, own));
     try {
@@ -2474,7 +2501,7 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(wasUnbanned && { unban: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         if (about?.invite) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
