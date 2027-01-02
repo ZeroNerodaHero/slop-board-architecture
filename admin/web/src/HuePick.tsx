@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, type ToggleEvent, useId, useRef } from 'react';
+import { type KeyboardEvent, type PointerEvent, type ToggleEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { hueColor } from './board-kit';
@@ -9,6 +9,7 @@ const KNOB = 'pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-
 const PRESETS = [0, 25, 45, 142, 189, 217, 271, 330];
 const GAP = 4;
 const EDGE = 4;
+const SAME_PRESS = 50;
 
 const wrap = (h: number) => ((Math.round(h) % 360) + 360) % 360;
 
@@ -21,7 +22,11 @@ export function HuePick({ id, value, text, bad, className, onChange }: { id: str
   const pop = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const popId = useId();
+  const shutAt = useRef(-Infinity);
+  const [host, setHost] = useState<Element | null>(null);
   const put = (h: number) => onChange(String(wrap(h)));
+
+  useLayoutEffect(() => setHost(button.current?.closest('dialog') ?? document.body), []);
 
   const place = (e: ToggleEvent<HTMLDivElement>) => {
     const el = pop.current;
@@ -56,19 +61,25 @@ export function HuePick({ id, value, text, bad, className, onChange }: { id: str
         id={id}
         type="button"
         popoverTarget={popId}
+        onClick={(e) => {
+          if (performance.now() - shutAt.current < SAME_PRESS) e.preventDefault();
+        }}
         aria-label={`color, hue ${value}`}
         className={cn('flex items-center gap-2 focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue', className)}
       >
         <span className={cn('font-code text-xs', bad ? 'text-decrease' : 'text-textTertiary')}>{text}</span>
         <span aria-hidden className="h-[18px] w-[18px] shrink-0 border border-textPrimary/15" style={{ backgroundColor: hueColor(value) }} />
       </button>
-      {createPortal(
+      {host && createPortal(
         <div
           ref={pop}
           id={popId}
           popover="auto"
           role="group"
           aria-label="board color"
+          onBeforeToggle={(e) => {
+            if (e.newState === 'closed') shutAt.current = performance.now();
+          }}
           onToggle={place}
           className="tip fixed w-60 flex-col gap-1.5 rounded-card border border-primaryStroke bg-background p-2 [&:popover-open]:flex"
         >
@@ -138,7 +149,7 @@ export function HuePick({ id, value, text, bad, className, onChange }: { id: str
             <span className="font-code text-xs text-textTertiary">hue</span>
           </div>
         </div>,
-        document.body
+        host
       )}
     </>
   );

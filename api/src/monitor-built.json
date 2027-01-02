@@ -5609,12 +5609,13 @@
       "group": "admin",
       "name": "board color picker",
       "what": "Pick a board's color from a bar of colors.",
-      "where": "admin.nodentity.xyz, boards, press a board, the color square",
+      "where": "admin.nodentity.xyz, boards, new board or press a board, the color square",
       "date": "2026-12-19",
       "pr": 1169,
       "how": [
         "There is a color bar, 8 ready colors and a number box.",
         "The arrow keys move it too.",
+        "It stays open while you try colors, in the new board window too.",
         "It changes when you save the board."
       ],
       "also": [

@@ -59,6 +59,7 @@ function nodeOf(name: string): FakeNode {
     focus: nothing,
     getContext: () => null,
     getBoundingClientRect: () => box,
+    closest: () => null,
     matches: () => false,
     querySelectorAll: () => []
   };
