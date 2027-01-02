@@ -2069,7 +2069,7 @@ function renewed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
   const cooldown = item.cooldown ?? 0;
   const roles = keptTo(room, item.name).map((role) => role.id);
   const isFree = (field: 'seers' | 'cooldown') => draft.picked?.[field] !== true || (draft.saved === true && tried[field].length === 0 && !(field === 'seers' && draft.forAll)) || (field === 'seers' ? isPutBack(draft, item) : draft.tappedWait === true);
-  const waits = !draft.onItsWay?.cooldown && isFree('cooldown') && !cooldownChanged(draft) && (cooldown !== was.cooldown || (!draft.picked?.cooldown && cooldown !== draft.cooldown));
+  const waits = !draft.onItsWay?.cooldown && isFree('cooldown') && !cooldownChanged(draft) && (cooldown !== was.cooldown || (!draft.picked?.cooldown && cooldown !== draft.cooldown && !tried.cooldown.includes(draft.cooldown)));
   const stored = seersWord(roles, item.hidden);
   const shows = draft.picked?.seers || isResting(draft) || (seersPicked(draft) === stored && draft.roles.length === roles.length);
   const seers = !draft.onItsWay?.seers && isFree('seers') && !seersChanged(draft) && !(shows && stored === seersWord(was.roles, was.hidden));
@@ -2606,6 +2606,7 @@ const toldRange = new Map<string, { told: Unsaved; window: object }>();
 const toldLost = new Map<string, Unsaved>();
 const lostSeers = new Map<string, number>();
 const ownStored = new Map<string, Set<string>>();
+const lostCooldowns = new Map<string, number>();
 const rangeWhys = new Map<string, string>();
 const storedParts = new Map<string, StoredParts>();
 const lostLists = new Map<number, LostList[]>();
@@ -2618,6 +2619,7 @@ onAccountLeft(() => {
   toldLost.clear();
   lostSeers.clear();
   ownStored.clear();
+  lostCooldowns.clear();
   rangeWhys.clear();
   storedParts.clear();
   lostLists.clear();
@@ -2798,8 +2800,9 @@ function withCarried(now: ChannelDraft, { name, cooldown, seers }: ChannelOwed, 
 
 const isLitFromBefore = ({ onItsWay, picked, pressedRoles = [] }: ChannelDraft): boolean => onItsWay?.seers !== undefined && !picked?.seers && pressedRoles.length === 0;
 
-function withStoredNow(open: ChannelDraft, room: GroupRoom, item: Channel, isLost: boolean): ChannelDraft {
+function withStoredNow(open: ChannelDraft, room: GroupRoom, item: Channel, isLost: boolean, isCooldownLost = false): ChannelDraft {
   const { onItsWay, picked } = open;
+  if (isCooldownLost && onItsWay?.cooldown && !picked?.cooldown) return withStoredNow({ ...open, picked: { ...picked, cooldown: true } }, room, item, isLost);
   if (isLost && isLitFromBefore(open)) return withStoredNow({ ...open, picked: { ...picked, seers: true } }, room, item, false);
   const roles = keptIds(room, item);
   return {
@@ -3144,6 +3147,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const item = now && channelOf(live.channels, now);
       if (!now?.onItsWay?.cooldown || !item || now.picked?.cooldown || sameOpening(now, press) || lineOf(now) !== lineOf(press)) return now;
       const { shown, tried } = carriedFor(lineOf(now), item, live, now.opening);
+      const older = shown.cooldown === undefined ? lastSent(now, undefined, press)?.cooldown : undefined;
+      if (older !== undefined) return { ...now, cooldown: older, tried: { ...now.tried, cooldown: [older] }, onItsWay: { ...now.onItsWay, cooldown: undefined }, isRefused: true };
       return { ...now, cooldown: shown.cooldown ?? item.cooldown ?? 0, tried: { ...now.tried, cooldown: tried.cooldown }, onItsWay: { ...now.onItsWay, cooldown: shown.cooldown === undefined ? undefined : true }, isRefused: true };
     });
   }
@@ -3937,6 +3942,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     return sent;
   }
 
+  function lastSent(draft: ChannelDraft, by?: ChannelDraft, not?: ChannelDraft): SaveOut | undefined {
+    return [...(savesOn.get(lineOf(draft)) ?? [])].filter((one) => one.field === 'cooldown' && one.mayLand !== false && (!by || sameOpening(one.press, by)) && !(not && sameOpening(one.press, not) && one.cooldown === not.cooldown)).sort((a, b) => a.n - b.n).at(-1);
+  }
+
   function noteEnd(sent: SaveOut | undefined, err: unknown) {
     if (!sent) return;
     if (leftUnwritten(err) || err instanceof Overtaken) noteSpent(sent.press, sent.field, sent.n);
@@ -3968,7 +3977,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function noteStored(field: 'seers' | 'cooldown', press: ChannelDraft, n: number) {
     noteSpent(press, field, n);
     if (field === 'seers') endLost(lineOf(press), n);
-    if (field === 'seers' && (lostSeers.get(lineOf(press)) ?? Infinity) <= n) lostSeers.delete(lineOf(press));
+    const lostAt = field === 'seers' ? lostSeers : lostCooldowns;
+    if ((lostAt.get(lineOf(press)) ?? Infinity) <= n) lostAt.delete(lineOf(press));
     const told = field === 'seers' ? toldLost.get(lineOf(press)) : undefined;
     if (told) {
       toldLost.delete(lineOf(press));
@@ -4137,7 +4147,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (leftUnwritten(err) && field === 'seers') dropOlderDoubts(from('seers'));
       if (err instanceof Overtaken) return press.overtaken(field);
       const why = field === 'seers' && isHiddenSince(from('seers'), err) ? pick : err;
-      for (const n of owing[field]) noteRefusal(before[n] ?? asked, field, why, [...before, asked]);
+      for (const n of owing[field]) if (field !== 'cooldown' || !before[n] || before[n].cooldown === owed.cooldown || !lastSent(before[n], before[n])) noteRefusal(before[n] ?? asked, field, why, [...before, asked]);
       throw why;
     };
     const inOpen = inOpening(open);
@@ -4391,8 +4401,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     }
     if (found && !here) hearChannelName(server, wanted.uid ?? wanted.from, item.name, item.save_seq, timesHeard);
     const isLost = orders && (lostSeers.get(lineOf(wanted)) ?? Infinity) < turn.pressed.n;
-    const open = withStoredNow({ ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name }, live, item, isLost);
-    const isSentAlong = isLost && !wanted.picked?.seers;
+    const isCooldownLost = orders && (lostCooldowns.get(lineOf(wanted)) ?? Infinity) < turn.pressed.n;
+    const open = withStoredNow({ ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name }, live, item, isLost, isCooldownLost);
+    const sentAlong = [...(isLost && !wanted.picked?.seers ? ['seers'] : []), ...(isCooldownLost && !wanted.picked?.cooldown ? ['cooldown'] : [])];
     if (leaving) {
       leaving.cut();
       setSaving({ stay, draft: open });
@@ -4431,7 +4442,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (answered === 'seers') noteUnanswered(open, err);
         listLost ||= answered === 'seers' && !refusedForSure(err) && !(err instanceof Overtaken);
         if (list) noteLost(open, err, turn, list);
-        if (list && !refusedForSure(err) && !leftUnwritten(err) && !(err instanceof Overtaken) && !(err instanceof TypeError)) {
+        const isUnsure = !refusedForSure(err) && !leftUnwritten(err) && !(err instanceof Overtaken) && !(err instanceof TypeError);
+        if (field === 'cooldown' && isUnsure) {
+          lostCooldowns.set(lineOf(open), turn.pressed.n);
+        }
+        if (list && isUnsure) {
           lostSeers.set(lineOf(open), turn.pressed.n);
           const isTaken = allHeld<ChannelDraft>(lineOf(open)).some(({ held, n }) => n > turn.pressed.n && isLitFromBefore(held));
           if (turn.unheard?.() && !isTaken) tellsLostNow(open, err);
@@ -4478,7 +4493,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         }
         noteRefusal(asked, field, err);
         if (field === 'seers' && isHiddenSince(open, err)) tells(field, new Error(PICK_WHO));
-        if (field === 'seers' && isSentAlong && !leftUnwritten(err) && !quiet && !cut.aborted) {
+        if (sentAlong.includes(field) && !leftUnwritten(err) && !quiet && !cut.aborted) {
           turnedDown.push(field);
           return tells(field, err);
         }
