@@ -53,6 +53,7 @@ export function prefetchRoute(path: string): void {
 
 export const loadServerPage = () => import('@/app/explore/ServerRoom');
 export const loadHomePage = () => import('@/app/home/HomePage');
+export const loadNewsWindow = () => import('@/app/home/NewsWindow');
 
 const pageLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = { home: loadHomePage, group: loadServerPage };
 const prefetcherLoaders: Record<PrefetchRoute['kind'], () => Promise<unknown>> = {

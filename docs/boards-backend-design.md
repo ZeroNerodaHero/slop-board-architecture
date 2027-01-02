@@ -705,7 +705,12 @@ No `you`, no pause, no queue. The client that is paused or scrolled down holds t
 
 ### GET /api/news
 
-Auth none. Published site news, newest first, 200 max. Cache 60 seconds.
+Auth none. Published site news, newest first, by time and then id. Cache 60 seconds.
+
+- `?limit=8` gives a page, 200 at most, and `next`: the cursor of the older ones, or `null` at the end. `?before=<next>` goes on from there. The cursor is the time and id of the last news sent, so a news added meanwhile neither doubles nor hides one. Nonsense is a 400.
+- `&at=<slug or id>` makes the page reach down to that news and `limit - 1` after it, and adds `at`: its id, or `null` when there is no such news.
+- `?titles=true` gives `{ "titles": [ { "id", "slug", "title", "publishedAt" } ] }` of all news, 1000 at most.
+- Without any of these it is the older answer, the newest 200 with `posts` alone. Tabs from before the pages and the live checks read it.
 
 ```json
 { "posts": [ { "id": "…", "slug": "boards-are-open", "title": "boards are open", "body": "small *markdown*", "href": null, "publishedAt": 1710000000000, "images": [ { "id": "…", "src": "/api/chat-images/…", "width": 1600, "height": 900 } ] } ] }
@@ -719,7 +724,7 @@ Auth none. Published site news, newest first, 200 max. Cache 60 seconds.
 
 Auth none. One published post, as `{ "post": { … } }` with the fields above. `:slug` matches the id, the stored slug, or the cleaned slug of a stored one, newest first. 404 `no such news` for a draft or no match. Cache 60 seconds.
 
-The site draws a post's body as markdown with the about page's parser and its limits (`siteMarkdownToHtml` in `frontend/src/infra/markdown.ts`, drawn by `HtmlView.tsx`), never as html: headings, bold, italic, lists, quotes, links and line breaks as in `about.md`, and on news also `` `code` `` and links to a path on this site (`[boards](/board/tech)`). A numbered list starts at its first typed number (`<ol start>`) and counts on from there, on news and on about pages, so items with an empty line between them keep their numbers. Any other address (`javascript:`, `//host`) leaves the words without a link. `/news` shows every post whole, `/news/:slug` one post with its date, and home one row a post with the words and no marks (`newsLine`). `href` is still stored and sent, but nothing shows or writes it any more: links go in the text.
+The site draws a post's body as markdown with the about page's parser and its limits (`siteMarkdownToHtml` in `frontend/src/infra/markdown.ts`, drawn by `HtmlView.tsx`), never as html: headings, bold, italic, lists, quotes, links and line breaks as in `about.md`, and on news also `` `code` `` and links to a path on this site (`[boards](/board/tech)`). A numbered list starts at its first typed number (`<ol start>`) and counts on from there, on news and on about pages, so items with an empty line between them keep their numbers. Any other address (`javascript:`, `//host`) leaves the words without a link. The news window shows every post whole, and home one row a post with the words and no marks (`newsLine`). `href` is still stored and sent, but nothing shows or writes it any more: links go in the text.
 
 ### GET /api/blog
 

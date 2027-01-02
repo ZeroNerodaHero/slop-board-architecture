@@ -91,8 +91,7 @@ const PAGES = {
   'your profile': { path: '/profile/ann', windows: [SETTINGS, NEWS], long: true },
   'a profile': { path: '/profile/bob', windows: [['a person', '#profile-picture', '#profile-popup'], SETTINGS, NEWS], long: true },
   'a short profile': { path: '/profile/cat', windows: [['a person', '#profile-picture', '#profile-popup'], SETTINGS] },
-  'the people': { path: '/people', windows: [SETTINGS, NEWS] },
-  'the news': { path: '/news', windows: [SETTINGS, NEWS] }
+  'the people': { path: '/people', windows: [SETTINGS, NEWS] }
 };
 
 async function open(browser, { path, width = 1280, height = 800, me = 'ann', chat = false, ring = false, edit = false }) {
@@ -296,7 +295,7 @@ for (const [name, page] of Object.entries(PAGES)) add(name, {}, page);
 add('a long board with a chat open', { chat: true }, PAGES['a long board']);
 add('a short board while a call rings', { ring: true }, { ...PAGES['a short board'], windows: [THREAD, SETTINGS] });
 add('a short board with a chat open', { chat: true, width: 1440 }, PAGES['a short board']);
-for (const width of [768, 774, 962, 1024, 1027, 1202, 1283]) for (const name of ['a long board', 'the news', 'a group', 'a profile']) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: PAGES[name].windows.filter((one) => one !== NEWS) });
+for (const width of [768, 774, 962, 1024, 1027, 1202, 1283]) for (const name of ['a long board', 'the people', 'a group', 'a profile']) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: PAGES[name].windows.filter((one) => one !== NEWS) });
 add('your profile while you edit it', { edit: true }, { ...PAGES['your profile'], windows: [LOOK] });
 add('your profile while you edit it, 962 wide', { edit: true, width: 962, once: true }, { ...PAGES['your profile'], windows: [LOOK] });
 for (const [name, width] of [['a thread', 1202], ['your profile', 962], ['home', 1024], ['home', 1280]]) add(`${name}, ${width} wide`, { width, once: true }, { ...PAGES[name], windows: [SETTINGS] });

@@ -70,10 +70,10 @@ const boxes = (page, root) =>
       left: row.children[1].getBoundingClientRect().left
     }));
   }, root);
-const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+const fits = (page) => page.evaluate(() => [document.documentElement, ...document.querySelectorAll('#news-window, #news-pane, #news-rail')].every((el) => el.scrollWidth <= el.clientWidth));
 const small = (page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll('main a, main button')]
+    [...document.querySelectorAll('#news-window a, #news-window button')]
       .filter((el) => el.getClientRects().length && !el.closest('.about-md'))
       .map((el) => {
         const box = el.getBoundingClientRect();
@@ -136,21 +136,22 @@ async function run(engine, type) {
           await page.waitForTimeout(300);
           const spot = await page.evaluate((slug) => {
             const box = document.querySelector(`[data-entry="${slug}"]`).getBoundingClientRect();
-            const bar = document.querySelector('main header').getBoundingClientRect().bottom;
-            const end = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight - 1;
+            const pane = document.querySelector('#news-pane');
+            const bar = pane.getBoundingClientRect().top;
+            const end = Math.ceil(pane.scrollTop + pane.clientHeight) >= pane.scrollHeight - 1;
             return { gap: Math.round(box.top - bar), seen: box.top >= bar && box.top < innerHeight, end, on: document.querySelector('#news-rail [aria-current]').getAttribute('href') };
           }, id);
-          check(`${at}: the rail jumps to ${id}`, new URL(page.url()).pathname === '/news' && spot.seen && (spot.end || spot.gap === 32) && spot.on === `/news#${id}`, JSON.stringify(spot));
+          check(`${at}: the rail jumps to ${id}`, new URL(page.url()).pathname === '/news' && spot.seen && (spot.end || spot.gap === 20) && spot.on === `/news#${id}`, JSON.stringify(spot));
         }
-        await page.mouse.move(500, 400);
-        let top = await page.evaluate(() => scrollY);
-        for (const end = Date.now() + 10_000; top > 0 && Date.now() < end; top = await page.evaluate(() => scrollY)) {
+        await page.mouse.move(800, 400);
+        let top = await page.$eval('#news-pane', (el) => el.scrollTop);
+        for (const end = Date.now() + 10_000; top > 0 && Date.now() < end; top = await page.$eval('#news-pane', (el) => el.scrollTop)) {
           await page.mouse.wheel(0, -20_000);
           await page.waitForTimeout(200);
         }
         check(`${at}: the wheel goes to the top`, top === 0, `at ${top}`);
         await page.waitForFunction(() => document.querySelector('#news-rail [aria-current]').getAttribute('href') === '/news#new-profile-header');
-        check(`${at}: the rail follows the page`, true);
+        check(`${at}: the rail follows the news`, true);
       }
       await page.context().close();
 

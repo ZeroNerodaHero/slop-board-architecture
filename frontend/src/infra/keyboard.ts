@@ -88,16 +88,6 @@ export function pageTop(): number {
   return pinned ? pinned.y : window.scrollY;
 }
 
-export function pageRoom(): number {
-  return (pinned ? document.body : document.documentElement).scrollHeight - window.innerHeight;
-}
-
-export function pageTo(y: number, behavior: ScrollBehavior = 'instant') {
-  if (!pinned) return window.scrollTo({ top: y, behavior });
-  pinned = { y, path: location.pathname };
-  document.documentElement.style.setProperty('--lock-y', `${y}px`);
-}
-
 let pages = 0;
 export function usePinnedPage(on: boolean) {
   useEffect(() => {

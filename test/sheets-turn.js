@@ -41,6 +41,7 @@ function answer(p, me) {
   if (p === '/api/dms') return me ? [{ id: 'd1', name: 'fo3', verified: true, avatar: null, bio: '', presence: 'online', last: dm(1, 'fo3', 'ann', 'hello'), unread: 0 }] : undefined;
   if (p === '/api/dm/fo3') return { name: 'fo3', friends: true, lines: [dm(1, 'fo3', 'ann', 'hello')] };
   if (p === '/api/news') return { posts: [] };
+  if (p === '/api/people') return [];
   if (p === '/api/oauth/providers') return { providers: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/boards') return { boards: [tech], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
@@ -210,7 +211,7 @@ const chatSideways = async (at) => {
   await until(() => page.evaluate(() => !!document.activeElement?.closest('#friend-chat')), 'the chat has the focus');
   await panel();
 };
-const NEWS = { path: '/news', out: true };
+const NEWS = { path: '/people', out: true };
 const CLUB = { path: '/groups/club' };
 const PAIRS = {
   'account, log in': { ...NEWS, open: [['account', steps.account], ['login', steps.login]] },
@@ -303,7 +304,7 @@ const CASES = {
         return [
           `the account page over the ${windows} window: ${turns} turns`,
           {
-            path: '/news',
+            path: '/people',
             windows,
             run: async (at) => {
               await at.shows([under], 'the window is there');
@@ -346,7 +347,7 @@ const CASES = {
     ]))
   ),
   'the account page under a chat under notifications': {
-    path: '/news',
+    path: '/people',
     run: async (at) => {
       await steps.account(at);
       await at.shows(['account'], 'the account page opens');
@@ -357,7 +358,7 @@ const CASES = {
     }
   },
   'a debug window pressed sideways over a chat': {
-    path: '/news',
+    path: '/people',
     windows: 'messages',
     run: async (at) => {
       await at.shows(['window'], 'the window is there');
@@ -457,7 +458,7 @@ const CASES = {
     [{ width: 360, height: 740 }, undefined].flatMap((size) => [0, 1, 3].map((turns) => [
       `notifications over the account page${size ? ' at 360x740' : ''}: ${turns} turns`,
       {
-        path: '/news',
+        path: '/people',
         size,
         run: async (at) => {
           await steps.account(at);

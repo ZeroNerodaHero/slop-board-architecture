@@ -88,6 +88,7 @@ function answer(p) {
   if (p === '/api/explore') return { yours: [group], discover: [], groups_per_owner: 3 };
   if (p === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
   if (p === '/api/news' || p === '/api/feed') return { posts: [] };
+  if (p === '/api/people') return [];
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/oauth/providers') return { providers: [] };
   return undefined;
@@ -146,7 +147,7 @@ async function open(browser, net, size, path) {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', (e) => e.message.includes('access control checks') || errors.push(e.message));
-  await page.goto(`${net.url}/news`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.goto(`${net.url}/people`, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await page.waitForFunction(() => document.querySelector('main, #page'));
   await page.evaluate((to) => {
     history.pushState({}, '', to);
@@ -262,7 +263,7 @@ const leaves = async (at, where) => {
   }
   same((await steps(page)).sheet, false, 'a step left over');
   await back(page);
-  same((await steps(page)).path, '/news', 'the page one back leads to');
+  same((await steps(page)).path, '/people', 'the page one back leads to');
 };
 
 const CLOSERS = {

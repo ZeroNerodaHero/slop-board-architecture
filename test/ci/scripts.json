@@ -101,6 +101,7 @@
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 220, "variant": "part 9 of 10", "env": { "PART": "9/10", "SKIP": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart,staleOnReturn,hintsStayTrue" } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 190, "variant": "part 10 of 10", "env": { "PART": "10/10", "SKIP": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart,staleOnReturn,hintsStayTrue" } },
     { "script": "news-link", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 45 } },
+    { "script": "news-window", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 95 } },
     { "script": "news-log", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": { "chromium": 10, "webkit": 35 } },
     { "script": "news-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 40, "webkit": 60 } },
     { "script": "news-markdown", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 5, "webkit": 10 } },

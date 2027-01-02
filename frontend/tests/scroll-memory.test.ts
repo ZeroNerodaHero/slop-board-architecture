@@ -20,7 +20,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: () => {}
 });
 
-const { freshTop, keepsNoTop, keptTop, landScroll, noteScroll, pageOf, topFor } = await import('../src/infra/scroll-memory.ts');
+const { freshTop, landScroll, noteScroll, pageOf, topFor } = await import('../src/infra/scroll-memory.ts');
 
 const at = (pathname: string, key: string, hash = '') => ({ pathname, search: '', hash, state: null, key });
 const none = () => undefined;
@@ -69,10 +69,18 @@ test('channels, replaces and hashes leave the scroll alone', () => {
   assert.equal(topFor(at('/groups/art', 'a'), at('/groups/art/general', 'b'), 'PUSH', none), null);
   assert.equal(topFor(at('/groups/Art', 'a'), at('/groups/art', 'b'), 'REPLACE', none), null);
   assert.equal(topFor(at('/', 'a'), at('/people', 'b', '#x'), 'PUSH', none), null);
+});
+
+test('the news window is over home and leaves the scroll of home alone', () => {
+  assert.equal(pageOf('/news'), '/');
+  assert.equal(pageOf('/news/one'), '/');
+  assert.equal(pageOf('/newsletter'), '/newsletter');
   assert.equal(topFor(at('/', 'a'), at('/news', 'b', '#one'), 'PUSH', none), null);
-  assert.equal(topFor(at('/', 'a'), at('/news/one', 'b'), 'PUSH', none), null);
-  assert.equal(topFor(null, at('/news/one', 'b'), 'POP', () => 900), null);
-  assert.equal(topFor(at('/', 'a'), at('/news', 'b'), 'POP', () => 900), 900);
+  assert.equal(topFor(at('/news', 'b', '#one'), at('/', 'a'), 'POP', () => 900), null);
+  assert.equal(topFor(at('/news', 'b', '#one'), at('/news', 'b', '#two'), 'REPLACE', none), null);
+  assert.equal(topFor(at('/people', 'a'), at('/news', 'b', '#one'), 'PUSH', none), 0);
+  assert.equal(topFor(at('/people', 'a'), at('/news', 'b', '#one'), 'POP', () => 900), 900);
+  assert.equal(topFor(null, at('/news', 'b', '#one'), 'POP', () => 900), 900);
 });
 
 test('home to a group and back: the group lands at its room once the room is final, home at the top', () => {
@@ -140,8 +148,8 @@ test('a step to the entry the page is already on keeps the place it is about to 
   landScroll('long');
   tick();
   page.scrollY = 900;
-  noteScroll(at('/news', 'news'), 'PUSH');
-  landScroll('news');
+  noteScroll(at('/board', 'boards'), 'PUSH');
+  landScroll('boards');
   tick();
   assert.equal(page.scrollY, 0);
   noteScroll(at('/people', 'long'), 'POP');
@@ -195,20 +203,4 @@ test('a page without a mark is waited for without drawing frames, and landed onc
   } finally {
     Reflect.deleteProperty(host, 'MutationObserver');
   }
-});
-
-test('a page that still waits for its list writes no place, and the first address of a tab has none', () => {
-  page.scrollY = 0;
-  noteScroll(at('/news', 'linked', '#one'), 'PUSH');
-  keepsNoTop('linked');
-  page.scrollY = 300;
-  noteScroll(at('/people', 'after'), 'PUSH');
-  assert.equal(keptTop('linked'), undefined);
-  keepsNoTop(null);
-  noteScroll(at('/news', 'linked', '#one'), 'POP');
-  page.scrollY = 640;
-  noteScroll(at('/news', 'default'), 'PUSH');
-  assert.equal(keptTop('linked'), 640);
-  noteScroll(at('/people', 'last'), 'PUSH');
-  assert.equal(keptTop('default'), undefined);
 });

@@ -52,6 +52,7 @@ function answer(p, passkeys, socials) {
   if (p === '/api/following') return ['mira', 'otto'].map(person);
   if (p === '/api/dms' || p === '/api/search') return [];
   if (p === '/api/news') return { posts: [] };
+  if (p === '/api/people') return [];
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
   if (/^\/api\/users\/\w+$/.test(p)) return { ...person(p.split('/').pop()), followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials };
   return undefined;
@@ -92,7 +93,7 @@ async function open(browser, { width, height = 844, text = 100, shape = 'bubble'
     await page.goto(`${BASE}/groups/garden?manage`);
     await page.locator('#group-manage, [id^="manage-tab-"]').first().waitFor();
   } else {
-    await page.goto(`${BASE}/news`);
+    await page.goto(`${BASE}/people`);
     await page.locator('#settings').first().waitFor({ state: 'attached' });
     await page.locator('#settings').first().dispatchEvent('click');
     await page.locator('#user-modal').waitFor();

@@ -36,6 +36,7 @@ function answer(p) {
   if (p === '/api/dms') return [{ id: 'd1', name: 'fo3', verified: true, avatar: null, bio: '', presence: 'online', last: chat[2], unread: 0 }];
   if (p === '/api/dm/fo3') return { name: 'fo3', friends: true, lines: chat };
   if (p === '/api/news') return { posts: [] };
+  if (p === '/api/people') return [];
   if (p === '/api/oauth/providers') return { providers: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
@@ -123,7 +124,7 @@ const account = async (at) => {
   await wait(300);
 };
 const WAYS = {
-  'friends list': { path: '/news', under: '#user-drawer', go: async (at) => (await account(at), at.tap('#friend-fo3')) },
+  'friends list': { path: '/people', under: '#user-drawer', go: async (at) => (await account(at), at.tap('#friend-fo3')) },
   'friend card': { path: '/profile/fo3', go: (at) => at.tap('#profile-message') },
   'person popup': {
     path: '/groups/club',
@@ -133,7 +134,7 @@ const WAYS = {
     }
   },
   notifications: {
-    path: '/news',
+    path: '/people',
     under: '#user-drawer',
     go: async (at) => {
       await account(at);
@@ -176,7 +177,7 @@ const CASES = {
     )
   ),
   'a short drag springs back': {
-    path: '/news',
+    path: '/people',
     run: async (at) => {
       await WAYS['friends list'].go(at);
       await at.chat();
@@ -188,7 +189,7 @@ const CASES = {
     }
   },
   'picked from the list: back shows the list, a drag closes': {
-    path: '/news',
+    path: '/people',
     run: async (at) => {
       await account(at);
       await at.tap('#dms-open');

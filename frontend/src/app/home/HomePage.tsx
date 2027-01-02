@@ -24,6 +24,7 @@ import { SiteNews } from '@/app/home/boards-feed';
 import { Bulletin } from '@/app/home/bulletin';
 import { useHeldFeed } from '@/app/home/feed-hold';
 import { FeedTabKeeper } from '@/app/home/feed-tabs';
+import { NewsWhenOpen } from '@/app/home/news-open';
 import { PhoneHome } from '@/app/home/PhoneHome';
 import { ThreadTabs, ThreadTiles } from '@/app/home/recent';
 import { BoardCats } from '@/app/home/side';
@@ -260,9 +261,12 @@ export function HomePage() {
   const phone = useIsMobile();
   useHeldFeed();
   return (
-    <WindowKeeper>
-      <FeedTabKeeper>{phone ? <PhoneHome /> : <WideHome />}</FeedTabKeeper>
-    </WindowKeeper>
+    <>
+      <WindowKeeper>
+        <FeedTabKeeper>{phone ? <PhoneHome /> : <WideHome />}</FeedTabKeeper>
+      </WindowKeeper>
+      <NewsWhenOpen />
+    </>
   );
 }
 

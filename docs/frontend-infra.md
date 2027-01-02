@@ -84,7 +84,7 @@ query's function passes `loadOptions(key)` on for that, which also puts a second
 that stays silent (`ask-beside.ts`). A query with data never gets here, unless its meta is
 `refreshComesBack()`: then a failed refetch is asked again the same way while the old data stays on
 screen, and only an answer ends it, not a `setQueryData` in between. Only `exploreQuery` uses that.
-Used by `/news`, the news on home, a news post, and everything `app/board/data.ts` loads for a page:
+Used by the news on home and in their window, and everything `app/board/data.ts` loads for a page:
 the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
 for the lists of all boards is one ask to `/api/board-threads` and, if that fails, one board's own
 list to tell an outage from a broken shared answer, so it costs two asks and not one per board.

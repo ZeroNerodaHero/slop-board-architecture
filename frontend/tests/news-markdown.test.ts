@@ -94,7 +94,7 @@ test('home shows the words without the marks', () => {
 
 test('no news page draws or writes the separate link', () => {
   const read = (path: string) => readFileSync(join(import.meta.dirname, '../..', path), 'utf8')
-  for (const file of ['NewsPage.tsx', 'NewsLog.tsx', 'boards-feed.tsx', 'news-text.tsx']) assert.doesNotMatch(read(`frontend/src/app/home/${file}`), /(item|post)\.href|NewsLink|RiLinkM/, file)
+  for (const file of ['NewsWindow.tsx', 'NewsLog.tsx', 'boards-feed.tsx', 'news-text.tsx']) assert.doesNotMatch(read(`frontend/src/app/home/${file}`), /(item|post)\.href|NewsLink|RiLinkM/, file)
   assert.doesNotMatch(read('frontend/src/contracts/get-site-news.ts'), /href/)
   const form = read('admin/web/src/BoardForms.tsx')
   assert.doesNotMatch(form, /news-link|href/)

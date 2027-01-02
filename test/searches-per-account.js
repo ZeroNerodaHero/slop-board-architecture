@@ -55,6 +55,7 @@ function answer(p, me) {
   if (p.endsWith('/before')) return { lines: [], next: null };
   if (p === '/api/groups') return groups.map((group) => ({ ...group, primary: false }));
   if (p === '/api/news' || p === '/api/feed') return { posts: [] };
+  if (p === '/api/people') return [];
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/me/board-filters') return { words: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
@@ -173,12 +174,12 @@ const FAULTY = {
 const FINE = {
   'a group chat': { size: DESK, path: '/groups/club', field: '#group-search' },
   'the emotes of a group chat': { size: DESK, path: '/groups/club', field: '#chat-picture-emotes-search', reach: presses('#chat-picture', '#chat-picture-emotes') },
-  'a private chat': { size: DESK, path: '/news', field: '#friend-chat-search', reach: chat('#friend-chat-search-open') },
-  'the emotes of a private chat': { size: DESK, path: '/news', field: '#friend-chat-picture-emotes-search', reach: chat('#friend-chat-picture', '#friend-chat-picture-emotes') },
+  'a private chat': { size: DESK, path: '/people', field: '#friend-chat-search', reach: chat('#friend-chat-search-open') },
+  'the emotes of a private chat': { size: DESK, path: '/people', field: '#friend-chat-picture-emotes-search', reach: chat('#friend-chat-picture', '#friend-chat-picture-emotes') },
   'the members of a group': { size: DESK, path: '/groups/club', field: '#manage-members-search', reach: presses(MANAGE, '#manage-tab-members') },
   'the timeouts of a group': { size: DESK, path: '/groups/club', field: '#timeouts-search', reach: presses(MANAGE, '#manage-tab-timeouts') },
-  'the side panel': { size: DESK, path: '/news', field: '#friends-search', reach: panel },
-  'the account page on a phone': { size: PHONE, path: '/news', field: '#friends-search', reach: presses('#user-drawer-open') }
+  'the side panel': { size: DESK, path: '/people', field: '#friends-search', reach: panel },
+  'the account page on a phone': { size: PHONE, path: '/people', field: '#friends-search', reach: presses('#user-drawer-open') }
 };
 const answered = async (server) => {
   const { told } = server;
@@ -411,7 +412,7 @@ for (const end of ['made', 'refused'])
   };
 
 const FILE = { name: 'a.png', mimeType: 'image/png', buffer: PIXEL };
-const HOME = { size: DESK, path: '/news' };
+const HOME = { size: DESK, path: '/people' };
 const CLUB = { size: DESK, path: '/groups/club' };
 const settings = async (page) => {
   if (page.viewportSize().width === PHONE.width) await click(page, '#user-drawer-open');

@@ -45,6 +45,7 @@ const ENDLESS: Record<string, string> = {
 const BLURS: Record<string, string> = {
   'app/explore/ExplorePage.tsx backdrop-blur-sm': 'small pills over the picture of the group on top, drawn with it and never apart from it',
   'shared-components/VideoControls.tsx backdrop-blur-sm': 'small pills over a picture or the still of a video, the controls of a playing one stand under it',
+  'app/home/NewsWindow.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',
   'shared-components/AuthDialog.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',
   'shared-components/ProfilePopup.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',
   'shared-components/UserModal.tsx backdrop-blur-sm': 'behind a window that stands still, the page under it rests',

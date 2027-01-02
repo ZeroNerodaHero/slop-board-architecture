@@ -221,7 +221,7 @@ Safari shows its own tooltip over an element that cuts its text with dots. Under
 cut text in an inner element with `pointer-events-none` (`Cut` in `ui.tsx`), so only ours shows.
 
 The news editor has the markdown box on the left and a live preview on the right, under the box on a
-phone. The preview is `NewsCard` in `news-text.tsx`: the row `/news` shows on a phone, its body drawn by the
+phone. The preview is `NewsCard` in `news-text.tsx`: the row the news window shows on a phone, its body drawn by the
 same `NewsBody`, in the site's default dark colors. The posts of a thread are drawn by `PostText.tsx` with the site's
 `textBound` and `markedPieces`, so a page of heavy posts does not freeze: draw every long text of a
 visitor through it. `admin/web/src/site/` holds exact copies of the files both need from

@@ -21,8 +21,6 @@ const PAGES = {
   '/board/tech/one': '[data-post]',
   [`/board/${LONG}/one`]: '[data-post]',
   '/board/nope': '#board-index-title',
-  '/news': '#news-title',
-  '/news/hello': '#news-list [data-entry="hello"]',
   '/board': '#board-index-title',
   '/groups': '#groups-title',
   '/people': '#people-title',
@@ -66,7 +64,6 @@ const group = (name) => ({
   perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null,
   channels: [{ name: name === CLUB ? 'a-very-long-channel-name-too' : 'general', about: 'talk', home: true, can_delete: false, can_edit: true }, { name: 'side', about: '', can_delete: true, can_edit: true }, { name: 'lounge', about: '', kind: 'voice', can_delete: true, can_edit: true }]
 });
-const news = ['later', 'hello'].map((slug, i) => ({ id: slug, slug, title: slug, body: many(40, (n) => `line ${n}`).join('\n\n'), publishedAt: NOW - 9e6 - i }));
 
 function answer(p, me) {
   if (/\/ghost(\/|$)/.test(p)) return undefined;
@@ -77,7 +74,7 @@ function answer(p, me) {
   if (board && rest === 'threads') return { board, threads: many(30, (i) => card(slug, i)), next: null };
   if (board && rest === 'archive') return { board, threads: many(3, (i) => card(slug, i + 40)), next: null };
   if (board && rest === 'threads/one') return { board, thread: { subject: 'thread 0', archived: false, closed: false, replies: 4, views: 9, posts: many(40, post), hasMoreAfter: false } };
-  if (p === '/api/news') return { posts: news };
+  if (p === '/api/news') return { posts: [] };
   if (p === '/api/feed') return { posts: [] };
   if (p === '/api/me/board-filters') return { hiddenBoards: [], words: [], hiddenThreads: [] };
   if (p === '/api/notifications') return { settings: {}, items: [] };
@@ -128,11 +125,6 @@ const visit = async (page, path, me, held = false) => {
   await page.locator(`#phone-you ${PART[me].replace('#phone-you ', '')}`).waitFor();
   await page.evaluate(() => document.fonts.ready);
 };
-const scrollBarsOfAnIphone = (page) =>
-  page.evaluate(() => {
-    for (const sheet of document.styleSheets) for (let n = sheet.cssRules.length - 1; n >= 0; n -= 1) if (sheet.cssRules[n].cssText.includes('::-webkit-scrollbar')) sheet.deleteRule(n);
-    return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-  });
 const read = (page) =>
   page.evaluate(() => {
     const box = (el) => {
@@ -204,11 +196,6 @@ const TESTS = {
             await visit(page, path, me);
             if (path !== '/board/nope' && /^\/board\/[^/]+(\/(one|archive))?$/.test(path)) await page.locator('#phone-board-rule').waitFor();
             if (/one$/.test(path)) await page.locator('[data-post]').first().waitFor();
-            if (path === '/news/hello') {
-              await page.waitForURL(`${BASE}/news#hello`);
-              await scrollBarsOfAnIphone(page);
-              expect(await page.evaluate(() => scrollY > 400), `${path}: the page did not jump to its news`);
-            }
             const now = await read(page);
             home ??= now.you;
             if (process.env.LIST) console.log(`${width} ${look.join(' ')} ${who} ${path}: ${now.you}`);

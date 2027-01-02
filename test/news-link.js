@@ -30,7 +30,7 @@ const watchFrames = () => {
   const painted = new MessageChannel();
   painted.port1.onmessage = () => {
     if (!document.querySelector('#news-list')) return;
-    const at = Math.round(scrollY);
+    const at = Math.round(document.querySelector('#news-pane').scrollTop);
     if (window.__tops.at(-1) !== at) window.__tops.push(at);
   };
   const look = () => {
@@ -85,21 +85,22 @@ const gate = () => {
 const spot = (page, id) =>
   page.evaluate((id) => {
     const entry = document.querySelector(`[data-entry="${id}"]`);
-    const bar = document.querySelector('main header').getBoundingClientRect().bottom;
+    const pane = document.querySelector('#news-pane');
+    const bar = pane.getBoundingClientRect().top;
     const box = entry.getBoundingClientRect();
     const [date, title] = [entry.querySelector('[data-gutter]'), entry.querySelector('h2')].map((el) => el.getBoundingClientRect());
     return {
       gap: Math.round(box.top - bar),
-      seen: date.top >= bar && title.top >= bar && title.bottom <= innerHeight,
-      end: Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight - 1,
-      on: document.querySelector('#news-rail [aria-current]')?.textContent.replace(/^\w+ \d+/, ''),
+      seen: date.top >= bar && title.top >= bar && title.bottom <= pane.getBoundingClientRect().bottom,
+      end: Math.ceil(pane.scrollTop + pane.clientHeight) >= pane.scrollHeight - 1,
+      on: document.querySelector('#news-rail [aria-current]')?.lastElementChild.textContent,
       at: location.pathname + location.hash,
       steps: history.length,
-      y: Math.round(scrollY)
+      y: Math.round(pane.scrollTop)
     };
   }, id);
 async function lands(page, id) {
-  const good = (s) => s.seen && (s.end || Math.abs(s.gap - (page.viewportSize().width < 768 ? 0 : 32)) <= 1);
+  const good = (s) => s.seen && (s.end || Math.abs(s.gap - (page.viewportSize().width < 768 ? 0 : 20)) <= 1);
   let last;
   let same = 0;
   for (const stop = Date.now() + 5_000; Date.now() < stop && same < 4; await page.waitForTimeout(60)) {
@@ -112,19 +113,15 @@ async function lands(page, id) {
 const inView = (page, id) => page.evaluate((id) => document.querySelector(`[data-entry="${id}"]`).getBoundingClientRect().top, id);
 const tops = (page) => page.evaluate(() => window.__tops.splice(0));
 const moved = async (page, by) => {
-  if (page.viewportSize().width < 768) await page.evaluate((by) => window.scrollBy({ top: by, behavior: 'instant' }), by);
+  if (page.viewportSize().width < 768) await page.evaluate((by) => document.querySelector('#news-pane').scrollBy({ top: by, behavior: 'instant' }), by);
   else {
-    await page.mouse.move(500, 400);
+    await page.mouse.move(800, 400);
     await page.mouse.wheel(0, by);
   }
   await page.waitForTimeout(250);
 };
 const press = (page, what) => (page.viewportSize().width < 768 ? page.locator(what).tap() : page.locator(what).click());
-const home = (page) => page.waitForFunction(() => location.pathname === '/' && !document.querySelector('#news-list') && document.querySelector('#page')?.firstElementChild);
-const pressAt = async (page, what) => {
-  const box = await page.locator(what).boundingBox();
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-};
+const home = (page) => page.waitForFunction(() => location.pathname === '/' && !document.querySelector('#news-window') && document.querySelector('#page')?.firstElementChild);
 const title = (i) => `[data-entry="${POSTS[i].id}"] h2 a`;
 const line = (i) => `#news-rail a:has-text("${POSTS[i].title}") >> nth=0`;
 
@@ -180,21 +177,19 @@ async function run(engine, type) {
           }
         await page.goBack();
         await home(page);
-        check(`${at}: back leaves the news page`, new URL(page.url()).pathname === '/', page.url());
+        check(`${at}: back closes the window`, new URL(page.url()).pathname === '/', page.url());
         await page.goForward();
         await page.waitForSelector('#news-list');
         await page.waitForTimeout(300);
         await moved(page, 700);
         const left = (await spot(page, 'id-5')).y;
-        await page.evaluate(() => addEventListener('pointerdown', () => (window.__pressed = Math.round(scrollY)), true));
-        if (phone) await page.goBack();
-        else await pressAt(page, '#home');
+        await page.goBack();
         await home(page);
-        await (phone ? page.goForward() : page.goBack());
+        await page.goForward();
         await page.waitForSelector('#news-list');
         await page.waitForTimeout(400);
         const back = (await spot(page, 'id-5')).y;
-        check(`${at}: back to the news keeps the place`, left > 0 && Math.abs(back - left) <= 1, `${left} ${await page.evaluate(() => window.__pressed)} ${back}`);
+        check(`${at}: back to the news keeps the place`, left > 0 && Math.abs(back - left) <= 1, `${left} ${back}`);
         check(`${at}: nothing broke`, crashes.length === 0, crashes.join());
         await page.context().close();
 

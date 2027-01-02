@@ -35,3 +35,5 @@ export function findNews<T extends { id: string; slug: string }>(posts: T[], wan
   const clean = newsSlug(wanted)
   return posts.find((p) => p.id === wanted || p.slug === wanted) ?? posts.find((p) => clean !== '' && newsSlug(p.slug) === clean)
 }
+
+export const isNewsPath = (path: string): boolean => /^\/news(?:\/[^/]*)?\/?$/.test(path)

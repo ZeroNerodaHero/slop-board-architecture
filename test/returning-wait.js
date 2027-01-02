@@ -19,7 +19,7 @@ const PAGES = [
   ['the groups page', '/groups'],
   ['a profile', '/profile/ann']
 ];
-const PICTURED = [...PAGES.filter(([, to]) => !/^\/(groups\/|profile)/.test(to)), ['the board list', '/board'], ['site news', '/news'], ['people', '/people']];
+const PICTURED = [...PAGES.filter(([, to]) => !/^\/(groups\/|profile)/.test(to)), ['the board list', '/board'], ['people', '/people']];
 const results = [];
 async function step(name, fn) {
   const t0 = Date.now();
