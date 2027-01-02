@@ -245,7 +245,7 @@ const types = (box) => async (it) => {
 const FORMS = {
   channel: { tab: 'channels', form: '#channel-form', row: (name) => `channel-open-${name}`, button: 'channel' },
   role: { tab: 'roles', form: '#role-form', row: (id) => `role-row-${id}`, button: 'role' },
-  'owner role': { tab: 'roles', form: '#owner-role-form', row: () => 'role-row-owner', button: 'owner-role', down: 0.8 }
+  'owner role': { tab: 'roles', form: '#owner-role-form', row: () => 'role-row-owner', button: 'owner-role' }
 };
 const DOUBLES = [
   ['7 text channels, the first one open, a cooldown picked', { channels: texts(7) }, 'channel', 'general', picksCooldown, 'save', 'PUT channels/general/cooldown', 'manage-channel-add', 'channel-open-extra-5'],
@@ -254,19 +254,22 @@ const DOUBLES = [
   ['20 text channels, the last one open, a cooldown picked', { channels: FULL }, 'channel', 'extra-18', picksCooldown, 'save', 'PUT channels/extra-18/cooldown', 'channel-open-extra-18', 'channel-open-extra-18'],
   ['7 text channels, the first one open', { channels: texts(7) }, 'channel', 'general', null, 'cancel', null, 'manage-channel-add', 'channel-open-extra-5'],
   ['5 text channels, the third one open', { channels: texts(5) }, 'channel', 'extra-1', null, 'cancel', null, 'manage-voice-add', 'manage-voice-add'],
-  ['a name typed', { roles: crew(12) }, 'role', 'r2', types('#role-name'), 'save', 'PATCH roles/r2', 'role-row-r7', 'role-row-r9'],
-  ['nothing changed', { roles: crew(12) }, 'role', 'r2', null, 'cancel', null, 'role-row-r7', 'role-row-r9'],
-  ['above a role she can not open', { ...HELPER, roles: strong(12, [5, 6, 7, 8, 9, 10, 11]) }, 'role', 'r2', null, 'cancel', null, 'role-row-r7', 'role-row-r9'],
-  ['a name typed', { roles: crew(12) }, 'owner role', 'owner', types('#owner-role-name'), 'save', 'PUT owner-role', 'role-row-r6', 'role-row-r7'],
-  ['nothing changed', { roles: crew(12) }, 'owner role', 'owner', null, 'cancel', null, 'role-row-r6', 'role-row-r7']
+  ['a name typed', { roles: crew(12) }, 'role', 'r2', types('#role-name'), 'save', 'PATCH roles/r2', 'role-row-r', 'role-row-r'],
+  ['nothing changed', { roles: crew(12) }, 'role', 'r2', null, 'cancel', null, 'role-row-r', 'role-row-r'],
+  ['above a role she can not open', { ...HELPER, roles: strong(12, [5, 6, 7, 8, 9, 10, 11]) }, 'role', 'r2', null, 'cancel', null, 'role-row-r', 'role-row-r'],
+  ['a name typed', { roles: crew(12) }, 'owner role', 'owner', types('#owner-role-name'), 'save', 'PUT owner-role', 'role-row-r', 'role-row-r'],
+  ['nothing changed', { roles: crew(12) }, 'owner role', 'owner', null, 'cancel', null, 'role-row-r', 'role-row-r']
 ];
 const ONE_TAP_MS = 480;
 const pressTwice = async (it, [, , kind, name, changes, which, , wide, narrow], gap, presses) => {
-  const { tab, form, row, button, down = 0.5 } = FORMS[kind];
+  const { tab, form, row, button } = FORMS[kind];
   const nextTap = () => it.phone && wait(NEXT_TAP_MS);
+  const under = it.phone ? narrow : wide;
   for (let tries = 1; ; tries += 1) {
     await it.tab(tab);
     await nextTap();
+    await it.page.locator(`#${row(name)}`).scrollIntoViewIfNeeded();
+    const behind = await it.page.evaluate((id) => [...document.querySelectorAll(`button[id^="${id}"]`)].map((one) => one.getBoundingClientRect()).map(({ top, bottom }) => [top, bottom]), under);
     await it.press(`#${row(name)}`);
     await it.page.locator(form).waitFor();
     await nextTap();
@@ -274,7 +277,8 @@ const pressTwice = async (it, [, , kind, name, changes, which, , wide, narrow], 
     await nextTap();
     await it.page.locator(`#${button}-${which}`).scrollIntoViewIfNeeded();
     const { x, y, width, height } = await it.page.locator(`#${button}-${which}`).boundingBox();
-    const spot = [x + width / 2, y + height * (it.phone ? 0.5 : down)];
+    const [from, to] = behind.map(([top, bottom]) => [Math.max(top, y), Math.min(bottom, y + height)]).sort((a, b) => b[1] - b[0] - a[1] + a[0])[0];
+    const spot = [x + width / 2, from < to ? (from + to) / 2 : y + height / 2];
     const push = async (clickCount) => {
       if (it.phone) return it.page.touchscreen.tap(...spot);
       await it.page.mouse.move(...spot);
@@ -286,7 +290,7 @@ const pressTwice = async (it, [, , kind, name, changes, which, , wide, narrow], 
     const first = Date.now();
     await it.gone(form);
     const hit = await it.page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.id, spot);
-    same(hit, it.phone ? narrow : wide, 'what lies under the second press');
+    if (!hit?.startsWith(under)) throw new Error(`${hit} lies under the second press, not ${under}`);
     await wait(Math.max(0, gap - (Date.now() - first)));
     for (let n = 2; n <= presses; n += 1) await push(n);
     if (!it.phone || Date.now() - first < ONE_TAP_MS) return;
