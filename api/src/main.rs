@@ -9,6 +9,7 @@ mod auth;
 mod automod;
 mod board_cards;
 mod board_files;
+mod board_nsfw;
 mod boards;
 mod cf_purge;
 mod channel_count;

@@ -2,11 +2,13 @@ import { RiFilmLine, RiPlayFill } from '@remixicon/react'
 
 import { useLostPicture } from '@/app/board/lost-picture'
 import { StillImage } from '@/app/board/still-image'
+import { useCovered } from '@/infra/covered-pictures'
 import type { PictureSize } from '@/infra/picture-size'
 import { useRemoved } from '@/infra/removed-pictures'
 import { useSmallCopy } from '@/infra/small-copy'
 import { type Shape, type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { KeptImage } from '@/shared-components/KeptImage'
+import { NsfwCover } from '@/shared-components/NsfwCover'
 import { RemovedTile } from '@/shared-components/RemovedTile'
 import { cn } from '@/utils/cn'
 
@@ -29,14 +31,16 @@ export function PlayMark({ mark }: { mark: LeadMark }) {
 
 export function RowThumb({ src, className }: { src: string; className?: string }) {
   const removed = useRemoved(src)
-  const small = thumbSrc(src, 160)
+  const { cover, src: open } = useCovered(src)
+  const small = open && thumbSrc(open, 160)
   const { asks, lost, drawn } = useLostPicture(removed ? null : small, true)
   if (removed) return <RemovedTile />
+  if (cover !== null || small === null) return cover && <NsfwCover cover={cover} className={className} />
   return <KeptImage key={asks} src={small} onLoad={drawn} onError={lost} className={className} />
 }
 
 export function LeadThumb({
-  src,
+  src: whole,
   video = false,
   side,
   box,
@@ -64,21 +68,23 @@ export function LeadThumb({
   edge?: boolean | 'top'
   className?: string
 }) {
-  const removed = useRemoved(src)
+  const removed = useRemoved(whole)
+  const { cover, src } = useCovered(whole)
   const copy = useSmallCopy(removed ? null : src, side ? undefined : box, null, false, hint)
   const picture = useLostPicture(removed ? null : src && side ? thumbSrc(src, side) : copy.src, !onBroken)
   const early = !side && src !== null && copy.src === null
   const { shown: from, again } = picture
   if (removed) return <RemovedTile edge={!!edge} className={edge === 'top' ? 'rounded-t-card' : undefined} />
+  if (cover !== null) return <NsfwCover cover={cover} className={className} />
   if (!from && !video) return null
   const lost = () => {
     if (!side && copy.lost()) return
     picture.lost()
-    if (src) onBroken?.(src)
+    if (whole) onBroken?.(whole)
   }
   const drawn = () => {
     picture.drawn()
-    if (src) onDrawn?.(src)
+    if (whole) onDrawn?.(whole)
   }
   const tile = video && !early && (!from || again)
   return (

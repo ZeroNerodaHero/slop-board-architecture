@@ -130,7 +130,7 @@ test('every treemap block with room says its thread count, sized in real pixels'
 })
 
 test('a post file sits in the attachments row and opens in the shared viewers', () => {
-  assert.match(attachRow, /onOpen=\{videoId \? \(\) => open\?\.\(videoKey\(videoId\)\) : undefined\}/)
+  assert.match(attachRow, /onOpen=\{covered \? \(\) => uncover\(file\.poster\) : videoId \? \(\) => open\?\.\(videoKey\(videoId\)\) : undefined\}/)
   assert.match(attachRow, /<FileView file=\{file\} onClose=\{\(\) => setOpen\(false\)\} \/>/)
   assert.match(attachRow, /<AudioPlayer\s+src=\{entry\.audio\.src\}/)
   assert.match(files, /\?download=1/)
@@ -195,8 +195,8 @@ test('opening post requires an image or a video while replies do not', () => {
 })
 
 test('a post uploads its files first, then sends their ids with a fresh human token', () => {
-  assert.match(compose, /finishUpload\(item\.key, async \(again, gone\) => uploadHeld\(item\.key, item\.kind, file, !!again, gone, await tokenOf\(pressed\)\)\)/)
-  assert.match(compose, /kind === 'image' \? uploadImage\(file, token, gone\) : uploadFile\(file, token, /)
+  assert.match(compose, /finishUpload\(item\.key, async \(again, gone\) => uploadHeld\(board, item\.key, item\.kind, file, !!again, gone, await tokenOf\(pressed\)\)\)/)
+  assert.match(compose, /kind === 'image' \? uploadImage\(board, file, token, gone\) : uploadFile\(board, file, token, /)
   assert.match(compose, /uploadAudio\(clip\.blob, clip\.peaks, await tokenOf\(pressed\), gone\)/)
   assert.match(compose, /if \(item\.id && !fresh\) return item\.id/)
   assert.match(compose, /if \(voice\?\.clip === clip && !fresh\) return voice\.id/)

@@ -2,6 +2,7 @@ import type { QueryKey } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
 import { queryClient } from '@/infra/query-client';
+import { learnKeptCovers } from '@/infra/covered-pictures';
 import { learnRemoved } from '@/infra/removed-pictures';
 
 const PREFIX = 'last:';
@@ -132,6 +133,7 @@ export function lastCopy<T>({ name, most, now, slim, open, from }: CopyOptions<T
       const data = at > 0 ? open(raw) : null;
       if (data) {
         learnRemoved(text, raw);
+        learnKeptCovers(raw, text);
         return { data, at };
       }
     } catch {}

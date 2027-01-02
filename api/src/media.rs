@@ -1359,8 +1359,9 @@ mod tests {
 
         for covered in ["graphic", "nsfw"] {
             set(id, if covered == "nsfw" { "nsfw = true, graphic = false" } else { "graphic = true" }).await;
-            assert_eq!(all(id.to_string()).await, [("visitor", 409, false), ("member", 409, false), ("poster", 304, false), ("admin", 409, false)], "{covered}");
-            assert_eq!(all(format!("{id}?show=1")).await, everybody(304, false), "{covered}, uncovered");
+            for asked in [id.to_string(), format!("{id}?show=1"), format!("{id}?thumb=160"), format!("{id}?thumb=816&show=1")] {
+                assert_eq!(all(asked.clone()).await, everybody(200, false), "{covered} on no board that takes it: {asked}");
+            }
         }
         set(id, "nsfw = false").await;
         assert_eq!(all(id.to_string()).await, everybody(304, true), "plain again");
@@ -1419,7 +1420,6 @@ mod tests {
         const NOT_YOURS: (u16, &str, &str) = (403, "not yours to see", "");
         const BANNED: (u16, &str, &str) = (403, "you are banned", "");
         const ADULT: (u16, &str, &str) = (403, "nsfw. join to see", "");
-        const COVERED: (u16, &str, &str) = (409, "sensitive", "");
         const REMOVED: (u16, &str, &str) = (410, "removed", "");
 
         let mut t = town("tbl").await;
@@ -1497,7 +1497,12 @@ mod tests {
             check("public", kind, public, [KEPT; 9]).await;
             if kind == Kind::Image {
                 run("UPDATE chat_images SET graphic = true WHERE id = $1".into(), public).await;
-                check("public and covered", kind, public, [COVERED, COVERED, COVERED, COVERED, COVERED, COVERED, COVERED, SEEN, COVERED]).await;
+                for who in WHO {
+                    let res = http.get(format!("{base}/api/chat-images/{public}")).header(header::COOKIE, &cookies[who]).header(header::IF_NONE_MATCH, "*").send().await.unwrap();
+                    let (got, kept, tag) = (res.status().as_u16(), res.headers()[header::CACHE_CONTROL].clone(), res.headers().get(header::ETAG).cloned());
+                    assert_eq!((got, kept.to_str().unwrap(), tag), (200, PRIVATE_CACHE, None), "flagged, on no board: {who}");
+                    assert!(res.text().await.unwrap().contains(crate::board_nsfw::OOPS), "flagged, on no board: {who}");
+                }
                 run("UPDATE chat_images SET graphic = false WHERE id = $1".into(), public).await;
             }
             run(format!("UPDATE {table} SET posted_at = NULL WHERE id = $1"), public).await;

@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::arriving::{Arriving, Place};
 use crate::auth::{self, Me};
 use crate::automod::{self, Banned};
+use crate::board_nsfw;
 use crate::boards::{self, HeldFile, Poster};
 use crate::chat_videos::{self, RunError, Scratch};
 use crate::encoding::{sender, Line};
@@ -251,14 +252,15 @@ struct Claim {
     net: Option<String>,
     name: Option<String>,
     place: Arc<Place<'static>>,
+    nsfw: bool,
 }
 
 fn refused() -> ApiError {
     boards::coded(StatusCode::UNPROCESSABLE_ENTITY, REFUSED, "file_refused")
 }
 
-fn refuse_unless_clean(passed: Passed) -> Result<(), ApiError> {
-    if passed.nsfw || passed.graphic || (moderate::enabled() && !passed.checked) {
+fn refuse_unless_taken(kind: UploadKind, passed: Passed) -> Result<(), ApiError> {
+    if ((passed.nsfw || passed.graphic) && moderate::policy(kind).block_sexual) || (moderate::enabled() && !passed.checked) {
         return Err(refused());
     }
     Ok(())
@@ -276,6 +278,7 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     }
     let poster = boards::poster_from(&headers, me.as_ref(), true)?.ok_or_else(|| boards::coded(StatusCode::SERVICE_UNAVAILABLE, "boards keys missing", "boards_unconfigured"))?;
     let name = name_of(&headers, req.uri().query());
+    let nsfw = board_nsfw::named_board_takes(&s.db, req.uri().query()).await?;
     let (file, place) = Arriving(req).counted(&sender(poster.account, &ip)).await?;
     let body = match file.all().await {
         Ok(body) => body,
@@ -291,7 +294,7 @@ pub(crate) async fn upload(State(s): State<AppState>, headers: HeaderMap, Me(me)
     if let Some(cookie) = poster.set_cookie.as_deref().and_then(|c| HeaderValue::from_str(c).ok()) {
         head.insert(header::SET_COOKIE, cookie);
     }
-    let claim = Claim { poster, ip, net, name, place };
+    let claim = Claim { poster, ip, net, name, place, nsfw };
     Ok(late::answer(&headers, head, async move { stored(&s, claim, sniffed, body).await.into_response() }).await)
 }
 
@@ -353,9 +356,11 @@ async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFil
     if moderate::known_bad(&s.db, &video_sha).await? || moderate::known_bad(&s.db, &poster_sha).await? {
         return Err(refused());
     }
-    let up = moderate::Upload { kind: UploadKind::BoardVideo, who: claim.poster.account, ip: Some(&claim.ip), mime: WEBP, key: None, sha: Some(&poster_sha) };
+    let kind = UploadKind::BoardVideo { nsfw: claim.nsfw };
+    let up = moderate::Upload { kind, who: claim.poster.account, ip: Some(&claim.ip), mime: WEBP, key: None, sha: Some(&poster_sha) };
     let passed = moderate::check_frames(s, up, &ready.poster, ready.frames).await?;
-    refuse_unless_clean(passed)?;
+    refuse_unless_taken(kind, passed)?;
+    let cover = board_nsfw::cover_of(passed, &ready.poster).await;
     let positive = |n: u32| i32::try_from(n).ok().filter(|n| *n > 0);
     let poster_size = pictures::dimensions(&ready.poster);
     let (video_id, poster_id) = (boards::fresh_id(), boards::fresh_id());
@@ -372,6 +377,7 @@ async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFil
         height: ready.size.and_then(|(_, h)| positive(h)),
         duration_ms: i32::try_from(ready.duration_ms).ok().filter(|ms| *ms > 0),
         removed: false,
+        cover,
     };
     let video = claim.place.keeps(Bytes::from(ready.video));
     let poster_key = chat_images::key_of(poster_id, WEBP);
@@ -381,8 +387,8 @@ async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFil
         s3::put_file(&s.s3, &video_key, &video, ready.mime).await.map_err(|e| not_saved("video", e))?;
         let mut tx = s.db.begin().await?;
         sqlx::query(
-            "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height, bytes)
-             VALUES ($1, $2, NULL, $3, $4, false, false, $5, $6, $7, $8)",
+            "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated, width, height, bytes, cover)
+             VALUES ($1, $2, NULL, $3, $4, $9, $10, $5, $6, $7, $8, $11)",
         )
         .bind(poster_id)
         .bind(WEBP)
@@ -392,6 +398,9 @@ async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFil
         .bind(poster_size.and_then(|(w, _)| positive(w)))
         .bind(poster_size.and_then(|(_, h)| positive(h)))
         .bind(chat_images::weight_of(ready.poster.len()))
+        .bind(passed.nsfw)
+        .bind(passed.graphic)
+        .bind(&file.cover)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
@@ -434,7 +443,7 @@ async fn store_pdf(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile,
     let ready = pdf_ready(body.clone(), moderate::enabled(), &sender(claim.poster.account, &claim.ip)).await?;
     let up = moderate::Upload { kind: UploadKind::BoardPdf, who: claim.poster.account, ip: Some(&claim.ip), mime: PDF, key: None, sha: Some(&sha) };
     let passed = moderate::check_frames(s, up, &body, ready.frames).await?;
-    refuse_unless_clean(passed)?;
+    refuse_unless_taken(UploadKind::BoardPdf, passed)?;
     let file = HeldFile {
         id: boards::fresh_id(),
         kind: "pdf".into(),
@@ -448,6 +457,7 @@ async fn store_pdf(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile,
         height: None,
         duration_ms: None,
         removed: false,
+        cover: None,
     };
     let key = key_of(file.id, &file.kind);
     put_and_record(s, claim, &file, &sha, &key, &body).await?;
@@ -479,6 +489,7 @@ async fn store_text(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile
         height: None,
         duration_ms: None,
         removed: false,
+        cover: None,
     };
     let key = key_of(file.id, &file.kind);
     put_and_record(s, claim, &file, &sha, &key, &body).await?;
@@ -491,13 +502,13 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         return Err(boards::coded(StatusCode::BAD_REQUEST, "bad file", "bad_file"));
     };
     #[allow(clippy::type_complexity)]
-    let row: Option<(String, String, String, i32, Option<String>, Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Vec<u8>>, bool)> = sqlx::query_as(
-        "SELECT f.kind, f.mime, f.name, f.bytes, f.s3_key, f.video_id, f.poster, f.created_by, f.claim_poster_hash, f.posted_at IS NOT NULL FROM board_post_files f WHERE f.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = f.id)",
+    let row: Option<(String, String, String, i32, Option<String>, Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Vec<u8>>, bool, bool)> = sqlx::query_as(
+        "SELECT f.kind, f.mime, f.name, f.bytes, f.s3_key, f.video_id, f.poster, f.created_by, f.claim_poster_hash, f.posted_at IS NOT NULL, COALESCE((SELECT c.nsfw OR c.graphic FROM chat_images c WHERE c.id = f.poster), false) FROM board_post_files f WHERE f.id = $1 AND NOT EXISTS (SELECT 1 FROM media_removed r WHERE r.id = f.id)",
     )
     .bind(id)
     .fetch_optional(&s.db)
     .await?;
-    let Some((kind, mime, name, len, key, video, poster, by, claim, posted)) = row else {
+    let Some((kind, mime, name, len, key, video, poster, by, claim, posted, flagged)) = row else {
         return Err(media::missing(&s.db, Kind::File, id).await);
     };
     if !posted {
@@ -513,12 +524,23 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         }
     }
     let flag = |pair: &str| query.as_deref().is_some_and(|q| q.split('&').any(|p| p == pair));
-    let public = cache_public(posted, id, uri.path(), query.as_deref());
+    let covered = flagged && posted;
+    let shown = flag("show=1");
+    let public = !flagged && cache_public(posted, id, uri.path(), query.as_deref());
     let cache = HeaderValue::from_static(if public { media::CHAT_MEDIA_CACHE } else { media::PRIVATE_CACHE });
     if kind == "video" && flag("poster=1") {
         let Some(poster) = poster else {
             return Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found"));
         };
+        if covered {
+            let board = board_nsfw::of_picture(&s.db, poster).await?;
+            if !board.open {
+                return Ok(board.placeholder());
+            }
+            if !shown {
+                return Err(ApiError::new(StatusCode::CONFLICT, chat_images::SENSITIVE));
+            }
+        }
         let file = fetch(&s, id, &chat_images::key_of(poster, WEBP), None, 0).await?;
         let mut out = HeaderMap::new();
         out.insert(header::CONTENT_TYPE, HeaderValue::from_static(WEBP));
@@ -528,7 +550,7 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
     }
     let len = len.max(0) as u64;
     match (kind.as_str(), video, key) {
-        ("video", Some(video), _) if posted => Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
+        ("video", Some(video), _) if posted => Ok(Redirect::temporary(&format!("/api/chat-videos/{video}{}", if covered && shown { "?show=1" } else { "" })).into_response()),
         ("video", Some(video), _) => {
             let mut out = HeaderMap::new();
             out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
@@ -617,7 +639,7 @@ pub(crate) mod tests {
     async fn db_insert_file_sets_a_claim_that_expires_in_claim_minutes() {
         let db = crate::auth::tests::test_db().await;
         let poster = Poster { hash: vec![7; 32], account: None, set_cookie: None };
-        let claim = Claim { poster, ip: "203.0.113.9".into(), net: Some("net".into()), name: None, place: crate::arriving::tests::a_place() };
+        let claim = Claim { poster, ip: "203.0.113.9".into(), net: Some("net".into()), name: None, place: crate::arriving::tests::a_place(), nsfw: false };
         let file = HeldFile {
             id: Uuid::from_u128(rand::random()),
             kind: "pdf".into(),
@@ -631,6 +653,7 @@ pub(crate) mod tests {
             height: None,
             duration_ms: None,
             removed: false,
+            cover: None,
         };
         insert_file(&db, &claim, &file, "sha", Some("board-files/x.pdf")).await.unwrap();
         let minutes: f64 = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM claim_expires_at - created_at) / 60)::float8 FROM board_post_files WHERE id = $1")

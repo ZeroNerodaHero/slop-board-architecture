@@ -6,10 +6,12 @@ import { drawStill } from '@/app/board/still-image';
 import { PictureFrame } from '@/app/home/bulletin-parts';
 import { whyGone } from '@/infra/chat-video';
 import { accountAtom } from '@/infra/atoms/auth-atoms';
+import { useCovered } from '@/infra/covered-pictures';
 import { keepSharp, sharpOf } from '@/infra/kept-pictures';
 import { useRemoved } from '@/infra/removed-pictures';
 import { store } from '@/infra/store';
 import { thumbSrc } from '@/infra/thumb';
+import { NsfwCover } from '@/shared-components/NsfwCover';
 import { hasSharper } from '@/shared-components/preview-size';
 import { RemovedTile } from '@/shared-components/RemovedTile';
 
@@ -22,12 +24,10 @@ interface Props extends PostPicture {
 }
 
 export function PreviewPicture(props: Props) {
-  if (!useRemoved(props.src)) return <DrawnPicture {...props} />;
-  return (
-    <PictureFrame>
-      <RemovedTile />
-    </PictureFrame>
-  );
+  const removed = useRemoved(props.src);
+  const { cover, src } = useCovered(props.src);
+  if (!removed && src !== null) return <DrawnPicture key={src} {...props} src={src} />;
+  return <PictureFrame>{removed || cover === null ? <RemovedTile /> : <NsfwCover cover={cover} />}</PictureFrame>;
 }
 
 function DrawnPicture({ src, video, small, mark, onLost }: Props) {

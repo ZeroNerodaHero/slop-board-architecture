@@ -1,6 +1,7 @@
 import type { BoardKind } from '@/app/board/files'
 import { parseLine, plainLine } from '@/app/board/post-format'
 import type { KeptKey } from '@/app/board/send-key'
+import { isNsfwUpload } from '@/app/board/nsfw-uploads'
 import { dropCopies } from '@/infra/last-copy'
 
 export const DRAFTS_KEY = 'board.drafts'
@@ -16,6 +17,7 @@ export interface DraftMedia {
   name: string
   thumb: string | null
   id: string | null
+  nsfw?: boolean
   sent?: SentFile
 }
 
@@ -236,7 +238,7 @@ export function setDraftMediaId(draftId: string, key: string, mediaId: string) {
   if (!item || item.id === mediaId) return
   updateDraft({
     ...draft,
-    media: draft.media.map((one) => (one.key === key ? { ...one, id: mediaId } : one))
+    media: draft.media.map((one) => (one.key === key ? { ...one, id: mediaId, ...(isNsfwUpload(mediaId) && { nsfw: true }) } : one))
   })
 }
 

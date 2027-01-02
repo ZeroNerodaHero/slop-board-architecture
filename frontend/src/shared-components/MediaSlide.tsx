@@ -3,17 +3,19 @@ import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 
 import { clockOf } from '@/infra/chat-audio';
 import { type MediaGone, posterSrc, videoSrc } from '@/infra/chat-video';
+import { uncoveredSrc } from '@/infra/covered-pictures';
 import { type MediaItem, mediaKey, type VideoLeft } from '@/infra/media-gallery';
 import { PITCH } from '@/infra/media-glide';
 import { Button } from '@/shared-components/Button';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
+import { NsfwCover } from '@/shared-components/NsfwCover';
 import { RemovedTile } from '@/shared-components/RemovedTile';
 import { Slider } from '@/shared-components/Slider';
 import { CHIP, IconButton } from '@/shared-components/VideoControls';
 import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 
-export type Status = 'ok' | 'sensitive' | MediaGone;
+export type Status = 'ok' | 'sensitive' | 'covered' | MediaGone;
 
 const EDGE = 3;
 const SPAN = 100 - 2 * EDGE;
@@ -42,6 +44,8 @@ interface MediaSlideProps {
   touch: boolean;
   src: string | null;
   thumb: string | null;
+  cover: string | null;
+  onUncover: () => void;
   left: VideoLeft | undefined;
   onLoad: (src: string) => void;
   onSize: (w: number, h: number) => void;
@@ -49,7 +53,7 @@ interface MediaSlideProps {
   onShow: () => void;
 }
 
-export function MediaSlide({ item, open, by, moving, state, taken, ratio, shown, roomy, touch, src, thumb, left, onLoad, onSize, onError, onShow }: MediaSlideProps) {
+export function MediaSlide({ item, open, by, moving, state, taken, ratio, shown, roomy, touch, src, thumb, cover, onUncover, left, onLoad, onSize, onError, onShow }: MediaSlideProps) {
   const key = mediaKey(item) + (shown ? ':shown' : '');
   const high = roomy ? HIGH_OVER_STRIP : HIGH;
   const word = item.kind;
@@ -67,6 +71,8 @@ export function MediaSlide({ item, open, by, moving, state, taken, ratio, shown,
         <div data-media-removed="" style={{ width: `min(${SPAN}cqw, calc(${high} * ${shape}))`, aspectRatio: shape }} className="shrink-0 self-center">
           <RemovedTile edge />
         </div>
+      ) : cover !== null ? (
+        <Covered cover={cover} word={word} shape={ratio ?? shapeOf(item)} high={high} video={item.kind === 'video'} onPress={onUncover} />
       ) : state === 'sensitive' ? (
         <span
           data-sensitive={mediaKey(item)}
@@ -77,7 +83,7 @@ export function MediaSlide({ item, open, by, moving, state, taken, ratio, shown,
             show
           </Button>
         </span>
-      ) : state !== undefined && state !== 'ok' ? (
+      ) : state !== undefined && state !== 'ok' && state !== 'covered' ? (
         <MediaGoneNote why={state} className="mt-0 self-center px-4 py-3 text-sm" />
       ) : item.kind === 'picture' ? (
         <Picture key={key} open={open} src={src} thumb={thumb} ratio={ratio} guess={item.ratio} high={high} onLoad={onLoad} onSize={onSize} onError={onError} />
@@ -88,7 +94,7 @@ export function MediaSlide({ item, open, by, moving, state, taken, ratio, shown,
           moving={moving}
           ok={state === 'ok'}
           touch={touch}
-          src={videoSrc(item.video.id)}
+          src={uncoveredSrc(videoSrc(item.video.id))}
           poster={item.video.poster ? src : null}
           probe={src ?? posterSrc(item.video.poster)}
           ratio={ratio ?? shapeOf(item)}
@@ -102,6 +108,28 @@ export function MediaSlide({ item, open, by, moving, state, taken, ratio, shown,
       )}
       <div data-window-shade="" className="flex-1" />
       {roomy && <div className="h-[var(--strip)] shrink-0" />}
+    </div>
+  );
+}
+
+function Covered({ cover, word, shape: known, high, video, onPress }: { cover: string; word: string; shape: number | undefined; high: string; video: boolean; onPress: () => void }) {
+  const [drawn, setDrawn] = useState<number>();
+  const shape = known ?? drawn ?? TILE;
+  return (
+    <div style={{ width: `min(${SPAN}cqw, calc(${video ? `(${high} - 4.5rem)` : high} * ${shape}))` }} className="flex shrink-0 flex-col gap-3 self-center">
+      <button
+        type="button"
+        data-media-covered=""
+        aria-label={`show nsfw ${word}`}
+        onClick={onPress}
+        style={{ aspectRatio: shape }}
+        className={cn('relative block w-full cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white', video && 'rounded-card')}
+      >
+        <span className="absolute inset-0 rounded-[inherit]">
+          <NsfwCover cover={cover} onLoad={(img) => setDrawn(img.naturalWidth / img.naturalHeight || undefined)} />
+        </span>
+      </button>
+      {video && <div className="h-12" />}
     </div>
   );
 }

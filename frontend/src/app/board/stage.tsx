@@ -28,6 +28,7 @@ import { arrange, useViewPrefs } from '@/app/board/view-prefs'
 import { BoardField } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms'
+import { coverAgain } from '@/infra/covered-pictures'
 import { starredOf } from '@/infra/favorites'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
@@ -87,6 +88,7 @@ export function BoardStage() {
     []
   )
   const shotPlace = `${searchPlace}/${thread}`
+  useLayoutEffect(() => coverAgain, [shotPlace])
   if (shot && shot.place !== shotPlace) setShot(null)
   const showShot = useCallback((id: string) => setShot({ place: shotPlace, id }), [shotPlace])
   const shots = threadMedia(posts.thread?.posts ?? [])

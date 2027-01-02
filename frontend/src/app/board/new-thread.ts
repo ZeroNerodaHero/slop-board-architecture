@@ -1,7 +1,8 @@
 import { type PickedVideo, type Shot, shotOf } from '@/app/board/picked-video'
+import { isNsfwUpload } from '@/app/board/nsfw-uploads'
 import { isFileDrag } from '@/infra/file-drop'
 
-export type PreviewTile = { key: string; kind: 'image'; url: string } | { key: string; kind: 'video'; shot: Shot } | { key: string; kind: 'chip'; chip: string; name: string; meta: string }
+export type PreviewTile = { key: string; kind: 'image'; url: string; nsfw?: boolean } | { key: string; kind: 'video'; shot: Shot; nsfw?: boolean } | { key: string; kind: 'chip'; chip: string; name: string; meta: string }
 
 export type Notice = { tone: 'bad' | 'hint'; words: string } | null
 
@@ -39,8 +40,9 @@ export function fitIn<T extends { kind: string }>(prev: readonly T[], held: read
 
 export function previewRow(files: readonly LeadFile[], voice: string | null): PreviewTile[] {
   const tiles = files.flatMap((item): PreviewTile[] => {
-    if (item.kind === 'image') return item.url ? [{ key: item.key, kind: 'image', url: item.url }] : []
-    if (item.kind === 'video') return [{ key: item.key, kind: 'video', shot: shotOf(item) }]
+    const nsfw = !item.gone && isNsfwUpload(item.id) && { nsfw: true }
+    if (item.kind === 'image') return item.url ? [{ key: item.key, kind: 'image', url: item.url, ...nsfw }] : []
+    if (item.kind === 'video') return [{ key: item.key, kind: 'video', shot: shotOf(item), ...nsfw }]
     return [{ key: item.key, kind: 'chip', chip: item.kind, name: item.file.name, meta: item.kind }]
   })
   return voice ? [...tiles, { key: 'voice', kind: 'chip', chip: 'voice', name: 'voice', meta: voice }] : tiles

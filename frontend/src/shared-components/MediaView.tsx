@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { pictureSrc, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
+import { coverOf, isCovered, uncover, uncoveredSrc, useCoveredPictures } from '@/infra/covered-pictures';
 import { isRemoved, useRemovedPictures } from '@/infra/removed-pictures';
 import { isBlobUrl, sealedSensitive } from '@/infra/sealed-urls';
 import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
@@ -40,11 +41,13 @@ interface MediaViewProps {
 const PRESS = 'active:scale-[0.97] motion-reduce:active:scale-100';
 const TOP_BUTTON = cn(CHIP_BUTTON, 'h-10 w-10 justify-center', PRESS);
 const OPEN_FIRST_MS = 1000;
+const PAUSED: VideoLeft = { second: 0, playing: false };
 
 const canTouch = () => typeof window !== 'undefined' && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
 const stands = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const isTaken = (item: MediaItem) => (item.kind === 'picture' ? isRemoved(pictureSrc(item.id)) : isRemoved(videoSrc(item.video.id)) || isRemoved(posterSrc(item.video.poster)));
+const faceOf = (item: MediaItem) => (item.kind === 'picture' ? pictureSrc(item.id) : videoSrc(item.video.id));
 const shownKey = (item: MediaItem) => (item.kind === 'picture' ? item.id : item.video.poster);
 const isSealedSensitive = (item: MediaItem) => sealedSensitive(shownKey(item)) || (item.kind === 'video' && sealedSensitive(item.video.id));
 
@@ -74,8 +77,11 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   const item = items[at];
   const key = item === undefined ? undefined : mediaKey(item);
   useRemovedPictures();
+  useCoveredPictures();
+  const hidden = item !== undefined && isCovered(faceOf(item));
+  const [uncovered, setUncovered] = useState<string | null>(null);
   const taken = item !== undefined && isTaken(item);
-  const stateOf = (i: MediaItem) => isTaken(i) ? 'removed' : status[mediaKey(i)] ?? (isSealedSensitive(i) && !shown.has(shownKey(i)) ? 'sensitive' : undefined);
+  const stateOf = (i: MediaItem) => isTaken(i) ? 'removed' : isCovered(faceOf(i)) ? 'covered' : status[mediaKey(i)] ?? (isSealedSensitive(i) && !shown.has(shownKey(i)) ? 'sensitive' : undefined);
   const state = item && stateOf(item);
   const word = item?.kind === 'video' ? 'video' : 'picture';
 
@@ -99,6 +105,12 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   useSheetBack(close, true, false, undefined, true);
   const beside = (target: EventTarget) =>
     target instanceof Element && !target.closest('button, a, img, video, [role="menu"], [role="slider"], [data-sensitive], [data-media-controls], [data-media-strip], [data-removed-tile]');
+  const showCovered = () => {
+    if (!item) return;
+    dialogRef.current?.focus();
+    setUncovered(key ?? null);
+    uncover(faceOf(item));
+  };
   const measured = (k: string, w: number, h: number) => {
     if (w && h) setRatios((all) => (all[k] === w / h ? all : { ...all, [k]: w / h }));
   };
@@ -118,8 +130,8 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
       return next;
     });
   };
-  const pictureUrl = (id: string) => (shown.has(id) ? shownSrc(pictureSrc(id)) : pictureSrc(id));
-  const posterUrl = (poster: string) => (shown.has(poster) ? shownSrc(posterSrc(poster)) : posterSrc(poster));
+  const pictureUrl = (id: string) => (shown.has(id) ? shownSrc(pictureSrc(id)) : uncoveredSrc(pictureSrc(id)));
+  const posterUrl = (poster: string) => (shown.has(poster) ? shownSrc(posterSrc(poster)) : uncoveredSrc(posterSrc(poster)));
 
   const stillUrl = (i: MediaItem) => (i.kind === 'picture' ? pictureUrl(i.id) : i.video.poster ? posterUrl(i.video.poster) : null);
 
@@ -132,9 +144,10 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   }, [late]);
 
   const tileUrl = (i: MediaItem): TileSrc => {
+    if (isCovered(faceOf(i))) return coverOf(faceOf(i));
     const src = stillUrl(i);
     if (!src || isBlobUrl(src)) return src;
-    if (thumbs && !noThumb.has(shownKey(i))) return settled ? thumbSrc(i.kind === 'picture' ? pictureSrc(i.id) : posterSrc(i.video.poster), 160) : 'soon';
+    if (thumbs && !noThumb.has(shownKey(i))) return settled ? thumbSrc(uncoveredSrc(i.kind === 'picture' ? pictureSrc(i.id) : posterSrc(i.video.poster)), 160) : 'soon';
     return loaded.has(src) ? src : loadedCopy(src);
   };
 
@@ -219,7 +232,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
     for (const near of beyond) {
       const k = mediaKey(near);
       const src = stillUrl(near);
-      if (k === key || !src || isTaken(near) || (status[k] !== undefined && status[k] !== 'ok')) continue;
+      if (k === key || !src || isTaken(near) || isCovered(faceOf(near)) || (status[k] !== undefined && status[k] !== 'ok')) continue;
       const img = new Image();
       img.onload = () => {
         load(src);
@@ -229,11 +242,11 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
       img.onerror = () => failed(k, src);
       img.src = src;
     }
-  }, [beyond.map(mediaKey).join()]);
+  }, [beyond.map((near) => `${mediaKey(near)}${isCovered(faceOf(near))}`).join()]);
 
   const download = async (format: DownloadFormat) => {
     if (!item) return;
-    const src = item.kind === 'picture' ? pictureUrl(item.id) : videoSrc(item.video.id);
+    const src = item.kind === 'picture' ? pictureUrl(item.id) : uncoveredSrc(videoSrc(item.video.id));
     const id = item.kind === 'picture' ? item.id : item.video.id;
     try {
       const done = await downloadMedia(src, id, item.kind === 'picture' ? format : 'original');
@@ -274,9 +287,10 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
       <div ref={trackRef} data-media-track="" className={touch && many ? 'absolute inset-0' : 'contents'}>
         {slides.map(({ place, slide }) => {
           const k = mediaKey(slide);
-          const src = stillUrl(slide);
+          const cover = isCovered(faceOf(slide)) ? coverOf(faceOf(slide)) : null;
+          const src = cover === null ? stillUrl(slide) : null;
           const held = slide.kind === 'picture' && src && !wasLoaded(src) ? loadedCopy(src) : null;
-          const small = thumbs && settled && slide.kind === 'picture' && !isBlobUrl(pictureSrc(slide.id)) && !noThumb.has(slide.id);
+          const small = thumbs && settled && slide.kind === 'picture' && !isBlobUrl(pictureSrc(slide.id)) && coverOf(pictureSrc(slide.id)) === null && !noThumb.has(slide.id);
           return (
             <MediaSlide
               key={place}
@@ -291,7 +305,9 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
               roomy={roomy}
               touch={touch && many}
               src={place === spot.place || settled ? src : null}
-              left={place === spot.place ? left : undefined}
+              cover={cover}
+              onUncover={showCovered}
+              left={place !== spot.place ? undefined : uncovered === k ? PAUSED : left}
               thumb={held ?? (small ? thumbSrc(pictureSrc(slide.id), 160) : null)}
               onLoad={(from) => {
                 load(from);
@@ -316,7 +332,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
           )}
         </span>
       )}
-      {taken ? null : item?.kind === 'picture' ? (
+      {taken || hidden ? null : item?.kind === 'picture' ? (
         <MenuButton
           id="chat-media-download"
           menuId="chat-media-download-menu"
@@ -359,7 +375,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
           count={count}
           lookOf={(i) => {
             const s = stateOf(i);
-            return isTaken(i) ? 'removed' : s === undefined || s === 'ok' ? 'picture' : s === 'sensitive' ? s : 'gone';
+            return isTaken(i) ? 'removed' : s === undefined || s === 'ok' ? 'picture' : s === 'covered' ? 'covered' : s === 'sensitive' ? s : 'gone';
           }}
           srcOf={tileUrl}
           onError={(i) => {

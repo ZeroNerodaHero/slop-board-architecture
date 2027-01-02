@@ -1,9 +1,10 @@
 import { type RemixiconComponentType, RiImageLine, RiPlayFill } from '@remixicon/react';
 import { type ComponentProps, createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
+import { NsfwCover } from '@/shared-components/NsfwCover';
 import { RemovedTile } from '@/shared-components/RemovedTile';
 
-import { ApiError, boardImageUrl, type Page } from './api';
+import { ApiError, boardImageUrl, coveredLabel, type Page } from './api';
 import { ago, exact } from './audit-words';
 import { cn } from './cn';
 import { linkClick, steppedHere } from './nav';
@@ -228,8 +229,9 @@ export function When({ at }: { at: number | null }) {
   );
 }
 
-export function Thumb({ id, size = 'sm', removed, video = false }: { id: string; size?: 'sm' | 'md'; removed?: boolean; video?: boolean }) {
+export function Thumb({ id, size = 'sm', removed, cover, video = false }: { id: string; size?: 'sm' | 'md'; removed?: boolean; cover?: string; video?: boolean }) {
   const [broken, setBroken] = useState(false);
+  const [covered, setCovered] = useState(true);
   const box = cn('relative inline-flex shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', size === 'sm' ? 'h-12 w-12' : 'h-24 w-24');
   if (removed || (broken && removed === undefined))
     return (
@@ -242,6 +244,12 @@ export function Thumb({ id, size = 'sm', removed, video = false }: { id: string;
       <span role="img" aria-label="not loaded" data-broken-tile="" className={cn(box, 'items-center justify-center text-textTertiary')}>
         <RiImageLine aria-hidden size={16} />
       </span>
+    );
+  if (cover && covered)
+    return (
+      <button type="button" aria-label={coveredLabel(video)} onClick={() => setCovered(false)} className={cn(box, 'cursor-pointer', FOCUS)}>
+        <NsfwCover cover={cover} />
+      </button>
     );
   return (
     <ExternalLink href={boardImageUrl(id)} aria-label={video ? 'open video poster' : 'open image'} className={cn(box, FOCUS)}>

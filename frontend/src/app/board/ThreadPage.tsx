@@ -30,6 +30,7 @@ import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infr
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { mediaKey, stepIn } from '@/infra/media-gallery'
 import { isWriterChanged } from '@/infra/page-account'
+import { coverOf } from '@/infra/covered-pictures'
 import { warmPicture } from '@/infra/kept-pictures'
 import { keepOpened, useKeepOpened } from '@/infra/my-threads'
 import { queryClient } from '@/infra/query-client'
@@ -268,7 +269,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
   const opened = found && openedThread(spec, slug, found)
   useKeepOpened(opened, missing ? { board, slug } : null)
   const thumb = opened?.first?.thumb ?? null
-  useEffect(() => (thumb && !phone && !isRemoved(thumb) ? warmPicture(thumbSrc(thumb, 160)) : undefined), [thumb, phone])
+  useEffect(() => (thumb && !phone && !isRemoved(thumb) && coverOf(thumb) === null ? warmPicture(thumbSrc(thumb, 160)) : undefined), [thumb, phone])
   const asked = askedPosts(useAsks().data, board, slug)
   const closed = !!found && (found.closed || found.archived)
   const covered = useThreadCovered(`${board}/${slug}`) && phone

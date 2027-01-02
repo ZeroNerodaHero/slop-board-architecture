@@ -8,12 +8,14 @@ import { LeadThumb } from '@/app/board/lead-thumb';
 import { ShotFace } from '@/app/board/picked-shot';
 import type { Shot } from '@/app/board/picked-video';
 import type { Post, PostFile } from '@/contracts/model';
+import { isCovered, uncover, useCoveredPictures } from '@/infra/covered-pictures';
 import { isRemoved } from '@/infra/removed-pictures';
 import { pictureSrc } from '@/infra/chat-video';
 import { pictureKey, videoKey } from '@/infra/media-gallery';
 import { tabHeld } from '@/infra/tab-key';
 import { AudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { MediaBox } from '@/shared-components/MediaBox';
+import { NsfwMark } from '@/shared-components/NsfwCover';
 import { useOpenMedia } from '@/shared-components/media-context';
 import { cn } from '@/utils/cn';
 
@@ -95,18 +97,20 @@ function Tile({
   );
 }
 
-export function PreviewPicture({ src }: { src: string }) {
+export function PreviewPicture({ src, nsfw = false }: { src: string; nsfw?: boolean }) {
   return (
     <Tile kind="image">
       <img src={src} alt="" className="h-full w-auto min-w-12 max-w-[260px] object-cover" />
+      {nsfw && <NsfwMark />}
     </Tile>
   );
 }
 
-export function PreviewVideo({ shot, onPlay }: { shot: Shot; onPlay: () => void }) {
+export function PreviewVideo({ shot, nsfw = false, onPlay }: { shot: Shot; nsfw?: boolean; onPlay: () => void }) {
   return (
     <Tile kind="video" label="play video" onOpen={shot.play ? onPlay : undefined} className={shot.play ? undefined : 'min-w-[104px] justify-center'}>
       <ShotFace shot={shot} mark="md" className="h-full w-auto min-w-12 max-w-[260px]" />
+      {nsfw && <NsfwMark />}
     </Tile>
   );
 }
@@ -143,6 +147,7 @@ export function viewable(post: Pick<Post, 'images' | 'file' | 'fileAt' | 'audio'
 
 export function PostAttachments({ post }: { post: Post }) {
   const open = useOpenMedia();
+  useCoveredPictures();
   const row = rowOf(post);
   if (row.length === 0) return null;
   const total = viewable(post);
@@ -153,13 +158,14 @@ export function PostAttachments({ post }: { post: Post }) {
         {row.map((entry, i) => {
           if (entry.kind === 'image') {
             const ratio = ratioOf(entry.image.aspect);
+            const covered = isCovered(entry.image.src);
             return (
               <Tile
                 key={entry.image.id}
                 kind="image"
                 ratio={ratio}
-                label={`open image${place(i)}`}
-                onOpen={() => open?.(pictureKey(entry.image.id))}
+                label={covered ? 'show nsfw picture' : `open image${place(i)}`}
+                onOpen={() => (covered ? uncover(entry.image.src) : open?.(pictureKey(entry.image.id)))}
               >
                 <MediaBox src={pictureSrc(entry.image.id)} box={[DESK.tall * ratio, DESK.tall]} shape={entry.image.aspect} fit="cover" className="h-full w-full" />
               </Tile>
@@ -181,13 +187,14 @@ export function PostAttachments({ post }: { post: Post }) {
           const file = entry.file;
           if (file.kind !== 'video') return <FileTile key="file" file={file} />;
           const videoId = file.videoId;
+          const covered = isCovered(file.poster);
           return (
             <Tile
               key="file"
               kind="video"
               ratio={videoRatio(file)}
-              label={videoId ? `open video${place(i)}` : undefined}
-              onOpen={videoId ? () => open?.(videoKey(videoId)) : undefined}
+              label={covered ? 'show nsfw video' : videoId ? `open video${place(i)}` : undefined}
+              onOpen={covered ? () => uncover(file.poster) : videoId ? () => open?.(videoKey(videoId)) : undefined}
             >
               <LeadThumb src={file.poster ?? (isRemoved(file.src) ? file.src : null)} video mark="md" />
             </Tile>

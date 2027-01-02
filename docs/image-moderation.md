@@ -112,9 +112,24 @@ outage: 503, and the upload is refused.
 | `about_file` (pictures only) | about_files.rs `put_file` | block | block | log |
 | `group_icon`, `group_banner` | group_mod.rs `write_picture` | block | block | log |
 | `emote` | emotes.rs `screen` | block | block | log |
+| `board_image`, `board_video` on a **board**, `nsfw` off (the default), or no board named | boards.rs `upload_image`, board_files.rs | block | block | log |
+| `board_image`, `board_video` on a **board**, `nsfw` on | the same, and `claim_image`, `hold_file` | allowed, `nsfw=true`, covered | allowed, `graphic=true`, covered | log |
+| `board_pdf`, `board_text`, `board_card`, `news_image` | boards.rs, board_files.rs, board_cards.rs, news_pictures.rs | block | block | log |
 | `chat_image`, `video_poster` in a **group channel**, adult content off (the default) | chat.rs `accept` | block | log, blurred | log |
 | `chat_image`, `video_poster` in a **group channel**, adult content on | chat.rs `accept` | allowed, `nsfw=true`, blurred | log, blurred | log |
 | `chat_image`, `video_poster` in a **DM** | dms.rs `send` | allowed, `nsfw=true`, blurred | log, blurred | log |
+
+`sexual/minors` is refused on every board, whatever the switch says, and so is a file whose hash is
+known as bad (`moderate::known_bad`). Both are refused at the upload, before anything is stored, and
+leave their `uploads` row (`moderate::decide_for`).
+
+**Boards.** `boards.nsfw` is false for every board unless an admin turned it on. The old
+`boards.strict_sfw` decides nothing. The page names the board on the upload (`?board=<slug>` on
+`POST /api/board-images` and `/api/board-files`). An upload that names no board, or one that is unknown or
+archived, follows the strict rule. The post is checked again with the board it really goes to, under
+that board's row lock: a flagged picture posted on a board with the switch off is refused with 422
+`no nsfw on this board` (code `no_nsfw`), the same words as at the upload. When the check is down the
+upload is refused on both kinds of board.
 
 A chat picture is uploaded before the api knows where it will be posted. So the upload keeps it
 with `chat_images.nsfw` (sexual) and `chat_images.graphic` (violence/graphic) set, and the check
@@ -135,8 +150,8 @@ call in dms.rs `send`. A line with no picture and no video skips it. It covers t
 answer, a group line is refused with `chat is busy, try again`.
 
 **Blur.** `GET /api/chat-images/:id` answers 409 `sensitive` for a picture with `nsfw` or
-`graphic` set, unless the request has `?show=1` or comes from the uploader. Only DMs and group
-channels can have such a picture. When a picture
+`graphic` set, unless the request has `?show=1` or comes from the uploader. DMs, group
+channels and boards with `nsfw` on can have such a picture. On a board the uploader gets the 409 too. In a chat, when a picture
 fails to load, the page asks why (`whyGone` in `chat-video.ts`) and draws a plain `sensitive`
 box with a `show` button in its place (`ChatImages` in ChatPanel.tsx). The box is a placeholder,
 not the picture blurred by CSS: no byte of the picture reaches the browser before the click, so
@@ -146,6 +161,20 @@ full-size view (`PictureView`), a flagged picture not shown yet is the same box,
 `show` button, when the arrows reach it. A video's poster works the same way
 (`ChatVideoPlayer.tsx`): the player is replaced by the box until `show` is pressed, and no poster
 is loaded before. The player is measured again after that, so the chat scroll stays right.
+
+**Cover on boards.** A board never asks for a flagged picture to find out that it is flagged. The thread,
+list, feed and search answers carry `cover` next to the picture (`thumbCover` next to `thumb`): a data
+address of a webp of at most 32 by 32 pixels, drawn by the api from 8 by 8 averages (`board_nsfw.rs`,
+kept in `chat_images.cover`). The page draws that large with the word `nsfw` on it
+(`NsfwCover.tsx`) in the picture's own size, and asks for `?show=1` only after a press. The page keeps
+what it learned in `frontend/src/infra/covered-pictures.ts`; a picture stays shown until the person leaves the
+thread. A video's poster has the cover, and its bytes answer 409 without `?show=1` as well. Everything
+of a flagged picture is `private, no-store`.
+
+**Flagged on a board that is off.** The switch was turned off later, or a race. Every address of the
+picture, with and without `show=1` and in every size, answers 200 with a drawn placeholder that says
+`oops nsfw`, in the picture's own size and `private, no-store`. A video's poster is that placeholder and
+the video answers 403 `hidden`. Nothing is deleted: with the switch on again the picture is there again.
 
 **Hidden.** A group without adult content can still hold `graphic` pictures (blurred, as above),
 and `nsfw` ones posted while adult content was on. Turning adult content off (by the owner or by

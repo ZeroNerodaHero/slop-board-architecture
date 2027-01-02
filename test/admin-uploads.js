@@ -32,6 +32,8 @@ const POSTS = [many(100, (i) => post(i + 120)), many(90, (i) => post(i + 220))];
 const thread = { slug: 'made-up', subject: 'a made-up thread', replies: 189, images: 9, bumpedAt: NOW, createdAt: NOW - 9e6, sticky: false, locked: false, sunk: false, archivedAt: null, archiveReason: null };
 const board = { slug: 'tech', title: 'technology', category: 'main', hue: 210, slots: 100, bumpLimit: 300, postMax: 500, strictSfw: false, autoArchive: true, siteModsOnly: false, description: '', belong: '', dont: '', note: '', threads: 1, position: 0, archivedAt: null };
 
+const COVER = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="21"><linearGradient id="a" x2="1" y2="1"><stop stop-color="#4661c8"/><stop offset="1" stop-color="#c8ab57"/></linearGradient><rect width="32" height="21" fill="url(#a)"/></svg>').toString('base64')}`;
+
 const drawing = (id) => {
   const n = Number(id.slice(-4));
   const [w, h] = [[900, 600], [600, 900], [800, 800]][n % 3];
@@ -44,8 +46,10 @@ function answer(url, state) {
   const page = Number(url.searchParams.get('page') || 0);
   if (url.pathname === '/api/me') return { user: 'made-up', github: null, editing: 'on', standalone: true, account: null, level: 'edit', manager: false };
   if (p === 'boards') return { boards: [board] };
+  if (p === 'board-uploads' && state.covered) return { rows: FIRST.map((one) => (state.covered.includes(one.poster ?? one.id) ? { ...one, cover: COVER } : one)), page, more: false };
   if (p === 'board-uploads') return state.rows ? { rows: state.rows, page, more: false } : { rows: page ? SECOND : FIRST, page, more: page === 0 };
   if (p === 'boards/tech/threads') return { rows: [thread], page, more: false };
+  if (p === 'boards/tech/threads/made-up/posts' && state.covered) return { rows: (POSTS[page] ?? []).map((one) => ({ ...one, covers: Object.fromEntries(one.images.filter((id) => state.covered.includes(id)).map((id) => [id, COVER])) })), page, more: page === 0 };
   if (p === 'boards/tech/threads/made-up/posts') return { rows: (POSTS[page] ?? []).map((one) => (state.marks ? { ...one, removedImages: one.images.filter((id) => state.marks.includes(id)) } : one)), page, more: page === 0 };
   return undefined;
 }
@@ -230,6 +234,36 @@ const TESTS = {
         await page.locator('#post-297').scrollIntoViewIfNeeded();
         await shot(page, `thread-${marks ? 'marks' : 'old'}-${width}`);
       }
+    }
+  },
+  'an nsfw picture is asked for only after a press': async (open) => {
+    for (const width of [1440, 390]) {
+      const [still, film, inPost] = [uuid(1), uuid(902), uuid(297)];
+      const state = { covered: [still, film, inPost] };
+      const page = await open({ width, state });
+      const asked = (id) => state.pictures.filter((one) => one.startsWith(id));
+      await card(page, 1).locator('[data-nsfw-cover]').waitFor();
+      await card(page, 2).locator('[data-nsfw-cover]').waitFor();
+      await drawn(page);
+      await wait(400);
+      expect([still, film, inPost].every((id) => !asked(id).length), `asked for a covered picture at ${width}: ${state.pictures}`);
+      const was = JSON.stringify(await boxes(page));
+      await shot(page, `uploads-nsfw-${width}`);
+      await card(page, 1).getByRole('button', { name: 'show nsfw picture' }).click();
+      await card(page, 1).locator('img[src$="?show=1"]').waitFor();
+      expect(JSON.stringify(await boxes(page)) === was, `a press moved the cards at ${width}`);
+      expect(asked(still).every((one) => one.endsWith('?show=1')) && !asked(film).length, `after the press at ${width}: ${state.pictures}`);
+      await page.locator(`#upload-go-${still}`).click();
+      await landsOn(page, 299);
+      await page.locator('#post-297').scrollIntoViewIfNeeded();
+      await page.locator('#post-297 [data-nsfw-cover]').waitFor();
+      await wait(400);
+      expect(!asked(inPost).length, `a post asked for a covered picture at ${width}`);
+      await shot(page, `posts-nsfw-${width}`);
+      await page.locator('#post-297').getByRole('button', { name: 'show nsfw picture' }).click();
+      await page.locator('#post-297 img[src$="?show=1"]').waitFor();
+      for (const end = Date.now() + 8000; !asked(inPost).length && Date.now() < end; ) await wait(50);
+      expect(asked(inPost).length > 0 && asked(inPost).every((one) => one.endsWith('?show=1')), `the press did nothing at ${width}`);
     }
   },
   'a phone names the place and has room for a finger': async (open) => {

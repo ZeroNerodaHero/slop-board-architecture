@@ -55,6 +55,8 @@ import { dropClip, holdFiles, keepClip, keptClip, keptFile, releaseFiles } from 
 import { fitIn, leadsThread, noticeOf, ONE_CLIP, overFiles, previewRow, THREAD_IMAGES, threadFileError } from '@/app/board/new-thread'
 import { MediaMenu } from '@/app/board/media-menu'
 import { allChecked, type Check, FileRefused, leaveCheck, startCheck } from '@/app/board/picked-check'
+import { isNsfwUpload, noteNsfw } from '@/app/board/nsfw-uploads'
+import { NsfwMark } from '@/shared-components/NsfwCover'
 import { PickedPlayer, PlayButton, ShotFace } from '@/app/board/picked-shot'
 import { lookAt, lookedAt, shotOf, toLookAt } from '@/app/board/picked-video'
 import { plainPost } from '@/app/board/post-format'
@@ -244,11 +246,15 @@ const isFile = (file: Held['file']): file is File => file instanceof File
 
 class NothingLeft extends Error {}
 
-const uploadHeld = async (key: string, kind: BoardKind, file: File, again: boolean, gone: AbortSignal, token?: string) =>
-  (await (kind === 'image' ? uploadImage(file, token, gone) : uploadFile(file, token, kind === 'video' && !again ? (part) => uploadMoved(key, part) : undefined, gone))).id
+const uploadHeld = async (board: string, key: string, kind: BoardKind, file: File, again: boolean, gone: AbortSignal, token?: string) => {
+  const made = await (kind === 'image' ? uploadImage(board, file, token, gone) : uploadFile(board, file, token, kind === 'video' && !again ? (part) => uploadMoved(key, part) : undefined, gone))
+  if (made.cover) noteNsfw(made.id)
+  return made.id
+}
 
 function heldOf(media: readonly DraftMedia[]): Held[] {
   return media.map((item) => {
+    if (item.nsfw && item.id) noteNsfw(item.id)
     const file = keptFile(item.key)
     if (file) return { key: item.key, file, kind: item.kind, url: URL.createObjectURL(file), id: item.id, thumb: item.thumb }
     return { key: item.key, file: { name: item.name }, kind: item.kind, url: item.thumb ?? '', id: item.id, thumb: item.thumb, gone: !item.id, sent: item.sent }
@@ -256,7 +262,7 @@ function heldOf(media: readonly DraftMedia[]): Held[] {
 }
 
 function mediaOf(files: readonly Held[]): DraftMedia[] {
-  return files.map((item) => ({ key: item.key, kind: item.kind, name: item.file.name, thumb: item.thumb ?? null, id: item.gone ? null : item.id, ...(item.sent && !item.id && { sent: item.sent }) }))
+  return files.map((item) => ({ key: item.key, kind: item.kind, name: item.file.name, thumb: item.thumb ?? null, id: item.gone ? null : item.id, ...(!item.gone && isNsfwUpload(item.id) && { nsfw: true }), ...(item.sent && !item.id && { sent: item.sent }) }))
 }
 
 interface Sign {
@@ -283,7 +289,7 @@ function storedAs(id: string, own: string): SavedDraft | null {
 function refreshed(media: readonly DraftMedia[], files: readonly Held[]): DraftMedia[] {
   return media.map((item) => {
     const held = files.find((one) => one.key === item.key)
-    return held ? { ...item, thumb: held.thumb ?? item.thumb, id: held.gone ? null : (held.id ?? item.id) } : item
+    return held ? { ...item, thumb: held.thumb ?? item.thumb, id: held.gone ? null : (held.id ?? item.id), ...(!held.gone && isNsfwUpload(held.id ?? item.id) && { nsfw: true }) } : item
   })
 }
 
@@ -623,7 +629,7 @@ function useDraft({
       if (item.id || item.gone || !isFile(item.file) || wentUnanswered(item.key)) continue
       if (saved?.media.find((one) => one.key === item.key)?.id) continue
       const file = item.file
-      void startUpload(item.key, (again, gone) => uploadHeld(item.key, item.kind, file, !!again, gone))
+      void startUpload(item.key, (again, gone) => uploadHeld(board, item.key, item.kind, file, !!again, gone))
         .then((made) => {
           setDraftMediaId(savedId, item.key, made)
           if (here.current) setFiles((prev) => prev.map((held) => (held.key === item.key && !held.id ? { ...held, id: made } : held)))
@@ -793,7 +799,7 @@ function useDraft({
     const file = item.file
     if (!isFile(file)) throw new Error(REDO)
     const printing = printOf(file)
-    const made = await finishUpload(item.key, async (again, gone) => uploadHeld(item.key, item.kind, file, !!again, gone, await tokenOf(pressed)))
+    const made = await finishUpload(item.key, async (again, gone) => uploadHeld(board, item.key, item.kind, file, !!again, gone, await tokenOf(pressed)))
     const print = await printing
     if (print) setDraftMediaSent(saveId, item.key, { id: made, print })
     setDraftMediaId(saveId, item.key, made)
@@ -1172,6 +1178,7 @@ function BoardComposer({
                 </span>
               )}
               {item.gone && item.kind !== 'video' && <GoneMark />}
+              {!item.gone && isNsfwUpload(item.id) && <NsfwMark />}
               {canLead(item) && <PrimaryButton id={`${id}-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} held={strip.held !== null} onPrimary={() => makePrimary(item.key)} />}
               {item.kind === 'video' && <PlayButton id={`${id}-play-${item.key}`} shot={shotOf(item)} onPlay={() => play(item.key)} />}
               {strip.movable && <DragHandle id={`${id}-drag-${item.key}`} {...strip.handle(item.key)} className={TILE_HANDLE} />}
@@ -2044,6 +2051,7 @@ function ThreadMedia({
                       {item.kind === 'image' && <img src={item.url} alt="" className={cn('h-full w-full object-cover', item.gone && 'opacity-40')} />}
                       {item.kind === 'video' && <PickedShot item={item} timed />}
                       {item.gone && item.kind === 'image' && <GoneMark />}
+                      {!item.gone && isNsfwUpload(item.id) && <NsfwMark />}
                     </span>
                     <PrimaryButton id={`thread-primary-${item.key}`} name={strip.name(item.key)} primary={strip.primary === item.key} held={strip.held !== null} onPrimary={() => onPrimary(item.key)} />
                     {item.kind === 'video' && <PlayButton id={`thread-play-${item.key}`} shot={shotOf(item)} onPlay={() => onPlay(item.key)} />}

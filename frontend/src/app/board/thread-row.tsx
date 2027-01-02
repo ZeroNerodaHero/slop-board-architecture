@@ -9,6 +9,7 @@ import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import { LIST_FOOT, LIST_LAST, LIST_LEAD, LIST_REPLY, LIST_ROW, LIST_TEXT, LIST_THUMB } from '@/app/board/shapes'
 import { FoundText } from '@/app/search/Marked'
 import type { LastReply, ThreadCard } from '@/contracts/model'
+import { uncover, useCovered } from '@/infra/covered-pictures'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -87,6 +88,7 @@ function No({ n }: { n: number }) {
 }
 
 const Thumb = memo(function Thumb({ src, video = false, size, onOpen }: { src: string | null; video?: boolean; size: string; onOpen: (src: string) => void }) {
+  const { cover } = useCovered(src)
   if (video)
     return (
       <span aria-hidden className={cn(THUMB, size, 'pointer-events-none')}>
@@ -103,7 +105,7 @@ const Thumb = memo(function Thumb({ src, video = false, size, onOpen }: { src: s
       </span>
     )
   return (
-    <button type="button" aria-label="open picture" className={cn(THUMB, size, 'cursor-zoom-in')} onClick={() => onOpen(src)}>
+    <button type="button" aria-label={cover === null ? 'open picture' : 'show nsfw picture'} className={cn(THUMB, size, cover === null ? 'cursor-zoom-in' : 'cursor-pointer')} onClick={() => (cover === null ? onOpen(src) : uncover(src))}>
       <RowThumb src={src} />
     </button>
   )

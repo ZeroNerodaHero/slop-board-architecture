@@ -5104,7 +5104,7 @@
       "date": "2026-11-23",
       "pr": 180,
       "how": [
-        "Boards, pfps, about pages, group icons, banners and emotes refuse sexual or very bloody pictures.",
+        "Boards, pfps, about pages, group icons, banners and emotes refuse sexual or very bloody pictures. A board can be set to take them, covered.",
         "A refused upload says \"image rejected by moderation\".",
         "If the checker is down the upload is refused and says to try again later."
       ],
@@ -5127,13 +5127,34 @@
       "how": [
         "The cover says \"sensitive\" and has a show button.",
         "Only you see it uncovered after you press, other people still get the cover.",
-        "On public pages such a picture is refused instead of covered."
+        "Pfps, about pages and group icons refuse such a picture instead of covering it."
       ],
       "also": [
         "nsfw blur",
         "hidden picture",
         "show button",
         "blurred"
+      ]
+    },
+    {
+      "id": "nsfw-boards",
+      "group": "safety",
+      "name": "nsfw pictures on boards",
+      "what": "A board can take sexual or bloody pictures and videos, blurred until you press them.",
+      "where": "threads, lists, cards and the picture viewer of a board that allows it",
+      "date": "2027-01-02",
+      "pr": 3575,
+      "how": [
+        "The blur says \"nsfw\". A press shows the picture, and it stays shown until you leave the thread. A shown video starts with another press.",
+        "Every board has it off for now. A board with it off refuses such a file with \"no nsfw on this board\".",
+        "If a board stops allowing them, each one turns into a picture that says \"oops nsfw\". Nothing is deleted.",
+        "They are left out of the media tab and of link previews."
+      ],
+      "also": [
+        "nsfw boards",
+        "blurred pictures",
+        "oops nsfw",
+        "sfw board"
       ]
     },
     {

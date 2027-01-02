@@ -73,7 +73,8 @@ archived, that have every word in the title or in the first post, newest first.
 - private messages, group chats, anonymous chats and news.
 - who wrote a thread, named or not.
 
-the site has no nsfw boards and no way to block a person, so there is no rule for them here. hidden words are kept
+threads of a board with nsfw on are found like any other. a flagged picture comes with its blurred cover
+(`thumbCover`) and is never asked for by the results. there is no way to block a person, so there is no rule for it here. hidden words are kept
 in the page, so the page leaves out the threads a board leaves out.
 
 ## speed

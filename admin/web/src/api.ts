@@ -377,6 +377,7 @@ export interface BoardPost {
   audio: boolean;
   file: 'pdf' | 'text' | 'video' | null;
   removedImages?: string[];
+  covers?: Record<string, string>;
 }
 
 export interface RemovedPost {
@@ -432,6 +433,7 @@ export interface BoardUpload {
   post: number | null;
   removed: boolean;
   poster?: string | null;
+  cover?: string | null;
   bytes?: number | null;
   name?: string | null;
 }
@@ -487,4 +489,5 @@ export const addNewsImage = (file: Blob, onProgress: (share: number) => void, si
 export const listUploads = (page: number) => boards<Page<BoardUpload>>(`board-uploads?page=${page}`);
 export const takeDownUpload = (id: string) => boardWrite('POST', `board-uploads/${encodeURIComponent(id)}/take-down`);
 export const boardImageUrl = (id: string) => `${MAIN_SITE}/api/chat-images/${encodeURIComponent(id)}?show=1`;
+export const coveredLabel = (video: boolean) => (video ? 'show nsfw video poster' : 'show nsfw picture');
 export const boardThumbUrl = (id: string) => `${MAIN_SITE}/api/chat-images/${encodeURIComponent(id)}?thumb=320`;

@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::arriving::Arriving;
 use crate::auth::Me;
+use crate::board_nsfw::{self, OnBoard};
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
 use crate::pictures::{self, Fit};
@@ -419,7 +420,7 @@ async fn make_thumb(s: &AppState, whose: Whose, original: Bytes, side: u32, aske
     Small::Drawn(drawn)
 }
 
-const SENSITIVE: &str = "sensitive";
+pub(crate) const SENSITIVE: &str = "sensitive";
 
 pub(crate) type ShownFacts = (String, bool, bool, Option<Uuid>, bool, Option<bool>, bool);
 
@@ -443,6 +444,7 @@ struct Seen {
     in_group: bool,
     adult_now: bool,
     no_size: bool,
+    off: Option<OnBoard>,
 }
 
 async fn seen(s: &AppState, id: Uuid, viewer: Option<Uuid>, shown: bool) -> Result<Seen, ApiError> {
@@ -461,10 +463,13 @@ async fn seen(s: &AppState, id: Uuid, viewer: Option<Uuid>, shown: bool) -> Resu
     if moderate::hidden(nsfw, in_group, adult_now, uploader || site_admin) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, moderate::HIDDEN));
     }
-    if (nsfw || graphic) && !shown && !uploader {
+    let on_a_board = access == media::Access::Public && (nsfw || graphic);
+    let board = if on_a_board { Some(board_nsfw::of_picture(&s.db, id).await?) } else { None };
+    let off = board.filter(|board| !board.open);
+    if off.is_none() && (nsfw || graphic) && !shown && (on_a_board || !uploader) {
         return Err(ApiError::new(StatusCode::CONFLICT, SENSITIVE));
     }
-    Ok(Seen { access, mime, nsfw, graphic, in_group, adult_now, no_size })
+    Ok(Seen { access, mime, nsfw, graphic, in_group, adult_now, no_size, off })
 }
 
 async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(raw): RawQuery, q: Result<Query<ShowQuery>, axum::extract::rejection::QueryRejection>) -> Result<Response, ApiError> {
@@ -474,6 +479,9 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
     let viewer = me.map(|m| m.id);
     let shown = q.ok().and_then(|Query(q)| q.show).is_some_and(|v| v == "1");
     let first = seen(&s, id, viewer, shown).await?;
+    if let Some(board) = &first.off {
+        return Ok(board.placeholder());
+    }
     let (thumb, extra_query) = thumb_asked(raw.as_deref())?;
     let whose = Whose::Chat(id);
     let key = key_of(id, &first.mime);
@@ -528,7 +536,11 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
                 None => Small::Never,
             };
             if thumb.is_some_and(|side| thumb_plan(&bytes, side).is_some()) {
-                out = headers_of(&seen(&s, id, viewer, shown).await?);
+                let again = seen(&s, id, viewer, shown).await?;
+                if let Some(board) = &again.off {
+                    return Ok(board.placeholder());
+                }
+                out = headers_of(&again);
             }
             late = matches!(small, Small::Late);
             match small {
@@ -1064,6 +1076,40 @@ mod tests {
             id
         }
 
+        async fn on_a_board(&self, picture: Uuid) -> Uuid {
+            let board: Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position, nsfw) VALUES (left(md5($1::uuid::text), 12), 'shapes', 1, 50, 50, 500, 1, true) RETURNING id")
+                .bind(picture)
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+            let thread: Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) VALUES ($1, 'shapes', 'shapes', '\x01', 50, true) RETURNING id")
+                .bind(board)
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\x01', 'a1')").bind(thread).execute(&self.db).await.unwrap();
+            let post: Uuid = sqlx::query_scalar("INSERT INTO board_posts (thread_id, poster_hash, anon, is_op, image_id) VALUES ($1, '\x01', 'a1', true, $2) RETURNING id")
+                .bind(thread)
+                .bind(picture)
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, 0)").bind(post).bind(picture).execute(&self.db).await.unwrap();
+            board
+        }
+
+        async fn off_the_board(&self, picture: Uuid, board: Uuid) {
+            for gone in [
+                "DELETE FROM board_post_images WHERE image_id = $2 AND $1::uuid IS NOT NULL",
+                "DELETE FROM board_posts WHERE image_id = $2 AND $1::uuid IS NOT NULL",
+                "DELETE FROM board_anons a USING board_threads t WHERE t.id = a.thread_id AND t.board_id = $1 AND $2::uuid IS NOT NULL",
+                "DELETE FROM board_threads WHERE board_id = $1 AND $2::uuid IS NOT NULL",
+                "DELETE FROM boards WHERE id = $1 AND $2::uuid IS NOT NULL",
+            ] {
+                sqlx::query(gone).bind(board).bind(picture).execute(&self.db).await.unwrap();
+            }
+        }
+
         async fn set(&self, id: Uuid, what: &str) {
             sqlx::query(&format!("UPDATE chat_images SET {what} WHERE id = $1")).bind(id).execute(&self.db).await.unwrap();
         }
@@ -1206,21 +1252,21 @@ mod tests {
         let [poster, friend] = [site.cookies[0].clone(), site.cookies[1].clone()];
         let covered = site.picture(&whole).await;
         site.set(covered, "graphic = true").await;
+        let board = site.on_a_board(covered).await;
         let private = site.picture(&whole).await;
         site.set(private, &format!("posted_kind = 'dm', posted_dm_a = '{}', posted_dm_b = '{}'", site.people[0].min(site.people[1]), site.people[0].max(site.people[1]))).await;
         for side in THUMB_SIDES {
             let busy = no_turn_free().await;
-            for (id, who, status) in [(covered, "", 409), (covered, friend.as_str(), 409), (covered, poster.as_str(), 200), (private, "", 401), (private, friend.as_str(), 200), (private, poster.as_str(), 200)] {
+            for (id, who, status) in [(covered, "", 409), (covered, friend.as_str(), 409), (covered, poster.as_str(), 409), (private, "", 401), (private, friend.as_str(), 200), (private, poster.as_str(), 200)] {
                 let told = site.asked(format!("{id}?thumb={side}"), who, None).await;
                 assert_eq!(told.status, status, "{side}");
                 assert!(status != 200 || told.cache == media::PRIVATE_CACHE, "{side}: {}", told.cache);
                 assert!(!told.cache.contains("public"), "{side}: {}", told.cache);
             }
+            let pressed = site.asked(format!("{covered}?show=1"), "", None).await;
+            assert_eq!((pressed.status, pressed.bytes.len(), pressed.cache.as_str()), (200, whole.len(), media::PRIVATE_CACHE), "{side}");
             drop(busy);
-            site.stored(covered, side).await;
-            let small = site.asked(format!("{covered}?thumb={side}"), &poster, None).await;
-            assert_eq!((small.status, small.cache.as_str()), (200, media::PRIVATE_CACHE), "{side}");
-            assert_eq!(site.asked(format!("{covered}?thumb={side}"), "", None).await.status, 409, "{side}: the small one is covered too");
+            assert_eq!(site.asked(format!("{covered}?thumb={side}"), "", None).await.status, 409, "{side}: a small one is covered too");
             site.stored(private, side).await;
             for who in [&poster, &friend] {
                 let small = site.asked(format!("{private}?thumb={side}"), who, None).await;
@@ -1233,6 +1279,7 @@ mod tests {
         for side in THUMB_SIDES {
             assert_eq!(site.asked(format!("{private}?thumb={side}"), &friend, None).await.status, 403, "{side}: nor for somebody who may not see it any more");
         }
+        site.off_the_board(covered, board).await;
         site.done().await;
     }
 
@@ -1353,8 +1400,9 @@ mod tests {
         for turn_free in [true, false] {
             let at = if turn_free { "a small one" } else { "a whole one in its place" };
             let held = |id: Uuid| if turn_free { format!("PUT {}", thumb_key(id, side)) } else { format!("GET {}", key_of(id, pictures::WEBP)) };
-            for (what, status) in [("same", 200), ("marked", 410), ("no row", 404), ("covered", 409), ("news", 401)] {
+            for (what, status) in [("same", 200), ("marked", 410), ("no row", 404), ("covered", 409), ("held back", 200), ("news", 401)] {
                 let id = site.picture(&whole).await;
+                let board = if what == "covered" { Some(site.on_a_board(id).await) } else { None };
                 if what == "news" {
                     site.set(id, "posted_kind = NULL").await;
                     sqlx::query("UPDATE site_news SET published_at = now() WHERE id = $1").bind(news).execute(&site.db).await.unwrap();
@@ -1365,7 +1413,7 @@ mod tests {
                     match what {
                         "marked" => media::remember_removed(&site.db, Kind::Image, id, None).await.unwrap(),
                         "no row" => drop(sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&site.db).await.unwrap()),
-                        "covered" => site.set(id, "graphic = true").await,
+                        "covered" | "held back" => site.set(id, "graphic = true").await,
                         "news" => drop(sqlx::query("UPDATE site_news SET published_at = NULL WHERE id = $1").bind(news).execute(&site.db).await.unwrap()),
                         _ => {}
                     }
@@ -1373,7 +1421,11 @@ mod tests {
                 let told = site.meanwhile(held(id), path(id), change).await;
                 drop(busy);
                 nothing_waits().await;
-                if (told.status, told.cache.contains("public")) != (status, status == 200) {
+                if let Some(board) = board {
+                    site.off_the_board(id, board).await;
+                }
+                let placeholder = String::from_utf8_lossy(&told.bytes).contains(board_nsfw::OOPS);
+                if (told.status, told.cache.contains("public"), placeholder) != (status, what == "same", what == "held back") {
                     wrong.push(format!("{at}, {what}: {} {}", told.status, told.cache));
                 }
                 if what == "same" {

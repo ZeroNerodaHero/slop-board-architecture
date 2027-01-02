@@ -4,11 +4,13 @@ import type { Board, PostFile, PostImage, Thread } from '@/contracts/model'
 export interface Lead {
   thumb: string | null
   video: boolean
+  thumbCover?: string
 }
 
 export interface PostPicture {
   src: string
   video: boolean
+  cover?: string
 }
 
 interface Attached {
@@ -19,14 +21,14 @@ interface Attached {
 
 export function postPictures(post: Attached): PostPicture[] {
   return rowOf(post).flatMap((entry) => {
-    if (entry.kind === 'image') return { src: entry.image.src, video: false }
-    return entry.kind === 'file' && entry.file.kind === 'video' && entry.file.poster ? { src: entry.file.poster, video: true } : []
+    if (entry.kind === 'image') return { src: entry.image.src, video: false, ...(entry.image.cover && { cover: entry.image.cover }) }
+    return entry.kind === 'file' && entry.file.kind === 'video' && entry.file.poster ? { src: entry.file.poster, video: true, ...(entry.file.cover && { cover: entry.file.cover }) } : []
   })
 }
 
 export function postLead(post: Attached): Lead {
   const [first] = postPictures(post)
-  return first ? { thumb: first.src, video: first.video } : { thumb: null, video: post.file?.kind === 'video' }
+  return first ? { thumb: first.src, video: first.video, ...(first.cover && { thumbCover: first.cover }) } : { thumb: null, video: post.file?.kind === 'video' }
 }
 
 export function openedThread(board: Pick<Board, 'slug' | 'hue'>, slug: string, { subject, archived, posts }: Thread) {

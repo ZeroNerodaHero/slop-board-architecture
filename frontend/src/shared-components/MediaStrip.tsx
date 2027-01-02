@@ -4,11 +4,12 @@ import { flushSync } from 'react-dom';
 
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
 import { GAP, placesIn, stripLeft, type StripRow, stripRow, stripSpot, type StripSpot, stripTiles, stripWindow, turnShown } from '@/infra/media-strip';
+import { NsfwCover } from '@/shared-components/NsfwCover';
 import { RemovedTile } from '@/shared-components/RemovedTile';
 import { CHIP_BUTTON, ControlTip } from '@/shared-components/VideoControls';
 import { cn } from '@/utils/cn';
 
-export type TileLook = 'picture' | 'sensitive' | 'gone' | 'removed';
+export type TileLook = 'picture' | 'covered' | 'sensitive' | 'gone' | 'removed';
 export type TileSrc = string | null | 'soon';
 
 export const STRIP_ROOM =
@@ -89,6 +90,8 @@ function Tile({ offset, left, from, seen, row, item, look, src, onError, onPick 
           </span>
         ) : look === 'removed' ? (
           <RemovedTile edge />
+        ) : look === 'covered' && typeof src === 'string' ? (
+          <NsfwCover cover={src} />
         ) : look === 'gone' ? (
           <span className="absolute inset-0 bg-white/10" />
         ) : (
