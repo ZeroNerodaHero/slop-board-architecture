@@ -18,6 +18,7 @@ export interface Unsaved {
   hasLanded?: true;
   page?: true;
   inSettings?: true;
+  asks?: string;
   isRange?: true;
   late?: Late;
   kept?: true;
@@ -167,6 +168,7 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
     ...(named && { named }),
     ...merged,
     ...((next.late ?? now.late) && { late: next.late ?? now.late }),
+    ...((next.asks ?? now.asks) && { asks: next.asks ?? now.asks }),
     ...(!isOne && { owners: ownersTogether(now, next) })
   };
 }
