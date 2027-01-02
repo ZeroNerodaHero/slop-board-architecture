@@ -23,6 +23,8 @@ function playsInline(text: string): boolean {
 
 const CARD = 'group/embed relative mt-1 block w-[360px] max-w-full overflow-hidden rounded-card border border-secondaryStroke bg-backgroundSecondary text-left';
 
+const EDGE = 'px-[min(0.625rem,10px)]';
+
 const CHIP = 'flex w-[clamp(30px,calc(100%-86px),64px)] max-w-max flex-[1_1_0%] items-center gap-1 rounded-control border border-primaryStroke bg-background px-1.5 py-0.5 text-[11px] leading-tight text-textSecondary';
 
 const HIDE_SPOT =
@@ -63,12 +65,12 @@ export function LinkCard({ embed, from, className, onHide }: { embed: Embed; fro
         ) : (
           <span
             data-embed-title=""
-            className={cn('line-clamp-2 px-2.5 pt-2 text-[13px] font-semibold leading-snug text-textPrimary [overflow-wrap:anywhere]', besideHide && 'pr-9 max-md:pr-12')}
+            className={cn('line-clamp-2 pt-2 text-[13px] font-semibold leading-snug text-textPrimary [overflow-wrap:anywhere]', EDGE, besideHide && 'pr-9 max-md:pr-12')}
           >
             {signPieces(title ?? '')}
           </span>
         )}
-        <span className={cn('flex items-center justify-between gap-2 px-2.5 py-2', besideHide && 'max-md:pr-12')}>
+        <span className={cn('flex items-center justify-between gap-[min(0.5rem,8px)] py-2', EDGE, besideHide && 'max-md:pr-12')}>
           <span data-embed-site="" className={CHIP}>
             <RiGlobalLine aria-hidden size={12} className="shrink-0" />
             <span className="truncate">{site || domain}</span>

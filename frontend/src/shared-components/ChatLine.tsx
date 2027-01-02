@@ -39,6 +39,8 @@ const minuteOf = (at: number) => Math.floor(at / 60_000);
 const RUN_MS = 5 * 60_000;
 
 const GUTTER = 'w-8 shrink-0';
+const BUBBLE_GUTTER = 'w-[min(2rem,32px)] shrink-0';
+const BAR_SIZE = 'md:[&_[data-line-action]]:h-[min(1.75rem,28px)] md:[&_[data-line-action]]:w-[min(1.75rem,28px)]';
 
 export interface Place {
   first: boolean;
@@ -128,6 +130,7 @@ function Corner({ mark, actions, open, firstInList, nook }: { mark?: ReactNode; 
           style={at}
           className={cn(
             'absolute z-10 flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary',
+            BAR_SIZE,
             top,
             open ? ACTIONS_SHOWN : ACTIONS_HIDDEN,
             yielding && '!pointer-events-none !opacity-0'
@@ -519,7 +522,7 @@ export function ChatLineShape({
         'relative flex flex-col rounded-bubble border [overflow-wrap:anywhere]',
         !lone && 'bubble:border-0',
         media ? 'w-fit overflow-hidden' : 'px-2.5 py-[3px]',
-        hug ? 'max-w-[calc(85%-20px)] bubble:max-w-[min(calc(85%-20px),calc(100%-7.25rem))]' : 'max-w-[85%] bubble:max-w-[min(85%,calc(100%-6rem))]',
+        hug ? 'max-w-[calc(85%-20px)] bubble:max-w-[min(calc(85%-20px),calc(100%-min(7.25rem,116px)))]' : 'max-w-[85%] bubble:max-w-[min(85%,calc(100%-min(6rem,96px)))]',
         lone ? 'border-primaryStroke' : mine ? OWN_BUBBLE : 'border-primaryStroke bg-backgroundTertiary',
         bubbleCorners(first, last, mine)
       )}
@@ -568,9 +571,9 @@ export function ChatLineShape({
     cn('flex gap-2 leading-tight', bucket && !bare && 'mt-1 first:mt-0', bucket && !bare && !first && 'bubble:mt-0'),
     <>
       {faceShown(shape, faced, first, mine) ? (
-        <span className={cn(GUTTER, 'flex items-start')}>{face}</span>
+        <span className={cn(BUBBLE_GUTTER, 'flex items-start')}>{face}</span>
       ) : (
-        <GutterClock at={at} shown={bucket} className={cn('pt-[5px]', !first && 'bubble:opacity-0 bubble:group-hover/line:opacity-100')} />
+        <GutterClock at={at} shown={bucket} className={cn(BUBBLE_GUTTER, 'pt-[5px]', !first && 'bubble:opacity-0 bubble:group-hover/line:opacity-100')} />
       )}
       <span data-bubble-lane className={cn('flex min-w-0 flex-1 flex-col', mine ? 'items-end' : 'items-start')}>
         {lone && named && <span className="flex max-w-full flex-col px-2.5 pb-0.5">{nameRow}</span>}
