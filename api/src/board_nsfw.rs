@@ -114,23 +114,24 @@ pub(crate) struct OnBoard {
     pub(crate) open: bool,
     w: Option<i32>,
     h: Option<i32>,
+    played: bool,
 }
 
 pub(crate) async fn of_picture(db: &PgPool, picture: Uuid) -> Result<OnBoard, sqlx::Error> {
-    let row: Option<(Option<bool>, Option<i32>, Option<i32>)> = sqlx::query_as(
+    let row: Option<(Option<bool>, Option<i32>, Option<i32>, bool)> = sqlx::query_as(
         "SELECT (SELECT bool_and(b.nsfw)
                  FROM (SELECT i.post_id FROM board_post_images i WHERE i.image_id = c.id
                        UNION ALL
                        SELECT f.post_id FROM board_post_files f WHERE f.poster = c.id) held
                  JOIN board_posts p ON p.id = held.post_id JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id),
-                c.width, c.height
+                c.width, c.height, EXISTS (SELECT 1 FROM board_post_files f WHERE f.poster = c.id)
          FROM chat_images c WHERE c.id = $1",
     )
     .bind(picture)
     .fetch_optional(db)
     .await?;
-    let (open, w, h) = row.unwrap_or_default();
-    Ok(OnBoard { open: open.unwrap_or(false), w, h })
+    let (open, w, h, played) = row.unwrap_or_default();
+    Ok(OnBoard { open: open.unwrap_or(false), w, h, played })
 }
 
 impl OnBoard {
@@ -144,7 +145,7 @@ impl OnBoard {
              <text x=\"{}\" y=\"{}\" dy=\"0.35em\" text-anchor=\"middle\" font-family=\"system-ui, -apple-system, sans-serif\" font-weight=\"600\" font-size=\"{size}\" fill=\"#fff\">{OOPS}</text>\
              </svg>",
             f64::from(w) / 2.0,
-            f64::from(h) / 2.0,
+            f64::from(h) * if self.played { 0.22 } else { 0.5 },
         );
         let mut out = HeaderMap::new();
         out.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"));
@@ -218,13 +219,13 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_placeholder_says_so_in_the_pictures_own_size_and_nobody_keeps_it() {
-        let res = OnBoard { open: false, w: Some(900), h: Some(300) }.placeholder();
+        let res = OnBoard { open: false, w: Some(900), h: Some(300), played: false }.placeholder();
         assert_eq!(res.status(), 200);
         assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-store");
         assert!(res.headers().get(header::ETAG).is_none());
         let body = String::from_utf8(axum::body::to_bytes(res.into_body(), 4096).await.unwrap().to_vec()).unwrap();
         assert!(body.contains("width=\"900\" height=\"300\"") && body.contains(">oops nsfw</text>"), "{body}");
-        let unknown = OnBoard { open: false, w: None, h: Some(0) }.placeholder();
+        let unknown = OnBoard { open: false, w: None, h: Some(0), played: false }.placeholder();
         let body = String::from_utf8(axum::body::to_bytes(unknown.into_body(), 4096).await.unwrap().to_vec()).unwrap();
         assert!(body.contains("width=\"320\" height=\"240\""), "{body}");
     }
