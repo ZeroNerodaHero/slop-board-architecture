@@ -4520,11 +4520,22 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const all = [...before.map((one, i) => ({ ...(sameOpening(one, open) ? earlier[i]! : withGiven(earlier[i]!, live, item)), ...(open.given && sameOpening(one, open) && { given: open.given }), refused: [...refusedOf(one).keys(), ...(!sameOpening(one, open) && isTakenBack(lineOf(open), pressed[i]?.n ?? 0, live, item) ? (['seers'] as const) : [])] })), { ...(ended ?? open), refused: [...refusedOf(asked).keys()] }];
     const { owed, at, owing, askedBy, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item, storedNow);
     const refused = refusedOf(asked);
-    const mayUndo = (one: ChannelDraft, i: number) => !sameOpening(one, open) && isSeersPick(one) && one.roles.length > 0 && (pressed[i]?.n ?? 0) > (storedNow?.seers?.n ?? -1);
-    if ((!broke || broke.field === 'seers') && orders && owed.seers === undefined && askedBy === null && !refused.has('seers') && isSeersPick(open) && seersPicked(open) === 'everyone' && before.some(mayUndo)) {
-      owed.seers = seersAsked(open, live, item);
-      at.seers = before.length;
-      owing.seers.push(before.length);
+    const picks = [...before, open];
+    const ofPick = broke ? before.length : Math.max(picks.findLastIndex((one) => one.picked?.seers === true), 0);
+    const pick = ofPick === before.length ? open : earlier[ofPick] ?? open;
+    const mayUndo = (one: ChannelDraft, i: number) => !sameOpening(one, pick) && isSeersPick(one) && one.roles.length > 0 && (pressed[i]?.n ?? 0) > (storedNow?.seers?.n ?? -1);
+    const nOfPick = pressed[ofPick]?.n ?? turn.pressed.n;
+    const isCut = !broke && [...(savesOn.get(lineOf(open)) ?? [])].some((one) => one.field === 'seers' && one.n === nOfPick);
+    const sight = (before[ofPick] ?? asked).sight;
+    const keptNow = keptIds(live, item);
+    const isOwnHeard = !item.hidden && keptNow.length > 0 && keptNow.every((id) => before.some((one) => one.roles.includes(id)));
+    const isSeenSame = !sight || isOwnHeard || seersWord(sight.kept, sight.hidden) === seersWord(keptNow, item.hidden);
+    if (!broke && isSeersPick(pick) && seersPicked(pick) === 'everyone' && !isSeenSame) owed.seers = undefined;
+    const isPickRefused = refusedOf(before[ofPick] ?? asked).has('seers');
+    if ((!broke || broke.field === 'seers') && orders && (owed.seers === undefined || (isCut && (at.seers ?? before.length) < ofPick)) && askedBy === null && !isPickRefused && isSeersPick(pick) && seersPicked(pick) === 'everyone' && (broke || (pick.opened && isSeenSame)) && (isCut || before.slice(0, ofPick).some(mayUndo))) {
+      owed.seers = seersAsked(pick, live, item);
+      at.seers = ofPick;
+      owing.seers.push(ofPick);
     }
     if (owed.seers === undefined && !isAnswerLost(open) && !refused.has('seers') && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
     const asking = all.find((one) => one.opening === askedBy) ?? open;
@@ -4644,12 +4655,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (leftUnwritten(err) || err instanceof Overtaken) left.push(field);
       if (leftUnwritten(err) && field === 'seers') dropOlderDoubts(from('seers'));
       if (err instanceof Overtaken) return press.overtaken(field);
-      const why = field === 'seers' && isHiddenSince(from('seers'), err) ? pick : err;
+      const why = field === 'seers' && isHiddenSince(from('seers'), err) ? asksPick : err;
       for (const n of owing[field]) if (field !== 'cooldown' || !before[n] || before[n].cooldown === owed.cooldown || !lastSent(before[n], before[n])) noteRefusal(before[n] ?? asked, field, why, [...before, asked]);
       throw why;
     };
     const inOpen = inOpening(open);
-    const pick = new Error(PICK_WHO);
+    const asksPick = new Error(PICK_WHO);
     const out = {
       seers: seers && noteSent({ press: from('seers'), field: 'seers', n: turnOf('seers').pressed.n, late: true, seers }),
       cooldown: cooldown === undefined ? undefined : noteSent({ press: from('cooldown'), field: 'cooldown', n: turnOf('cooldown').pressed.n, cooldown })
@@ -4697,7 +4708,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const end = ends[i];
       if (end?.status !== 'rejected') return;
       press.failed(end.reason, field);
-      if (i === 1 && end.reason !== pick) noteUnanswered(open, end.reason);
+      if (i === 1 && end.reason !== asksPick) noteUnanswered(open, end.reason);
     });
     if (isUnasked) endsGone(press, open, asksNow(open));
     if (leavesOlder || (waiting && keepsOlderWait(waiting, live, item))) keepsOlder(press, open);
