@@ -1,6 +1,6 @@
 import type { Pressed } from '@/infra/in-turn';
-import { accountAtom, onAccountLeft } from '@/infra/atoms/auth-atoms';
-import { leftOf, leftUnwritten, refusedForSure } from '@/infra/api';
+import { accountAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
+import { leftOf, leftUnwritten, nameBeside, refusedForSure } from '@/infra/api';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
 
@@ -15,8 +15,19 @@ interface Out {
   isShown?: () => boolean;
   isHere?: () => boolean;
   lost?: boolean;
+  isName?: boolean;
   isLeft?: boolean;
   repeats?: boolean;
+}
+
+interface Unanswered {
+  value?: string;
+  isShown: () => boolean;
+}
+
+interface Reading {
+  newest: number;
+  name: Promise<string | null>;
 }
 
 interface Saves {
@@ -29,9 +40,12 @@ interface Saves {
   last: Map<number, Out>;
   mayLand: Map<number, Out>;
   unknown: Set<number>;
-  unanswered: Map<number, () => boolean>;
+  unanswered: Map<number, Unanswered>;
+  reading?: Reading;
+  readFor: Set<number>;
 }
 
+type ReadName = () => Promise<string | undefined>;
 type Numbers = { pressed: Pressed; parts?: Record<string, Pressed>; cut?: AbortSignal };
 
 const NOT_OVERTAKEN = new Error('not overtaken');
@@ -46,7 +60,7 @@ const keysOf = (at: string[]) => {
 const isLanded = ({ isShown }: Out): boolean => isShown?.() === true;
 
 function noted(key: string, one: Out): Promise<void> {
-  const of: Saves = saves.get(key) ?? { stored: 0, everStored: new Set(), out: new Set(), last: new Map(), mayLand: new Map(), unknown: new Set(), unanswered: new Map() };
+  const of: Saves = saves.get(key) ?? { stored: 0, everStored: new Set(), out: new Set(), last: new Map(), mayLand: new Map(), unknown: new Set(), unanswered: new Map(), readFor: new Set() };
   saves.set(key, of);
   of.out.add(one);
   if (!one.queued) {
@@ -62,7 +76,7 @@ function noted(key: string, one: Out): Promise<void> {
       of.arriving = { value: one.value, isShown: one.isHere };
     }
     if (end === 'stored' || (end === 'not known' && !one.repeats && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
-    else if (end === 'not known' && one.isShown) of.unanswered.set(one.n, one.isShown);
+    else if ((end === 'not known' || (one.lost && one.isName)) && one.isShown) of.unanswered.set(one.n, { value: one.value, isShown: one.isShown });
     if (((end !== 'not known' && !one.lost) || isLanded(one)) && of.mayLand.get(one.n) === one) of.mayLand.delete(one.n);
     if (of.last.get(one.n) === one) {
       of.last.delete(one.n);
@@ -95,7 +109,7 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
       }
     );
     const n = parts?.[field]?.n ?? pressed.n;
-    const one: Out = { n, ends, value, cut, repeats: value !== undefined && isRepeat(at, field, value, n), isShown: isShown(field) ? undefined : () => isShown(field), isHere: () => isShown(field) };
+    const one: Out = { n, ends, value, cut, isName: field === 'name', repeats: value !== undefined && isRepeat(at, field, value, n), isShown: isShown(field) ? undefined : () => isShown(field), isHere: () => isShown(field) };
     void noted(keyOf(field), one);
   }
 }
@@ -104,27 +118,65 @@ export function ownPress(at: string[], field: string, value: string, { n }: Pres
   return noted(keysOf(at)(field), { n, ends: ended.then(() => 'not stored'), value, queued: true });
 }
 
-function overtakenIn(at: string[], fields: string[], n: number, queued: boolean): (left: boolean, which?: string[]) => Promise<boolean> {
+function readOnce(of: Saves, readName: ReadName): Reading['name'] {
+  const newest = Math.max(...of.unanswered.keys());
+  if (of.reading?.newest !== newest)
+    of.reading = {
+      newest,
+      name: readName().then(
+        (name) => name ?? null,
+        () => null
+      )
+    };
+  return of.reading.name;
+}
+
+function overtakenIn(at: string[], fields: string[], n: number, queued: boolean, readName?: ReadName): (left: boolean, which?: string[], beside?: string) => Promise<boolean> {
   const keyOf = keysOf(at);
-  const newerCovers = async (field: string, left: boolean): Promise<void> => {
+  const same = sameAccount();
+  const newerCovers = async (field: string, left: boolean, others?: Promise<unknown>, beside?: string): Promise<void> => {
     const of = saves.get(keyOf(field));
+    let isAlone = false;
+    let read: string | null | undefined;
     while (of && of.stored <= n) {
       const newer = [...of.out].filter((one) => one.n > n && (queued || !one.queued));
       if (newer.length === 0) {
         if (left && [...of.unknown].some((unknown) => unknown > n)) return;
-        if ([...of.unanswered].some(([unanswered, isShown]) => unanswered > n && isShown())) return;
-        throw NOT_OVERTAKEN;
+        const unanswered = [...of.unanswered].filter(([asked]) => asked > n);
+        if (unanswered.some(([, { isShown }]) => isShown())) return;
+        if (!left || !others || !readName || unanswered.length === 0) throw NOT_OVERTAKEN;
+        const own = [...unanswered, ...of.mayLand].flatMap(([asked, { value }]) => (asked > n ? [value] : []));
+        if (read === null || own.includes(read ?? beside ?? '')) return;
+        if (read !== undefined) {
+          of.reading = undefined;
+          throw NOT_OVERTAKEN;
+        }
+        if (!isAlone) {
+          await others;
+          isAlone = true;
+          continue;
+        }
+        if (!same()) throw NOT_OVERTAKEN;
+        of.readFor.add(n);
+        read = await readOnce(of, readName).finally(() => of.readFor.delete(n));
+        if (!same()) throw NOT_OVERTAKEN;
+        continue;
       }
       await Promise.race(newer.map(({ ends }) => ends));
     }
     if (!of) throw NOT_OVERTAKEN;
   };
-  return (left, which = fields) =>
-    Promise.all(which.map((field) => newerCovers(field, left))).then(
+  return (left, which = fields, beside) => {
+    const others = Promise.all(which.filter((field) => field !== 'name').map((field) => newerCovers(field, left)));
+    const name = which.includes('name') ? newerCovers('name', left, others, beside) : undefined;
+    return Promise.all([others, name]).then(
       () => true,
       () => false
     );
+  };
 }
+
+export const isReadFor = (at: string[], field: string, n: number): boolean => saves.get(keysOf(at)(field))?.readFor.has(n) === true;
 
 export function mayStillLand(at: string[], field: string, over: string, before = Infinity): boolean {
   return [...(saves.get(keysOf(at)(field))?.mayLand.values() ?? [])].some(({ n, value }) => n < before && value !== over);
@@ -176,10 +228,10 @@ export function unlessCut(cut: AbortSignal, orOvertaken: (err: unknown) => Promi
     });
 }
 
-export function unlessOvertaken(at: string[], fields: string[], n: number, queued = true, missing: () => string[] = () => fields): (err: unknown) => Promise<never> {
-  const isOvertaken = overtakenIn(at, fields, n, queued);
+export function unlessOvertaken(at: string[], fields: string[], n: number, queued = true, missing: () => string[] = () => fields, readName?: ReadName): (err: unknown) => Promise<never> {
+  const isOvertaken = overtakenIn(at, fields, n, queued, readName);
   return async (err) => {
     const left = leftUnwritten(err);
-    throw (left || !refusedForSure(err)) && (await isOvertaken(left, left ? leftOf(err) : missing())) ? new Overtaken() : err;
+    throw (left || !refusedForSure(err)) && (await isOvertaken(left, left ? leftOf(err) : missing(), nameBeside(err))) ? new Overtaken() : err;
   };
 }
