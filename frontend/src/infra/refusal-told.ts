@@ -3,6 +3,7 @@ import { atom } from 'jotai';
 import { type GroupMember, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
+import type { Mark } from '@/infra/room-changes';
 import { store } from '@/infra/store';
 import { lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
 
@@ -11,6 +12,8 @@ export interface About {
   member?: GroupMember;
   invite?: { code: string; expires_at: number | null };
   ask?: string;
+  mark?: Mark;
+  isBan?: boolean;
 }
 
 export interface PressError {
@@ -97,6 +100,7 @@ interface Edges {
 }
 
 const NONE: Refusal = { error: null, unsaved: null };
+export const LONGEST_WAIT_MS = 2 ** 31 - 1;
 const ROUNDING = 1;
 const GATHER_MS = 300;
 const ASKS: Record<string, string> = { joined: 'join', left: 'leave' };

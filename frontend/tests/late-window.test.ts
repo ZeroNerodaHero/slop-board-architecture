@@ -1065,7 +1065,7 @@ for (const [first, second, opens, one, two, ofOne, ofTwo] of PAIRS)
 
 const TIMES = { 'setting a timeout': () => pickIn('time bob out', '600'), 'lifting it': () => pressWith('aria-label', "lift bob's timeout") }
 for (const first of ['setting a timeout', 'lifting it'] as const)
-  test(`settings: the error of ${first} stays beside the other one of that member's timeout`, async () => {
+  test(`settings: the error of ${first} has left when the other one of that member's timeout is told`, async () => {
     const other = first === 'lifting it' ? 'setting a timeout' : 'lifting it'
     await withMembers()
     for (const [what, error] of [[first, 'broke'], [other, 'not allowed']] as const) {
@@ -1076,8 +1076,7 @@ for (const first of ['setting a timeout', 'lifting it'] as const)
       await pass(600)
       lost = null
     }
-    const [ofFirst, ofOther] = first === 'lifting it' ? ['lifted', 'set'] : ['set', 'lifted']
-    assert.equal(inManage(), `timeout of bob not ${ofFirst}: broke; timeout of bob not ${ofOther}: not allowed`)
+    assert.equal(inManage(), 'not allowed')
   })
 
 const toTab = async (tab: string) => {
@@ -1290,7 +1289,10 @@ const ABOUT_GONE: [string, () => Promise<unknown>, () => Promise<unknown>, strin
   ['a timeout lifted in its own list', withMembers, async () => (await toTab('timeouts'), await press('timeouts-lift-bob'), await toTab('members')), 'the member leaves', leaves('bob'), leaves('cat')],
   ['a ban by name', withMembers, async () => (await toTab('bans'), type('ban-name', 'cat'), await submit('ban-name'), await toTab('members')), 'the member leaves', leaves('cat'), leaves('bob')],
   ['a deleted role', inRoles, () => deletesRole('red'), 'another owner deletes it', unroled('red'), unroled('blue')],
-  ['a revoked invite', withInvites, () => press('invite-revoke-first'), 'it runs out', () => pass(3_600_000), null]
+  ['a revoked invite', async () => {
+    invitedUntil = Date.now() + 6000
+    await withInvites()
+  }, () => press('invite-revoke-first'), 'it runs out', () => pass(6000), null]
 ]
 const refusesNext = async (work: () => Promise<unknown>, error: string) => {
   lost = [/^(POST|PUT|PATCH|DELETE) /, () => says(403, { error })]
@@ -1319,7 +1321,7 @@ for (const [what, opens, work, how, goes, others] of ABOUT_GONE) {
     await settle()
     await goes()
     await settle()
-    if (waits.length === 0) return assert.equal(what, 'a revoked invite')
+    assert.equal(waits.length, 1)
     await failsWith('broke')
     assert.deepEqual([inManage(), stage.shown], ['', []])
   })
@@ -1334,6 +1336,93 @@ test('settings: two presses without an answer side by side say what was tried, n
   await pass(30_000)
   lost = null
   assert.match(inManage(), /^give role blue to bob: [^;]+; kick cat: [^;]+$/)
+})
+
+test('settings: the row of an invite leaves when it runs out', async () => {
+  invitedUntil = Date.now() + 6000
+  await withInvites()
+  assert.deepEqual([has('invite-revoke-first'), has('invite-revoke-second')], [true, true])
+  await pass(6000)
+  assert.deepEqual([has('invite-revoke-first'), has('invite-revoke-second')], [false, true])
+})
+
+test('settings: a ban without an answer stays told after the member left, until he is banned', async () => {
+  for (const first of ['the answer', 'the leaving']) {
+    await withMembers()
+    slow = /^POST .*\/ban$/
+    await pressWith('aria-label', 'ban cat')
+    if (first === 'the leaving') await leaves('cat')()
+    lost = [/^(POST .*\/ban|GET .*)$/, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]
+    waits.splice(0).forEach(({ go }) => go())
+    await pass(30_000)
+    lost = null
+    slow = null
+    if (first === 'the answer') await leaves('cat')()
+    await settle()
+    assert.equal(inManage(), 'ban cat: no answer', first)
+    heard({ what: 'banned', who: 'cat', members: 2, reason: '' })
+    await settle()
+    assert.equal(inManage(), '', first)
+    leave()
+    room = roomOf('slop')
+  }
+})
+
+const MARKS: [string, object, () => Promise<unknown>, object][] = [
+  ['his role is taken off', {}, () => pressWith('aria-label', 'take red from bob'), { what: 'unheld', who: 'bob', id: 'red' }],
+  ['his timeout is lifted', { what: 'timeout', who: 'bob' }, () => pressWith('aria-label', "lift bob's timeout"), { what: 'timeout', who: 'bob', until: null }],
+  ['he is given the role', {}, () => pickIn('give bob a role', 'blue'), { what: 'held', who: 'bob', role: { id: 'blue', name: 'blue', color: 'blue' } }],
+  ['his ownership is taken', {}, () => pressWith('aria-label', 'remove bob as owner'), { what: 'owner', who: 'bob', owner: false }]
+]
+for (const [how, before, work, news] of MARKS)
+  test(`settings: an error goes when ${how} by somebody else, who stays a member`, async () => {
+    await withMembers()
+    if ('what' in before) heard({ ...before, until: timedUntil })
+    await settle()
+    await refusesNext(kicks('bob'), 'not allowed')
+    await refusesNext(work, 'broke')
+    assert.match(inManage(), /^bob not kicked: not allowed; .+: broke$/)
+    heard(news)
+    await settle()
+    assert.deepEqual([inManage(), stage.shown], ['not allowed', []])
+  })
+
+test('settings: the error of an owner who moves below the loaded part stays until a list shows he is gone', async () => {
+  await withMembers()
+  const all = store.get(roomAtom)!
+  flushSync(() => store.set(roomAtom, { ...all, roster_next: '0.0.amy' }))
+  await refusesNext(kicks('bob'), 'broke')
+  heard({ what: 'owner', who: 'bob', owner: false })
+  await settle()
+  assert.equal(store.get(roomAtom)!.roster!.some(({ name }) => name === 'bob'), false)
+  assert.equal(inManage(), 'broke')
+  flushSync(() => store.set(roomAtom, { ...store.get(roomAtom)!, roster_next: null }))
+  await settle()
+  assert.equal(inManage(), '')
+})
+
+test('settings: the error of an owner in a long list goes at once when he leaves', async () => {
+  await withMembers()
+  flushSync(() => store.set(roomAtom, { ...store.get(roomAtom)!, roster_next: '0.0.amy' }))
+  await refusesNext(kicks('bob'), 'broke')
+  heard({ what: 'left', who: 'bob', members: 2 })
+  await settle()
+  assert.equal(inManage(), '')
+})
+
+test('settings on a phone: the notice of a refused answer closes when its ask goes', async () => {
+  try {
+    await withAsks()
+    onPhoneNow(true)
+    await refusesNext(() => press('request-deny-wren'), 'server is down')
+    assert.deepEqual(stage.shown, ['group-manage-error: not denied: server is down'])
+    asking = ['juno', 'pell']
+    heard({ what: 'join_handled', name: 'wren', approved: true })
+    await pass(2000)
+    assert.deepEqual([has('request-deny-wren'), stage.shown], [false, []])
+  } finally {
+    onPhoneNow(false)
+  }
 })
 
 test('settings: of two errors only the one goes whose member leaves', async () => {
