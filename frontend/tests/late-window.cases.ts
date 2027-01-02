@@ -24265,6 +24265,56 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
     assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
   })
 
+  test(`settings: everyone picked in the form opened again ends when another owner keeps the channel to another role, which lights, and nothing is sent, saved by ${by}`, async () => {
+    withGreen()
+    await openOne()
+    await picksRole()
+    slow = /^PUT /
+    await save()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await elsewhere({ roles: ['red'] })
+    await press('channel-seers-everyone')
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+    await letsGo(BREAKS)
+    await letsGo(BREAKS)
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+    puts.length = 0
+    await save()
+    await answerAll()
+    assert.deepEqual(puts, [])
+  })
+
+  for (const first of ['kept the channel to it', 'stored hers', 'left hers without an answer'])
+    test(`settings: a role that was there beside the role she picked goes dark and the one another owner puts in its place lights, when the page ${first} before, and only her pick is sent, saved by ${by}`, async () => {
+      withGreen()
+      if (first === 'kept the channel to it') await elsewhere({ roles: ['red'] })
+      await openOne()
+      if (first !== 'kept the channel to it') {
+        await picksRole()
+        if (first === 'left hers without an answer') slow = /^PUT /
+        await save()
+        if (has('channel-cancel')) await press('channel-cancel')
+        if (first === 'stored hers') await elsewhere({ roles: ['red'] })
+        await press('channel-open-one')
+        if (first === 'left hers without an answer') {
+          await letsGo(BREAKS)
+          await letsGo(BREAKS)
+          await elsewhere({ roles: ['red'] })
+        }
+      }
+      slow = null
+      assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [true, false, false])
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['green'] })
+      assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, true, true])
+      parts.length = 0
+      await save()
+      await answerAll()
+      assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+    })
+
   const redAndGreen = async () => {
     withGreen()
     await elsewhere({ roles: ['green'] })

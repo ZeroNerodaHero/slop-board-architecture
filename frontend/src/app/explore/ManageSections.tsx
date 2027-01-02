@@ -2425,14 +2425,22 @@ function withHeardAdds(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
   };
 }
 
+function isSwapped({ roles, was }: ChannelDraft, kept: string[], room: GroupRoom): boolean {
+  const isLeft = (id: string) => !kept.includes(id) && room.roles.some((role) => role.id === id);
+  const isPicked = roles.some((id) => !was.roles.includes(id) && !kept.includes(id));
+  return isPicked && was.roles.some(isLeft) && kept.some((id) => !was.roles.includes(id) && !roles.includes(id));
+}
+
 function besideTheirs(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
-  const { roles, was, beside = [] } = draft;
+  const { roles, was } = draft;
   const isBefore = draft.isSent || draft.cleared || draft.onItsWay?.seers || draft.onItsWay?.isPast || draft.instead || draft.lent || draft.touched || draft.stillAdds?.length || draft.tried.seers.length > 0;
   const isShut = draft.emptied || draft.forAll || was.hidden || item.hidden;
   const above = room.roles.filter((role) => !reaches(room, role.perms)).map((role) => role.id);
   const wasOpen = draft.beside !== undefined || was.roles.every((id) => above.includes(id));
-  if (draft.picked?.seers !== true || isBefore || isShut || isResting(draft) || !wasOpen || roles.length === 0) return draft;
+  if (draft.picked?.seers !== true || isBefore || isShut || isResting(draft) || roles.length === 0) return draft;
   const kept = keptIds(room, item);
+  if (!wasOpen && !isSwapped(draft, kept, room)) return draft;
+  const beside = draft.beside ?? (wasOpen ? [] : was.roles);
   if (seersWord(kept) === seersWord(beside)) return draft;
   const own = roles.filter((id) => !was.roles.includes(id));
   const taken = beside.filter((id) => !roles.includes(id));
@@ -3249,7 +3257,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const kept = keptIds(room, item);
     if (!open.onPage || open.lent || saving?.draft.opening === open.opening || seersWord(open.onPage) === seersWord(kept)) return;
     const comes = newlyGiven(open, kept);
-    const gone = (open.givenSince ?? []).filter((id) => !kept.includes(id));
+    const { seers } = carriedFor(lineOf(open), item, room, open.opening).shown;
+    const held = [...kept, ...(seers?.change?.add ?? seers?.roles ?? [])];
+    const gone = withIds(open.givenSince, comes.length > 0 ? open.onPage : []).filter((id) => !held.includes(id));
     const isPick = open.picked?.seers === true;
     if (!isPick && comes.length + gone.length > 0) darkensIf((now) => sameOpening(now, open), false);
     inOpening(open)((now) => {
