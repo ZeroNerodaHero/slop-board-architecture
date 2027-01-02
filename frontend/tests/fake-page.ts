@@ -13,6 +13,7 @@ export interface Ask {
   at: number
   signal: AbortSignal | null
   headers: Headers
+  older?: boolean
 }
 
 const nothing = () => undefined

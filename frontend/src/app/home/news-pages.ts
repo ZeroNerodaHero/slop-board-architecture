@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSiteNews } from '@/app/home/boards-feed'
 import { findNews } from '@/app/home/news-slug'
 import { type GetSiteNewsResponse, getNewsTitles, getOlderNews, NEWS_MOST, type SiteNewsPost, type SiteNewsTitle } from '@/contracts/get-site-news'
+import { Stay } from '@/infra/ask-beside'
 import { answered } from '@/infra/last-copy'
 import { useIsMobile } from '@/infra/mobile'
 import { queryClient } from '@/infra/query-client'
@@ -21,10 +22,9 @@ export interface NewsPages {
 export function withFirst(held: NewsPages | null, first: NewsPages): NewsPages {
   const last = first.posts.at(-1)
   const at = held && last && first.next !== null ? held.posts.findIndex((post) => post.id === last.id) : -1
-  const older = held && at >= 0 ? held.posts.slice(at + 1) : []
-  if (!held || older.length === 0) return first
+  if (!held || at < 0) return first
   const here = new Set(first.posts.map((post) => post.id))
-  return { posts: [...first.posts, ...older.filter((post) => !here.has(post.id))], next: held.next }
+  return { posts: [...first.posts, ...held.posts.slice(at + 1).filter((post) => !here.has(post.id))], next: held.next }
 }
 
 export function withOlder(held: NewsPages, page: GetSiteNewsResponse, before: string): NewsPages {
@@ -59,7 +59,7 @@ export function useNewsPages(named: string) {
   const [gone, setGone] = useState<string | null>(null)
   const latest = useRef(pages)
   const here = useRef(true)
-  const busy = useRef(false)
+  const asked = useRef<Stay | null>(null)
   const { posts, next } = pages
   const missed = missedFor === named
   const ready = !news.loading && !news.failed
@@ -72,18 +72,20 @@ export function useNewsPages(named: string) {
     here.current = true
     return () => {
       here.current = false
+      if (asked.current?.late) asked.current.end()
     }
   }, [])
 
   const more = useCallback(async () => {
     const before = latest.current.next
-    if (before === null || busy.current) return
+    if (before === null || asked.current) return
     const name = seeking ? named : undefined
-    busy.current = true
+    const stay = new Stay(() => here.current)
+    asked.current = stay
     setAsking(true)
     setMissedFor(null)
     try {
-      const page = await getOlderNews(before, name)
+      const page = await getOlderNews(before, name, { beside: stay })
       const pages = withOlder(latest.current, page, before)
       queryClient.setQueryData(PAGES_KEY, pages)
       if (!here.current) return
@@ -93,7 +95,7 @@ export function useNewsPages(named: string) {
     } catch {
       if (here.current) setMissedFor(named)
     } finally {
-      busy.current = false
+      asked.current = null
       if (here.current) setAsking(false)
     }
   }, [named, seeking])

@@ -40,6 +40,32 @@ const watchBox = () => {
   requestAnimationFrame(look);
 };
 
+const ownClock = () => {
+  const [set, clear] = [window.setTimeout.bind(window), window.clearTimeout.bind(window)];
+  const waits = new Map();
+  let now = 0;
+  let last = 1_000_000_000;
+  window.setTimeout = (run, ms = 0, ...rest) => {
+    if (!(ms >= 15_000)) return set(run, ms, ...rest);
+    last += 1;
+    waits.set(last, { at: now + ms, run: () => run(...rest) });
+    return last;
+  };
+  window.clearTimeout = (id) => void (waits.delete(id) || clear(id));
+  window.__pass = async (ms) => {
+    const end = now + ms;
+    for (;;) {
+      const [next] = [...waits].filter(([, wait]) => wait.at <= end).sort(([, a], [, b]) => a.at - b.at);
+      if (!next) break;
+      waits.delete(next[0]);
+      now = next[1].at;
+      next[1].run();
+      await new Promise((done) => set(done, 50));
+    }
+    now = end;
+  };
+};
+
 function answer(posts, search) {
   const row = ({ id, slug, title, publishedAt }) => ({ id, slug, title, publishedAt });
   if (search.has('titles')) return { titles: posts.map(row) };
@@ -54,6 +80,7 @@ async function open(browser, look, path, news) {
   const context = await browser.newContext({ ...look, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => delete window.SharedWorker);
   await context.addInitScript(watchBox);
+  if (news.silent) await context.addInitScript(ownClock);
   await context.routeWebSocket(/.*/, (ws) => ws.send(JSON.stringify({ type: 'ready' })));
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -67,6 +94,8 @@ async function open(browser, look, path, news) {
       asked.push(p.slice(9) + url.search);
       const older = url.searchParams.has('before');
       if (older) await news.wait;
+      if (older && news.silent) return undefined;
+      if (older && news.none) return json({ posts: [], next: null });
       if (older && news.broken) return json({ error: 'no' }, 403);
       return json(answer(news.posts, url.searchParams));
     }
@@ -213,6 +242,40 @@ async function missing(browser, at, look, phone) {
   await page.context().close();
 }
 
+async function nothing(browser, at, look) {
+  const page = await open(browser, look, '/news', { posts: make(12), none: true });
+  await shown(page);
+  await toEnd(page);
+  const now = await settled(page, (now) => now.n === 8 && !now.more);
+  await page.waitForTimeout(600);
+  const asked = page.asked.filter((one) => one.includes('before')).length;
+  check(`${at}: an older page with no news is asked for once and the end row goes`, now.ok && asked === 1 && page.faults.length === 0, `asked ${asked} ${JSON.stringify(now)} ${page.faults.join()}`);
+  await page.context().close();
+}
+
+async function silent(browser, at, look, phone) {
+  for (const [what, path] of [['an older page', '/news'], ['a news named by a link', '/news#news-40']]) {
+    const news = { posts: make(60), silent: true };
+    const page = await open(browser, look, path, news);
+    await (path === '/news' ? shown(page).then(() => toEnd(page)) : page.waitForSelector('#news-loading'));
+    const older = () => page.asked.filter((one) => one.includes('before')).length;
+    for (const stop = Date.now() + 5_000; Date.now() < stop && older() === 0; await page.waitForTimeout(50));
+    const retry = page.locator('#news-more-retry');
+    await page.evaluate(() => window.__pass(45_000));
+    await page.waitForTimeout(200);
+    check(`${at}: ${what} that is slow is waited for`, older() === 2 && (await retry.count()) === 0, page.asked.join(' '));
+    await page.evaluate(() => window.__pass(35_000));
+    const told = await retry.waitFor({ timeout: 3_000 }).then(() => true, () => false);
+    const now = await state(page);
+    check(`${at}: ${what} that never answers says so beside the newest`, told && now.n === 8 && older() === 2 && page.faults.length === 0, `${JSON.stringify(now)} ${page.asked.join(' ')} ${page.faults.join()}`);
+    news.silent = false;
+    if (told) await (phone ? retry.tap() : retry.click());
+    const after = await settled(page, (now) => (path === '/news' ? now.n >= 16 : now.first === 'id-40'));
+    check(`${at}: try again brings ${what}`, after.ok, JSON.stringify(after));
+    await page.context().close();
+  }
+}
+
 async function closing(browser, at, look, phone) {
   const outside = (page) => page.mouse.click(8, look.viewport.height - 8);
   const ways = phone
@@ -352,7 +415,7 @@ async function steps(browser, at, look, phone) {
   await page.context().close();
 }
 
-const PARTS = { loading, seeking, missing, closing, inside, steps };
+const PARTS = { loading, seeking, missing, nothing, silent, closing, inside, steps };
 
 async function run(engine, type) {
   const browser = await type.launch();

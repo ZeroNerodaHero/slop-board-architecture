@@ -21,6 +21,17 @@ test('older news go below the ones on screen, each once', () => {
   assert.equal(withOlder(more, { posts: posts(16, 18) }, 'b').next, null)
 })
 
+test('an older page with nothing in it ends the list', () => {
+  const first = { posts: posts(0, 8), next: 'a' }
+  const held = withOlder(first, { posts: [], next: null }, 'a')
+  assert.equal(held.next, null)
+  const shown = withFirst(held, first)
+  assert.equal(shown.next, null, 'the first page does not bring back the ask for older ones')
+  assert.deepEqual(ids(shown.posts), ids(posts(0, 8)))
+  assert.equal(withFirst(held, { posts: posts(-1, 7), next: 'b' }).next, null)
+  assert.equal(withFirst(held, { posts: posts(-20, -12), next: 'y' }).next, 'y', 'a gap between the two starts over')
+})
+
 test('a new first page keeps the older news that follow it', () => {
   const held = { posts: posts(0, 24), next: 'c' }
   const fresh = withFirst(held, { posts: [post(-1), ...posts(0, 7)], next: 'x' })

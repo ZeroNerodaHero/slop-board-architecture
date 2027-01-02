@@ -29,7 +29,7 @@ let failure: (() => Response) | null = null
 let edition = 1
 const post = (slug: string) => ({ id: slug, slug, title: slug, body: `${slug} ${edition}`, href: null, publishedAt: '2026-01-01T00:00:00Z' })
 stage.holds = /^\/api\/news/
-stage.answer = (path) => {
+const plain: typeof stage.answer = (path) => {
   if (!path.startsWith('/api/news')) return says(200, {})
   if (failure) return failure
   return says(200, { posts: [post('one')] })
@@ -55,6 +55,7 @@ link(true)
 beforeEach(() => {
   failure = null
   edition = 1
+  stage.answer = plain
   stage.line = null
   stage.hangs = false
   stage.reports.length = 0
@@ -203,6 +204,74 @@ test('a link to a news nobody wrote asks for the list once and shows it', async 
     stage.asks.length = 0
   }
 })
+
+const older = () => stage.asks.filter((ask) => ask.older)
+const silentOlder = () => {
+  stage.answer = (path, search) => {
+    if (!path.startsWith('/api/news')) return says(200, {})
+    stage.asks.at(-1)!.older = search.has('before')
+    stage.hangs = silent && search.has('before')
+    if (search.has('titles')) return says(200, { titles: [] })
+    return search.has('before') ? says(200, { posts: [post('old')], next: null, at: 'old' }) : says(200, { posts: [post('one')], next: 'a' })
+  }
+}
+let silent = true
+
+test('an older news named by a link that gets no answer says so beside the newest, and the button asks again', async () => {
+  silent = true
+  silentOlder()
+  await open('/news#old')
+  await pass(19_000)
+  assert.equal(older().length, 1)
+  await pass(26_000)
+  assert.equal(older().length, 2, 'a second ask goes out beside the silent one')
+  assert.deepEqual(stage.shown, ['loading'])
+  await pass(10_000)
+  assert.deepEqual(stage.shown.toSorted(), ['row one 1', 'try again'])
+  assert.ok(older().every((ask) => ask.signal?.aborted))
+  assert.deepEqual(stage.reports, [])
+  await pass(120_000)
+  assert.equal(older().length, 2, 'it is not asked again by itself')
+  silent = false
+  stage.press()
+  await pass(150)
+  assert.deepEqual(stage.shown.toSorted(), ['row old 1', 'row one 1'])
+})
+
+test('closing the window ends a silent ask for older news', async () => {
+  silent = true
+  silentOlder()
+  for (const [ms, asked] of [[5_000, 1], [25_000, 2]] as const) {
+    await open('/news#old')
+    await pass(ms)
+    assert.equal(older().length, asked)
+    leave()
+    await pass(60_000)
+    assert.equal(older().length, asked)
+    assert.ok(older().every((ask) => ask.signal?.aborted))
+    queryClient.clear()
+    stage.asks.length = 0
+  }
+})
+
+for (const next of [null, 'bob'])
+  test(`a silent ask for older news still ends when ${next ? 'accounts are switched' : 'someone signs out'}`, async () => {
+    silent = true
+    silentOlder()
+    await open('/news#old')
+    await pass(25_000)
+    store.set(meAtom, next)
+    await pass(150)
+    const before = older()
+    assert.ok(before.slice(0, 2).every((ask) => ask.signal?.aborted), 'the asks of the former account are ended')
+    await pass(55_000)
+    assert.deepEqual(stage.shown.toSorted(), ['row one 1', 'try again'])
+    assert.ok(older().every((ask) => ask.signal?.aborted))
+    silent = false
+    stage.press()
+    await pass(150)
+    assert.deepEqual(stage.shown.toSorted(), ['row old 1', 'row one 1'])
+  })
 
 test('the waits grow to 30 seconds and differ from tab to tab', async () => {
   const chance = mock.method(Math, 'random', () => 0)
