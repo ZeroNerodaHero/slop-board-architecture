@@ -76,9 +76,9 @@ function site() {
 const POPUP = '#profile-popup';
 const BUTTON = '#profile-popup-follow';
 
-async function open(browser, engine, { phone = false, path }) {
+async function open(browser, engine, { phone = false, wide = 1280, path }) {
   const { defaultBrowserType, ...device } = playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'];
-  const context = await browser.newContext({ ...(phone ? { ...device, viewport: { width: 390, height: 844 } } : { viewport: { width: 1280, height: 800 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ ...(phone ? { ...device, viewport: { width: 390, height: 844 } } : { viewport: { width: wide, height: 800 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -253,6 +253,48 @@ for (const [name, { path, opener, controls, before }] of Object.entries(OPENERS)
         same([await it.now(), it.asks], [{ ...start, popup: true }, []], 'after the double click');
       }
     };
+
+const BESIDE = {
+  'a member of a group at 1280': { wide: 1280, opener: '#group-roster a[href="/profile/bob"]' },
+  'a name in a chat at 1920': { wide: 1920, opener: LINE }
+};
+for (const [name, { wide, opener }] of Object.entries(BESIDE)) {
+  const onDark = async (it) => {
+    await ready(it, opener, BUTTON);
+    const spot = await it.rest(opener);
+    await it.press(spot);
+    await it.page.locator(BUTTON).waitFor();
+    const dark = await it.page.evaluate(([popup, [x, y]]) => document.elementFromPoint(x, y) === document.querySelector(popup), [POPUP, spot]);
+    same(dark, true, 'the name stands on the dark area');
+    return spot;
+  };
+  CASES[`${name}, beside the window: a double click leaves it open, a press on the dark area ${LATER_MS} ms later closes it`] = {
+    wide,
+    path: '/groups/club',
+    run: async (it) => {
+      const spot = await onDark(it);
+      const start = await it.now();
+      await it.since(GAP_MS);
+      await it.press(spot, 2);
+      await it.quick();
+      await wait(600);
+      same([await it.now(), it.asks], [start, []], 'after the double click');
+      await it.since(LATER_MS);
+      await it.press(spot);
+      await it.page.locator(POPUP).waitFor({ state: 'detached' });
+    }
+  };
+  CASES[`${name}, beside the window: a quick press on the dark area in another place closes it`] = {
+    wide,
+    path: '/groups/club',
+    run: async (it) => {
+      const [x, y] = await onDark(it);
+      await it.press([x, y + 100]);
+      await it.quick();
+      await it.page.locator(POPUP).waitFor({ state: 'detached' });
+    }
+  };
+}
 
 CASES['a quick press in another place of the window is heard'] = {
   path: '/groups/club',
