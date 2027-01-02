@@ -18160,11 +18160,11 @@ for (const [what, first, path, look, [stored, sent, theirs], other, , put] of ON
     assert.match(JSON.stringify([stage.shown, inWindow()]), /changed somewhere else/)
   })
 
-  test(`settings: a form opened while a ${what} is on its way closes once that is stored, when nobody touched it`, async () => {
+  test(`settings: a form opened while a ${what} is on its way ${what === 'name' ? 'stays open with it' : 'closes'} once that is stored, when nobody touched it`, async () => {
     await sendsOnItsWay(first, look, sent)
     slow = null
     await goAll(waits.splice(0))
-    assert.deepEqual([puts, has('channel-name'), stage.shown], [[put], false, []])
+    assert.deepEqual([puts, has('channel-name') && look(), inWindow(), stage.shown], [[put], what === 'name' && 'news', '', []])
   })
 }
 
@@ -30130,6 +30130,72 @@ for (const end of ['stored', 'changed somewhere else'])
     else f4Answers(NOT_SURE, saveLeft)
     await f4End()
     assert.deepEqual([rolePuts(), parts.at(-1) ?? null, f4Lit(), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles []'], null, end !== 'stored' && [false, true, true], end === 'stored' ? '' : 'channel visibility not saved: changed somewhere else', []])
+  })
+const f4Doubt = 'channel visibility not saved: no answer here'
+const f4Again = async () => {
+  slow = null
+  puts.length = 0
+  await submit('channel-name')
+  await pass(600)
+}
+test('settings: the line gives the reason of everyone, the save she pressed last, when nobody changed who sees the channel', async () => {
+  await f4Start(null)
+  f4Answers(NOT_SURE, OTHER_WHY)
+  await f4End()
+  assert.deepEqual([f4Lit(), inWindow(), stage.shown], [[true, false, false], 'channel visibility not saved: try again soon', []])
+})
+test('settings: everyone saved after a role that got no answer is sent as everyone and leaves no line when it is stored', async () => {
+  await f4Start(null)
+  f4Answers(NOT_SURE)
+  await f4End()
+  assert.deepEqual([rolePuts(), parts.at(-1) ?? null, has('channel-name'), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles []'], null, false, '', []])
+})
+test('settings: everyone that got no answer either is sent again as everyone by the next save', async () => {
+  await f4Start(null)
+  f4Answers(NOT_SURE, NOT_SURE)
+  await f4End()
+  assert.deepEqual([f4Lit(), inWindow()], [[true, false, false], f4Doubt])
+  parts.length = 0
+  await f4Again()
+  assert.deepEqual([puts, parts, has('channel-name'), inWindow(), stage.shown], [['one/roles []'], [undefined], false, '', []])
+})
+test('settings: the form opened a third time shows everyone while that save waits and nobody changed who sees the channel', async () => {
+  await f4Start(null)
+  await fuAgain()
+  assert.deepEqual(f4Lit(), [true, false, false])
+})
+for (const [what, pick, shows] of [['role', 'channel-role-red', 'role-red'], ['cooldown', 'channel-cooldown-30', 'cooldown-30']] as const)
+  test(`settings: a ${what} from before cancel leaves the form opened again open when it is stored after a real key press with nothing to save`, async () => {
+    storing = true
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave(pick)
+    await fuAgain()
+    assert.equal(keys.save!.dirty, false)
+    flushSync(() => keys.save!.idle!())
+    await settle()
+    await answerAll()
+    await pass(600)
+    assert.deepEqual([has('channel-name') && lit(shows), inWindow(), stage.shown], [[true], '', []])
+  })
+for (const end of ['stored', 'changed somewhere else'])
+  test(`settings: everyone over a role of another owner its page never heard goes by the answer of the server: ${end}`, async () => {
+    await f4Start(null)
+    if (end === 'stored') f4Answers(NOT_SURE)
+    else f4Answers(NOT_SURE, () => {
+      byOther({ roles: ['blue'] })
+      return saveLeft()
+    })
+    await f4End()
+    assert.deepEqual([rolePuts(), f4Lit(), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles []'], end !== 'stored' && [false, false, true], end === 'stored' ? '' : 'channel visibility not saved: changed somewhere else', []])
+  })
+for (const end of ['stored', 'not stored'])
+  test(`settings: everyone whose connection breaks after the role from before cancel got no answer is sent again, and the line has its own reason or is gone: ${end}`, async () => {
+    await f4Start(null)
+    f4Answers(NOT_SURE, noLink, ...(end === 'stored' ? [] : [OTHER_WHY]))
+    await f4End()
+    await pass(1000)
+    assert.deepEqual([rolePuts().slice(0, 3), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles []', 'one/roles []'], end === 'stored' ? '' : 'channel visibility not saved: try again soon', []])
   })
 test('settings: a cooldown from before cancel that got no answer goes out with the name saved after it', async () => {
   await openOne()
