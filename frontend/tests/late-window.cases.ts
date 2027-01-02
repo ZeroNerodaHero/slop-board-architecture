@@ -2538,17 +2538,18 @@ for (const [part, press1, arrived, sent, back, again, theirs] of TAKEN_BACK) {
     assert.deepEqual([puts, has('channel-name')], [[sent, sent, 'one "solo"'], false])
   })
 
-  test(`${part}: a choice taken back after a clear refusal is not sent`, async () => {
+  test(`${part}: a choice taken back after a clear refusal is not sent, and the line stays at the top`, async () => {
     byOther({ roles: ['red'], cooldown: 60 })
     await openOne()
     await press(`channel-${press1}`)
     refused = new RegExp(`/${part}$`)
+    refusal = { error: 'not allowed' }
     await submit('channel-name')
     refused = null
     await press(`channel-${back}`)
     assert.equal(keys.save!.dirty, false)
     await submit('channel-name')
-    assert.deepEqual([puts, has('channel-name')], [[sent], false])
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [[sent], false, `#one ${part === 'roles' ? 'visibility' : 'cooldown'} not saved: not allowed`])
   })
 
   test(`${part}: a choice taken back is sent until it is answered, and once`, async () => {
@@ -7565,6 +7566,28 @@ for (const by of ['the keys', 'the button']) {
     return [stage.shown, whats]
   }
 
+  if (by === 'the button')
+    test('settings on a phone: the notice of a lost list of roles picked after everyone comes again when the button of the form opened again sends nothing', async () => {
+      try {
+        await wholeListLost()
+        onPhoneNow(true)
+        await pass(300)
+        const NOTICE = ['group-manage-error: not saved: could not reach the server']
+        assert.deepEqual(stage.shown, NOTICE)
+        closeNotice()
+        await pass(300)
+        assert.deepEqual(stage.shown, [])
+        await press('channel-cancel')
+        await press('channel-open-one')
+        puts.length = 0
+        await submit('channel-name')
+        await pass(1000)
+        assert.deepEqual([puts, has('channel-name'), stage.shown], [[], false, NOTICE])
+      } finally {
+        onPhoneNow(false)
+      }
+    })
+
   for (const ends of ['is told when settings are closed', 'is not told once that list arrived'])
     test(`the line of a lost list of roles picked after everyone stays over a save of nothing in the form opened again after cancel, and ${ends}, saved by ${by}`, async () => {
       await wholeListLost()
@@ -12483,6 +12506,19 @@ for (const [part, what, picks] of WITHOUT_POWER) {
     await nameAndSave('news')
     await pass(500)
     assert.deepEqual([puts, inWindow(), has('channel-name')], [['one "news"'], `${what} not saved: not allowed`, true])
+  })
+
+  test(`settings: ${part} told as not allowed once the power to set it was gone stays told at the top when the button of the same form is pressed again and sends nothing`, async () => {
+    await openOne()
+    await picks()
+    await mayOrder(false)
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual([inWindow(), has('channel-name')], [`${what} not saved: not allowed`, true])
+    puts.length = 0
+    await submit('channel-name')
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, `#one ${what.replace('channel ', '')} not saved: not allowed`, []])
   })
 
   test(`settings: ${part} picked before the power to set it was gone is told beside a refused name with a reason each, and not sent once the power is back`, async () => {
@@ -19467,6 +19503,62 @@ for (const touched of [false, true])
     await pass(1000)
     assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, `#one ${LINE}`, []])
   })
+test('settings: the line of a red that got no answer goes when the page reads red on the channel, also with no form open', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  lost = noAnswer(ROLES_PUT)
+  await answerAll()
+  await pass(12_000)
+  lost = null
+  assert.deepEqual([has('channel-name'), inWindow()], [false, '#one visibility not saved: no answer here'])
+  await elsewhere({ roles: ['red'] })
+  assert.equal(inWindow(), '')
+  await press('channel-open-one')
+  assert.deepEqual([lit('seers-everyone', 'role-red'), inWindow()], [[false, true], ''])
+  puts.length = 0
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, '', []])
+})
+test('settings: a role ticked on and off in a hidden channel with nothing lit leaves the line told before the form was opened again, and the button closes the form', async () => {
+  byOther({ roles: [], hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  lost = [ROLES_PUT, saveLeft]
+  await answerAll()
+  lost = null
+  const LINE = '#one visibility not saved: changed somewhere else'
+  assert.equal(inWindow(), LINE)
+  await press('channel-open-one')
+  puts.length = 0
+  for (const id of ['channel-role-red', 'channel-role-red']) await press(id)
+  assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, false])
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, LINE, []])
+})
+test('settings: a line told after the channels tab was left and opened again stays at the top when the button of the form sends nothing', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await LEFT_BETWEEN[0]![1]()
+  lost = [ROLES_PUT, saveLeft]
+  await answerAll()
+  lost = null
+  const LINE = '#one visibility not saved: changed somewhere else'
+  assert.equal(inWindow(), LINE)
+  await press('channel-open-one')
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+  puts.length = 0
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], false, LINE, []])
+})
 type LeftWaiting = { start?: ByOther; mine?: string[]; news?: ByOther; meanwhile?: () => unknown; stored: ByOther; gap?: () => unknown }
 const litAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
 const pressing = (...ids: string[]) => async () => {
