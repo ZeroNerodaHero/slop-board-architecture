@@ -40,13 +40,14 @@ function garden() {
   return at;
 }
 
-async function open(browser, width) {
+async function open(browser, width, shape) {
   const at = garden();
   const context = await browser.newContext({ viewport: { width, height: HIGH }, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  await context.addInitScript(() => {
+  await context.addInitScript((shape) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
-  });
+    if (shape) localStorage.setItem('settings.shape', JSON.stringify(shape));
+  }, shape);
   await context.routeWebSocket(/.*/, (socket) => {
     at.sockets.add(socket);
     socket.onMessage((raw) => {
@@ -171,6 +172,49 @@ CASES['channels, #music open with a line'] = async (it, width) => {
   await holds(it, 'channels, #music open with a line', width);
 };
 
+const list = (page) =>
+  page.evaluate(async () => {
+    for (let i = 0; i < 3; i++) await new Promise((next) => requestAnimationFrame(next));
+    const tabs = document.querySelector('#manage-tabs');
+    const pane = tabs.parentElement;
+    const parts = [...pane.querySelectorAll('*')].map((el) => [el, el.getBoundingClientRect()]);
+    return {
+      bar: pane.scrollHeight > pane.clientHeight,
+      wide: pane.offsetWidth - pane.clientWidth,
+      aside: pane.scrollLeft,
+      cut: Math.max(0, ...[...pane.querySelectorAll('button')].map((el) => el.getBoundingClientRect().right - pane.getBoundingClientRect().left - pane.clientWidth)),
+      parts: parts.map(([el, box], i) => [`${el.id || el.tagName.toLowerCase()} ${i}`, box.left, box.right])
+    };
+  });
+for (const shape of ['bubble', 'soft', 'block']) {
+  CASES[`the list of tabs, ${shape}`] = async ({ page, engine }, width) => {
+    const high = await list(page);
+    expect(!high.bar, `the list has a bar at ${HIGH} high`);
+    const faults = [];
+    const compare = (now, what) => {
+      const [by, which] = moved(high, now);
+      if (PRINT) console.log(`| ${engine} | the list of tabs, ${shape} | ${width} | ${what} | bar ${now.bar ? 'yes' : 'no'}, ${now.wide} px | ${by} px |`);
+      if (by > STILL_PX) faults.push(`${what}: ${which}`);
+      if (now.cut > 0) faults.push(`${what}: the bar covers ${now.cut} px of a tab`);
+      if (now.aside !== 0) faults.push(`${what}: the list went ${now.aside} px aside`);
+    };
+    for (const height of LOW) {
+      await page.setViewportSize({ width, height });
+      const low = await list(page);
+      if (height === LOW.at(-1)) expect(low.bar, `the list has no bar at ${height} high`);
+      compare(low, `${height} high`);
+    }
+    await page.locator('#manage-tab-about').focus();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Tab');
+    await page.locator('#room-delete-ask').focus();
+    compare(await list(page), 'the last button has the focus');
+    await page.setViewportSize({ width, height: HIGH });
+    compare(await list(page), `back to ${HIGH} high`);
+    expect(faults.length === 0, faults.join('; '));
+  };
+}
+
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
@@ -186,7 +230,7 @@ CASES['channels, #music open with a line'] = async (it, width) => {
             const [name, width, run] = job;
             let it;
             try {
-              it = { ...(await open(browser, width)), engine };
+              it = { ...(await open(browser, width, /^the list of tabs, (.*)/.exec(name)?.[1])), engine };
               await run(it, width);
               console.log(`PASS  ${engine}-${width}: ${name}`);
             } catch (e) {
