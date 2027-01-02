@@ -6067,9 +6067,9 @@ for (const by of ['the keys', 'the button']) {
     withThree({ roles: ['red', 'blue'] })
     await openOne()
     for (const id of pressed) await press(`channel-role-${id}`)
-    await elsewhere({ roles: [], hidden: true })
     slow = /^PUT /
     await save()
+    await elsewhere({ roles: [], hidden: true })
     for (const id of pressed) await press(`channel-role-${id}`)
     await save()
     breaksOnce()
