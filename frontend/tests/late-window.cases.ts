@@ -8311,6 +8311,42 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([added(), rolesKept(), inWindow()], [[[['blue'], []], [['blue', 'green'], []]], ['blue', 'green'], here(REFUSED)])
   })
 
+  const PICKS = 'channel visibility not saved: pick everyone or a role'
+  const darkAll = () => lit('seers-everyone', 'role-red', 'role-blue', 'role-green')
+  for (const isSaved of [true, false])
+    test(`nothing is lit when a role is refused for sure after the stored role beside it was taken off in the later form${isSaved ? ' and saved' : ', not saved yet'}, and her save asks who sees the channel and sends nothing, saved by ${by}`, async () => {
+      await hangs(['red'], { roles: ['green'] })
+      await press('channel-role-green')
+      if (isSaved) await save()
+      await refuses()
+      assert.ok(inWindow().startsWith(REFUSED))
+      assert.deepEqual(darkAll(), [false, false, false, false])
+      puts.length = 0
+      await stores()
+      if (!isSaved) await save()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), rolesKept(), darkAll(), inWindow()], [[], ['green'], [false, false, false, false], isSaved ? 'channel visibility not saved: not allowed, pick everyone or a role' : PICKS])
+      await press('channel-role-blue')
+      await save()
+      await pass(1000)
+      assert.deepEqual([added(), rolesKept()], [[[['blue'], ['green']]], ['blue']])
+    })
+
+  for (const where of ['closed', 'on another part'])
+    test(`a channel kept to a role is not opened when a role is refused for sure after the stored role beside it was taken off and saved in the later form, while settings are ${where}, saved by ${by}`, async () => {
+      await hangs(['red'], { roles: ['green'] })
+      await press('channel-role-green')
+      await save()
+      if (where === 'closed') await shut()
+      else await press('manage-tab-roles')
+      await pass(300)
+      await refuses()
+      puts.length = 0
+      await stores()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), rolesKept()], [[], ['green']])
+    })
+
   for (const [how, ids] of [['off and on', ['red', 'red', 'blue']], ['off and on again with another role in between', ['red', 'blue', 'red']]] as const)
     test(`a role refused for sure that was pressed ${how} in the later form is no pick, goes dark and leaves the save that waits, saved by ${by}`, async () => {
       await hangs(['red'])

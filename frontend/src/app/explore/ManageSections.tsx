@@ -2267,7 +2267,8 @@ function withoutRefused(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
     tried: { ...draft.tried, seers: draft.tried.seers.filter((word) => !idsIn(word).some((id) => gone.includes(id))) },
     ...(draft.onItsWay && { onItsWay: { ...draft.onItsWay, seers: isMoreOut && draft.onItsWay.seers ? { ...draft.onItsWay.seers, roles: onWay } : undefined } })
   };
-  return !isMoreOut && seersWord(roles) === seersWord(kept) ? withoutSeers(next, room, item) : next;
+  if (!isMoreOut && seersWord(roles) === seersWord(kept)) return withoutSeers(next, room, item);
+  return kept.length > 0 ? withNoneLit(next, kept, item) : next;
 }
 
 function withoutSeers(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
