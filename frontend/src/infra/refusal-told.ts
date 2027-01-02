@@ -330,12 +330,15 @@ export function hushed(now: Told, open: OpenForm | null, own = open?.key): Told 
   return { ...withParts({ ...next, ...(deletes && { deletes }) }, still), ...up, where: { error: next.where.error, unsaved: now.where.unsaved }, quiet: true };
 }
 
-const stillOut = (one: Unsaved): Unsaved | null => (one.late?.isOut() ? { ...one.late.unsaved, ...(one.of && { of: one.of }), late: one.late, kept: true } : null);
+function staysInForm(one: Unsaved): Unsaved | null {
+  const stays = [one.asks, ...(one.late?.isOut() ? one.late.unsaved.whats : [])];
+  return one.whats.filter((what) => !stays.includes(what)).reduce<Unsaved | null>((left, what) => left && withoutPart(left, what), one.asks ? one : { ...one, kept: true });
+}
 
 export function pressedBeside(now: Told, open: OpenForm | null, own?: string): Told {
   const at = closedInPlace(now, open);
   const { form, ...rest } = at;
-  const inForm = form && stillOut(form.unsaved);
+  const inForm = form && staysInForm(form.unsaved);
   const { errorInForm: _, ...next } = hushed(rest, null, own);
   const { errorInForm } = pressedAgain(at, open, own);
   return { ...next, ...(errorInForm && { errorInForm }), ...(form && inForm && { form: { ...form, unsaved: inForm, quiet: true } }) };

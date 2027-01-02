@@ -11983,7 +11983,7 @@ for (const [over, starts] of QUESTIONS) {
 
   for (const how of ['in turn', 'at once'])
     for (const ends of ['stored', 'refused'])
-      test(`settings closed while a name saved beside the question about ${over} is out ${over === 'a role in doubt on a hidden channel' ? 'tell that the role may still arrive, and ' : ''}do not repeat the question, the name ${ends} ${how}`, async () => {
+      test(`settings closed while a name saved beside the question about ${over} is out ${over === 'a hidden channel' ? '' : 'tell that the role may still arrive, and '}do not repeat the question, the name ${ends} ${how}`, async () => {
         await starts()
         slow = /^PUT /
         await nameAndSave('solo')
@@ -11993,7 +11993,7 @@ for (const [over, starts] of QUESTIONS) {
         await answerAll()
         lost = null
         await pass(1000)
-        if (over === 'a role in doubt on a hidden channel') {
+        if (over !== 'a hidden channel') {
           assert.deepEqual([rolePuts(), stage.shown, notice.lead ?? whats.at(-1)], [[], [`group-action-error: not saved: ${ends === 'stored' ? 'could not reach the server' : 'could not reach the server, name taken'}`], ends === 'stored' ? '#solo visibility' : '#one visibility and name'])
           return
         }
@@ -30311,7 +30311,7 @@ for (const how of ['in turn', 'at once'])
       })
   }
 for (const how of ['in turn', 'at once'])
-  test(`a question she read stays untold on another tab of settings, ${how}`, async () => {
+  test(`a question she read is told as a role that may still arrive on another tab of settings, once, ${how}`, async () => {
     await askedOverEveryone()
     slow = /^PUT /
     await nameAndSave('solo')
@@ -30319,7 +30319,11 @@ for (const how of ['in turn', 'at once'])
     if (how === 'at once') breaksOnce()
     await answerAll()
     await pass(400)
-    assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', []])
+    assert.deepEqual([rolePuts(), inWindow(), stage.shown, whats.at(-1)], [[], '', ['group-action-error: not saved: could not reach the server'], '#solo visibility'])
+    stage.shown.length = 0
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
   })
 
 for (const [over, asks, answers] of [
@@ -31043,6 +31047,19 @@ const QUESTION_OVER: [string, 'hidden' | 'open', () => Promise<unknown>, string?
   ['another owner hides the open channel', 'open', () => elsewhere({ roles: [], hidden: true }), DOUBT_LEFT],
   ['the open channel is deleted', 'open', channelDeleted]
 ]
+const staysOverSave = async (what: 'name' | 'cooldown', by: string, line = DOUBT_LEFT) => {
+  slow = null
+  await press('channel-open-one')
+  puts.length = 0
+  if (what === 'name') type('channel-name', 'later')
+  else await press('channel-cooldown-30')
+  await (by === 'the keys' ? saveKey() : submit('channel-name'))
+  await pass(600)
+  assert.deepEqual([puts, inWindow().replace('#later', '#one'), stage.shown], [[what === 'name' ? 'one "later"' : 'one/cooldown 30'], line, []])
+  if (has('channel-name')) await press('channel-cancel')
+  await pass(300)
+  assert.equal(inWindow().replace('#later', '#one'), line)
+}
 const cancelledQuestion = async (from: 'hidden' | 'open', how: string, by: string, change: () => unknown, refuses = false) => {
   await (from === 'hidden' ? redLeftInDoubt() : redWithNoAnswer())
   slow = /^PUT /
@@ -31064,6 +31081,7 @@ for (const how of ['in turn', 'at once'])
         await ends()
         await pass(300)
         assert.equal(inWindow(), doubt)
+        if (doubt) await staysOverSave(by === 'the keys' ? 'name' : 'cooldown', by)
       })
     test(`settings: the line of a question that was cancelled stays when another owner changes only the cooldown, a name saved ${how} by ${by}`, async () => {
       await cancelledQuestion('hidden', how, by, () => type('channel-name', 'solo'))
@@ -31078,6 +31096,7 @@ for (const how of ['in turn', 'at once'])
       await elsewhere({ roles: ['blue'], hidden: false })
       await pass(300)
       assert.equal(inWindow(), '#one visibility and name not saved: could not reach the server, name taken')
+      await staysOverSave('cooldown', by)
     })
   }
 
@@ -31087,6 +31106,7 @@ for (const away of ['closing settings', 'going to another tab of settings'])
     await elsewhere({ roles: [], hidden: true })
     await pass(300)
     assert.deepEqual([inWindow(), stage.shown], [DOUBT_LEFT, []])
+    await staysOverSave('cooldown', 'the button')
     await leavesSettings(away !== 'closing settings', 'one')
   })
 
@@ -33034,7 +33054,10 @@ test('settings: the refusal of a role from before cancel she read at the top is 
   assert.deepEqual([inWindow(), stage.shown], [REFUSED_TOP, []])
   await shut()
   await pass(1000)
-  await openOne()
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
   assert.deepEqual([inWindow(), stage.shown], ['', []])
 })
 test('settings: a cooldown from before cancel that got no answer goes out with the name saved after it', async () => {
@@ -33804,3 +33827,150 @@ test('settings: a deleted role is told in the form opened again, which stays whe
   await pass(600)
   assert.deepEqual([has('channel-name') && propsAt('channel-name').value, inWindow(), stage.shown], ['news', 'channel visibility not saved: no such role', []])
 })
+const twoWithNoAnswer = async () => {
+  withThree({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await press('channel-role-green')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await press('channel-role-green')
+  puts.length = 0
+}
+const savedWith = (by: string) => (by === 'the keys' ? saveKey() : submit('channel-name'))
+const askedOverTwo = async () => {
+  await twoWithNoAnswer()
+  await submit('channel-name')
+  await pass(300)
+  assert.deepEqual([lit('seers-everyone', 'role-red', 'role-green'), inWindow()], [[true, false, false], 'channel visibility not saved: pick everyone or a role'])
+  puts.length = 0
+}
+const TOLD_DOUBT = ['group-action-error: not saved: could not reach the server']
+for (const by of ['the button', 'the keys'] as const) {
+  for (const when of ['before the press', 'while it is out'])
+    test(`two roles saved together that got no answer keep the form and the line when another owner hides the channel ${when} of a name, and are told once settings are left, saved by ${by}`, async () => {
+      await askedOverTwo()
+      if (when === 'before the press') await elsewhere({ roles: [], hidden: true })
+      slow = /^PUT /
+      type('channel-name', 'solo')
+      await savedWith(by)
+      if (when !== 'before the press') await elsewhere({ roles: [], hidden: true })
+      await answerAll()
+      await pass(600)
+      assert.deepEqual([puts, has('channel-name') && lit('seers-everyone', 'role-red', 'role-green'), inWindow()], [['one "solo"'], [false, false, false], RED_LINE])
+      await renamedTo('solo')
+      await leavesSettings(by === 'the keys', 'solo')
+    })
+  for (const ends of ['stored', 'refused'])
+    test(`two roles saved together that got no answer are told when settings close while a name beside the question is out, the name ${ends}, saved by ${by}`, async () => {
+      await askedOverTwo()
+      slow = /^PUT /
+      type('channel-name', 'solo')
+      await savedWith(by)
+      await shut()
+      if (ends === 'refused') lost = REFUSES_NAME
+      await answerAll()
+      lost = null
+      await pass(1000)
+      assert.deepEqual([puts, stage.shown, notice.lead ?? whats.at(-1)], [['one "solo"'], [`${TOLD_DOUBT[0]}${ends === 'refused' ? ', name taken' : ''}`], ends === 'stored' ? '#solo visibility' : '#one visibility and name'])
+    })
+  for (const [news, change] of [['hides the channel', { roles: [], hidden: true }], ['keeps the channel to a role', { roles: ['blue'], hidden: false }]] as [string, ByOther][])
+    test(`the cancelled question about two roles saved together turns into the line when another owner ${news}, and goes when one of them is deleted, so that save can no longer be stored, saved by ${by}`, async () => {
+      await twoWithNoAnswer()
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await savedWith(by)
+      await press('channel-cancel')
+      await answerAll()
+      await pass(300)
+      slow = null
+      await elsewhere(change)
+      await pass(300)
+      assert.equal(inWindow(), DOUBT_LEFT)
+      room = { ...room, roles: room.roles.filter(({ id }) => id !== 'red') }
+      await elsewhere({})
+      await pass(300)
+      assert.deepEqual([inWindow(), stage.shown], ['', []])
+    })
+  test(`settings closed before the question about two roles was shown tell that they may still arrive, saved by ${by}`, async () => {
+    await twoWithNoAnswer()
+    slow = /^PUT /
+    type('channel-name', 'solo')
+    await savedWith(by)
+    await shut()
+    await answerAll()
+    await pass(1000)
+    assert.deepEqual([puts, stage.shown, whats.at(-1)], [['one "solo"'], TOLD_DOUBT, '#solo visibility'])
+  })
+  for (const gone of ['deleted', 'stored'])
+    test(`nothing is told of two roles that are ${gone} before settings close, saved by ${by}`, async () => {
+      await askedOverTwo()
+      if (gone === 'deleted') room = { ...room, roles: room.roles.filter(({ id }) => id !== 'red' && id !== 'green') }
+      await elsewhere(gone === 'deleted' ? {} : { roles: ['red', 'green'] })
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
+  for (const [part, change, answer, told] of [
+    ['name', () => type('channel-name', 'solo'), () => says(409, { error: 'name taken' }), 'name taken'],
+    ['cooldown', () => press('channel-cooldown-15'), () => says(403, { error: 'not allowed' }), 'not allowed']
+  ] as [string, () => unknown, () => Response, string][])
+    test(`a ${part} refused beside a role she took off and that is stored is told alone when settings are closed, saved by ${by}`, async () => {
+      byOther({ hidden: true })
+      storing = true
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await savedWith(by)
+      if (!has('channel-name')) await press('channel-open-one')
+      await press('channel-role-red')
+      await change()
+      await savedWith(by)
+      await shut()
+      await pass(300)
+      lost = [part === 'name' ? /^PUT (?!.*\/(roles|cooldown)).*$/ : /\/cooldown$/, answer]
+      await answerAll()
+      lost = null
+      await pass(1000)
+      assert.deepEqual([stage.shown, notice.lead ?? whats.at(-1)], [[`group-action-error: not saved: ${told}`], `#one ${part}`])
+    })
+  test(`a role that may still arrive is told once inside settings when a name is through after its line was read, and not again at the close, saved by ${by}`, async () => {
+    await askedOverEveryone()
+    await elsewhere({ roles: [], hidden: true })
+    assert.equal(inWindow(), RED_LINE)
+    slow = /^PUT /
+    type('channel-name', 'solo')
+    await savedWith(by)
+    await press('manage-tab-roles')
+    await answerAll()
+    await pass(1000)
+    assert.deepEqual([puts, stage.shown, whats.at(-1)], [['one "solo"'], TOLD_DOUBT, '#solo visibility'])
+    stage.shown.length = 0
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+}
+for (const [over, asked] of [['an open channel', askedOverEveryone], ['a hidden channel', askedInDoubtAndHidden]] as [string, () => Promise<unknown>][])
+  for (const [leaves, leave] of [['closes settings', shut], ['goes to another part', () => press('manage-tab-roles')]] as [string, () => Promise<unknown>][])
+    test(`the question over ${over} stays in the open form through a press on the tab she is on and a move of another channel, and the role that may still arrive is told once when she ${leaves}`, async () => {
+      await asked()
+      const asks = () => [has('channel-name'), inWindow(), stage.shown]
+      const stays = [true, 'channel visibility not saved: pick everyone or a role', []]
+      assert.deepEqual(asks(), stays)
+      await press('manage-tab-channels')
+      await pass(300)
+      assert.deepEqual(asks(), stays)
+      flushSync(() => moves['#two']!('two', 0))
+      await pass(300)
+      assert.deepEqual(asks(), stays)
+      await leave()
+      await pass(1000)
+      assert.deepEqual([stage.shown.map((one) => one.slice(one.indexOf(': ') + 2)), notice.lead ?? whats.at(-1)], [['not saved: could not reach the server'], '#one visibility'])
+      stage.shown.length = 0
+      if (leaves !== 'closes settings') await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
