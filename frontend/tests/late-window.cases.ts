@@ -27779,3 +27779,52 @@ for (const end of ['stored', 'changed somewhere else'])
     await f4End()
     assert.deepEqual([rolePuts(), parts.at(-1) ?? null, f4Lit(), inWindow(), stage.shown], [['one/roles ["red"]', 'one/roles []'], null, end !== 'stored' && [false, true, true], end === 'stored' ? '' : 'channel visibility not saved: changed somewhere else', []])
   })
+test('settings: a cooldown from before cancel that got no answer goes out with the name saved after it', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-cooldown-15')
+  await fuAgain()
+  await nameAndSave('news')
+  fuFails(COOLDOWN_PUT, NOT_SURE)
+  await fuGo()
+  puts.length = 0
+  await answerAll()
+  await pass(600)
+  assert.deepEqual([[...puts].sort(), inWindow()], [['one "news"', 'one/cooldown 15'].sort(), ''])
+})
+const fuBrokeThenOther = async (first: () => Promise<void>, then: () => Promise<void>) => {
+  await openOne()
+  slow = /^PUT /
+  await first()
+  breaksOnce()
+  await fuGo()
+  await fuAgain()
+  await then()
+  breaksOnce()
+  await fuGo()
+  await fuAgain()
+}
+test('settings: a role from before cancel that broke once is lit in the form opened again', async () => {
+  await fuBrokeThenOther(() => pickAndSave('channel-role-red'), () => pickAndSave('channel-cooldown-15'))
+  assert.deepEqual([lit('role-red', 'cooldown-15'), keys.save!.dirty], [[true, true], false])
+})
+test('settings: a name from before cancel that broke once is shown in the form opened again', async () => {
+  await fuBrokeThenOther(() => nameAndSave('news'), () => pickAndSave('channel-cooldown-15'))
+  assert.deepEqual([propsAt('channel-name').value, lit('cooldown-15'), keys.save!.dirty], ['news', [true], false])
+})
+for (const older of ['broke once', 'got no answer', 'was refused'])
+  test(`settings: a refused cooldown falls back to ${older === 'was refused' ? 'what is stored' : 'the older one that may still arrive'} when the older one ${older}`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-cooldown-15')
+    await fuAgain()
+    await pickAndSave('channel-cooldown-30')
+    await fuAgain()
+    assert.deepEqual(lit('cooldown-30'), [true])
+    fuFails(COOLDOWN_PUT, older === 'broke once' ? noLink : older === 'got no answer' ? NOT_SURE : () => says(403, { error: 'not allowed' }))
+    await fuGo()
+    assert.deepEqual([waits.length, lit('cooldown-30')], [1, [true]])
+    fuFails(COOLDOWN_PUT, () => says(403, { error: 'not allowed' }))
+    await fuGo()
+    assert.deepEqual([puts.at(-1), lit('cooldown-0', 'cooldown-15', 'cooldown-30')], ['one/cooldown 30', [older === 'was refused', older !== 'was refused', false]])
+  })
