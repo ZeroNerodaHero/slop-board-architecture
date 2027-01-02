@@ -2583,8 +2583,10 @@ function ManageDialog({
               id={tab ? `manage-panel-${tab}` : undefined}
               role={tab ? 'tabpanel' : undefined}
               aria-labelledby={tab ? `manage-tab-${tab}` : undefined}
+              data-bar-in-padding={phone ? undefined : ''}
               className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', phone ? PHONE_PANE : 'px-8 py-5 [scrollbar-gutter:stable]', tab === 'requests' && 'flex flex-col')}
             >
+              {!phone && <span aria-hidden data-kept-bar />}
               <div ref={setRoleHead} className="max-md:[&:not(:empty)]:pb-4" />
               {!phone && (
                 <>

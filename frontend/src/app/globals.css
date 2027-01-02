@@ -139,6 +139,26 @@ html[data-bar-stays] {
   }
 }
 
+@supports selector(::-webkit-scrollbar) {
+  @media (pointer: fine) {
+    [data-bar-in-padding] {
+      display: grid;
+      grid-template: auto auto auto 1fr / minmax(0, 1fr) auto;
+      padding-right: calc(2rem - 6px);
+      overflow-y: scroll;
+    }
+    [data-bar-in-padding] > :not([data-kept-bar]) {
+      grid-column: 1;
+    }
+    [data-kept-bar] {
+      grid-area: 1 / 2;
+      height: 0;
+      overflow: hidden auto;
+      scrollbar-gutter: stable;
+    }
+  }
+}
+
 html:has(dialog:modal, [data-drawer-open], [data-sheet-open]) {
   overflow: hidden;
   scrollbar-gutter: auto;
