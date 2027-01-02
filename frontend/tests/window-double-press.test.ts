@@ -27,6 +27,7 @@ const heard = new EventTarget()
 Object.assign(globalThis, { addEventListener: heard.addEventListener.bind(heard), dispatchEvent: heard.dispatchEvent.bind(heard) })
 await import('./alias.ts')
 await import('../src/infra/double-press.ts')
+const { openProfilePopup } = await import('../src/infra/atoms/profile-popup-atoms.ts')
 
 let at = 1_000
 mock.method(performance, 'now', () => at)
@@ -305,4 +306,66 @@ test('another key between two enters, and a click and then enter, are heard', ()
   next.open = false
   at += 100
   assert.equal(key(okOf(new Dialog())), true)
+})
+
+const personWindow = () => new Part(['dialog', '#profile-popup'])
+const openPerson = () => openProfilePopup({ name: 'bob', verified: true, avatar: null })
+const INSIDE: [string, string][] = [
+  ['the friend button', 'button'],
+  ['message', 'button'],
+  ['the link on the name', 'a'],
+  ['the link on the picture', 'a'],
+  ['the ×', 'button']
+]
+
+for (const [what, mark] of INSIDE)
+  test(`a name opens the person window: a second press on ${what} that came under the pointer is not heard, a later one is`, () => {
+    for (const pointer of ['mouse', 'touch', 'pen'])
+      for (const gap of [30, 120, 400, 490]) {
+        assert.equal(press(new Part(['a']), SPOT, pointer), true)
+        openPerson()
+        const inside = new Part(['svg'], new Part([mark], personWindow()))
+        at += gap
+        assert.equal(press(inside, SPOT, pointer), false, `${pointer}, ${gap} ms`)
+        at += 300
+        assert.equal(press(inside, SPOT, pointer), false, `${pointer}, the third press of the burst`)
+        at += 700
+        assert.equal(press(inside, SPOT, pointer), true, `${pointer}, later`)
+        at += 200
+        assert.equal(press(inside, SPOT, pointer), true, `${pointer}, two presses in the open window`)
+        at += 2_000
+      }
+  })
+
+test('a name opens the person window: a press half a second later, in another place or beside the window is heard', () => {
+  for (const [gap, spot, target] of [
+    [500, SPOT, buttonIn(personWindow())],
+    [700, SPOT, buttonIn(personWindow())],
+    [100, FAR, buttonIn(personWindow())],
+    [100, SPOT, personWindow()]
+  ] as const) {
+    assert.equal(press(new Part(['a'])), true)
+    openPerson()
+    at += gap
+    assert.equal(press(target, spot), true)
+    at += 2_000
+  }
+})
+
+test('the person window opened by a key right after a press: the next press is heard', () => {
+  assert.equal(press(new Part(['a'])), true)
+  at += 100
+  assert.equal(key(new Part(['a'])), true)
+  openPerson()
+  at += 100
+  assert.equal(press(buttonIn(personWindow())), true)
+})
+
+test('a key and a click made by a key are heard in the person window at once', () => {
+  assert.equal(press(new Part(['a'])), true)
+  openPerson()
+  at += 100
+  const button = buttonIn(personWindow())
+  assert.equal(key(button), true)
+  assert.equal(send('click', button, { clientX: 0, clientY: 0 }, '', 0), true)
 })

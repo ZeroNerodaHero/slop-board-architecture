@@ -30,6 +30,7 @@ const isGone = (over: Over): boolean => !over.isConnected || over.open === false
 const WINDOW = 'dialog, [data-notice-room], [data-modal-layer]';
 const SHUTS = '[data-ok], [data-notice-x]';
 const SHADE = 'dialog, [data-notice-room], [data-window-shade]';
+const PERSON = '#profile-popup';
 
 export class RowPress {
   private last: { x: number; y: number; at: number; clicked: boolean } | null = null;
@@ -39,6 +40,7 @@ export class RowPress {
   private over: Over | null = null;
   private onShut = false;
   private sheets = false;
+  private person = false;
   private broken = false;
   private swiped = false;
 
@@ -58,6 +60,10 @@ export class RowPress {
     return this.sheets;
   }
 
+  get personOpened(): boolean {
+    return this.person;
+  }
+
   down(x: number, y: number, at: number): boolean {
     const goesOn = this.last !== null && at - this.last.at < DOUBLE_MS && Math.hypot(x - this.last.x, y - this.last.y) <= SAME_PLACE_PX;
     if (!goesOn) {
@@ -66,7 +72,10 @@ export class RowPress {
       this.over = null;
     }
     const again = goesOn && !this.swiped;
-    if (!again) this.sheets = false;
+    if (!again) {
+      this.sheets = false;
+      this.person = false;
+    }
     this.broken = false;
     this.swiped = false;
     this.last = { x, y, at, clicked: false };
@@ -109,9 +118,14 @@ export class RowPress {
     this.sheets = !this.broken;
   }
 
+  openPerson() {
+    this.person = !this.broken;
+  }
+
   breakOff() {
     this.over = null;
     this.sheets = false;
+    this.person = false;
     this.broken = true;
   }
 }
@@ -153,7 +167,7 @@ if (typeof window !== 'undefined') {
       const again = rows.down(e.clientX, e.clientY, pressTime(e));
       const at = e.target instanceof Element ? e.target : null;
       fingerAgain = again && e.pointerType !== 'mouse';
-      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(SHUTS) !== null)));
+      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(SHUTS) !== null) || (rows.personOpened && !at.matches(PERSON) && at.closest(PERSON) !== null)));
       rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null, (at?.closest(SHUTS) ?? null) !== null);
     },
     { capture: true }
@@ -177,6 +191,8 @@ if (typeof window !== 'undefined') {
 }
 
 export const sheetMoved = () => rows.moveSheet();
+
+export const personOpened = () => rows.openPerson();
 
 export const actedBetween = () => rows.breakOff();
 

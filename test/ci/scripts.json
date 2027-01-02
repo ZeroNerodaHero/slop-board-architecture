@@ -127,6 +127,7 @@
     { "script": "thread-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 35 } },
     { "script": "press-twice", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "last-row-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
+    { "script": "name-double-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 80 } },
     { "script": "second-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 100, "webkit": 120 } },
     { "script": "admin-news", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 80 } },
     { "script": "admin-nsfw", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
