@@ -169,6 +169,15 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   };
 }
 
+export const SEERS_PART = 'channel visibility';
+
+export function seersLeft({ whats, whys, each, named, of, owners }: Unsaved): Unsaved | null {
+  const at = whats.indexOf(SEERS_PART);
+  const why = each?.[at] ?? (whys.length === 1 ? whys[0] : undefined);
+  if (at < 0 || owners || why !== LEFT_WORDS) return null;
+  return { whats: [SEERS_PART], whys: [why], each: [why], alone: false, ...(named && { named: [named[at] ?? SEERS_PART] }), ...(of && { of }) };
+}
+
 export function withoutPart(unsaved: Unsaved, part: string): Unsaved | null {
   const { whats, each = [] } = unsaved;
   const left = whats.flatMap((what, i) => (what === part ? [] : [[what, each[i] ?? ''] as const]));
