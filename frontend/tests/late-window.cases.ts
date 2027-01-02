@@ -30278,3 +30278,110 @@ test('settings: a role another owner kept the channel to before its form was fir
   await pass(600)
   assert.deepEqual([parts, has('channel-name'), inWindow()], [[{ add: [], remove: ['blue'] }], false, ''])
 })
+const BLUE_LIT = [false, false, true, false]
+const refusesBoth = async () => {
+  lost = [/^PUT /, () => says(403, { error: 'not allowed' })]
+  await answerAll()
+  lost = null
+}
+const cooldownPuts = async () => {
+  slow = null
+  lost = null
+  puts.length = 0
+  await submit('channel-name')
+  await pass(600)
+  return puts.filter((put) => put.includes('/cooldown')).map((put) => put.slice(put.indexOf('/')))
+}
+for (const ends of ['is still out', 'ends without an answer'])
+  for (const part of ['role', 'cooldown'])
+    test(`settings: a stored ${part} follows another owner at once when the name beside it ${ends}`, async () => {
+      withThree({ roles: ['red'] })
+      storing = true
+      await openOne()
+      for (const id of part === 'role' ? ['role-green', 'role-red'] : ['cooldown-15']) await press(`channel-${id}`)
+      if (ends === 'is still out') slow = PUT_ONE
+      else lost = [PUT_ONE, NOT_SURE]
+      await nameAndSave('news')
+      await pass(600)
+      lost = null
+      if (part === 'cooldown') byOther({ cooldown: 15 })
+      await elsewhere(part === 'role' ? { roles: ['blue'] } : { cooldown: 60 })
+      assert.deepEqual([has('channel-name'), part === 'role' ? litAll() : lit('cooldown-15', 'cooldown-60')], [true, part === 'role' ? BLUE_LIT : [false, true]])
+      if (ends !== 'is still out') await sendsOnlyName('third')
+    })
+test('settings: a cooldown put back over one that got no answer stays when the page hears that one, and is sent', async () => {
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red', 'channel-cooldown-15')
+  fuFails(ROLES_PUT, () => says(403, { error: 'not allowed' }))
+  await fuGo()
+  fuFails(COOLDOWN_PUT, NOT_SURE)
+  await fuGo()
+  slow = null
+  await press('channel-cooldown-0')
+  await elsewhere({ cooldown: 15 })
+  assert.deepEqual(lit('cooldown-0', 'cooldown-15'), [true, false])
+  assert.deepEqual(await cooldownPuts(), ['/cooldown 0'])
+})
+for (const [what, starts, picks, shown] of [
+  ['in a hidden channel', { hidden: true }, [], [false, false]],
+  ['beside a role she left on', {}, ['channel-role-red'], [false, true]]
+] as [string, ByOther, string[], boolean[]][])
+  test(`settings: another owner's cooldown lights at once while the name is out, ${what}`, async () => {
+    byOther(starts)
+    await openOne()
+    slow = /^PUT /
+    await nameAndSave('news')
+    for (const id of picks) await press(id)
+    await elsewhere({ cooldown: 60 })
+    assert.deepEqual([lit('cooldown-0', 'cooldown-60'), lit('seers-everyone', 'role-red')], [[false, true], shown])
+  })
+test('settings: a cooldown put back while the new one is out stays when the page hears that one, in a form that stored a name before, and is sent', async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveKey()
+  await pass(600)
+  await press('channel-cooldown-15')
+  slow = /^PUT /
+  await saveKey()
+  await press('channel-cooldown-0')
+  await elsewhere({ cooldown: 15 })
+  assert.deepEqual(lit('cooldown-0', 'cooldown-15'), [true, false])
+  await answerAll()
+  puts.length = 0
+  await saveKey()
+  await pass(600)
+  assert.deepEqual(puts.map((put) => put.slice(put.indexOf('/'))), ['/cooldown 0'])
+})
+for (const when of ['before', 'after'])
+  for (const part of ['cooldown', 'role'])
+    test(`settings: another owner's ${part} over a refused one ${when === 'after' ? (part === 'cooldown' ? 'leaves the one she put back while it was out' : 'is lit although she put hers back while it was out') : 'is lit before any press'}`, async () => {
+      withThree({ roles: ['red'] })
+      await openOne()
+      const mine = part === 'cooldown' ? 'channel-cooldown-15' : 'channel-role-blue'
+      await press(mine)
+      slow = /^PUT /
+      await nameAndSave('news')
+      if (when === 'after') await press(part === 'cooldown' ? 'channel-cooldown-0' : mine)
+      await refusesBoth()
+      await elsewhere(part === 'cooldown' ? { cooldown: 60 } : { roles: ['green'] })
+      if (part === 'role') {
+        assert.deepEqual(litAll(), [false, false, false, true])
+        return sendsOnlyName('third')
+      }
+      if (when === 'before') {
+        assert.deepEqual(lit('cooldown-0', 'cooldown-15', 'cooldown-60'), [false, false, true])
+        await press('channel-cooldown-0')
+      }
+      assert.deepEqual(lit('cooldown-0', 'cooldown-15', 'cooldown-60'), [true, false, false])
+      assert.deepEqual(await cooldownPuts(), ['/cooldown 0'])
+    })
+test('settings: a stored role pressed off and on goes dark at once when another owner hides the channel while the name is out', async () => {
+  withThree({ roles: ['red'] })
+  await openOne()
+  await redOffAndOn()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await elsewhere({ roles: [], hidden: true })
+  assert.deepEqual(litAll(), NOBODY)
+})
