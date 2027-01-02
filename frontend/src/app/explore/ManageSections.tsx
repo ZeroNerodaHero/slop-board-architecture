@@ -2742,6 +2742,7 @@ interface SaveOut extends Pick<ChannelOwed, 'seers' | 'cooldown'> {
   field: 'seers' | 'cooldown';
   press: ChannelDraft;
   n: number;
+  late?: boolean;
   mayLand?: boolean;
 }
 
@@ -3159,6 +3160,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   useLayoutEffect(() => toldBy.clear(), []);
   const lineAsks = useRef<{ opening: number; of: Titles; key: string } | null>(null);
   const leftAsks = useRef(new Map<string, { form: ChannelDraft; word: string; of: Titles }>());
+  const comesOver = useRef(new Map<string, ChannelDraft>());
   const [heldOpen] = useState(() => new Set<number>());
   const leftDoubts = useRef(new Map<string, { isOut: () => boolean; why: string; of: Titles; closes: () => void }>());
   const [read] = useState(() => new Set<number>());
@@ -3559,8 +3561,17 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (item && seersWord(keptIds(room, item), item.hidden) === word) continue;
       leftAsks.current.delete(key);
       tell({ ...QUESTION, of, over: true });
-      if (item && isOpenToAll(room, item)) closeUnlessNews(form, of, savedByKeys.current.has(form.opening));
+      if (!item || !isOpenToAll(room, item)) continue;
+      const closes = () => closeUnlessNews(form, of, savedByKeys.current.has(form.opening));
+      const late = open && lineOf(open) === key ? whyComes(form) : undefined;
+      if (late === undefined) closes();
+      else {
+        comesOver.current.set(key, form);
+        tell({ ...QUESTION, whys: [messageOf(late)], of });
+        leftDoubts.current.set(key, { isOut: () => mayArrive(form), why: messageOf(late), of, closes });
+      }
     }
+    for (const [key, form] of comesOver.current) if (!mayArrive(form)) comesOver.current.delete(key);
     for (const [key, { isOut, why, of, closes }] of leftDoubts.current) {
       if (isOut()) continue;
       leftDoubts.current.delete(key);
@@ -3698,9 +3709,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const left = asking !== undefined && !isOpen && here.current ? channelOf(roomNow(room).channels, wantedOf.current.get(asking) ?? held) : undefined;
       if (left) leftAsks.current.set(key, { form: held, word: seersWord(keptIds(roomNow(room), left), left.hidden), of });
       else leftAsks.current.delete(key);
+      const comes = next?.whats.includes(SEERS_PART) && comesOver.current.has(key) ? whyComes(held) : undefined;
       const doubt = next?.whats.includes(SEERS_PART) ? doubtOf(held) : undefined;
       const isOwn = now !== null && sameOpening(now, held) && isPastOwn(inRoom(now), roomNow(room));
-      if (doubt !== undefined && next?.whys.includes(messageOf(doubt))) leftDoubts.current.set(key, { isOut: () => ((!isOwn && isOlderOut(wantedOf.current.get(held.opening) ?? held)) || isOwnOut(held)) && !hasEnded(held), why: messageOf(doubt), of, closes: () => closeUnlessNews(held, of, stay) });
+      if (comes !== undefined && next?.whys.includes(messageOf(comes))) leftDoubts.current.set(key, { isOut: () => mayArrive(held), why: messageOf(comes), of, closes: () => closeUnlessNews(held, of, savedByKeys.current.has(held.opening)) });
+      else if (doubt !== undefined && next?.whys.includes(messageOf(doubt))) leftDoubts.current.set(key, { isOut: () => ((!isOwn && isOlderOut(wantedOf.current.get(held.opening) ?? held)) || isOwnOut(held)) && !hasEnded(held), why: messageOf(doubt), of, closes: () => closeUnlessNews(held, of, stay) });
       else if (next?.whats.includes(SEERS_PART) && next.whys.includes(messageOf(whyLost(key)))) leftDoubts.current.set(key, { isOut: () => !isRefusedWhole(held) && !hasEnded(held) && !hasAllArrived(held), why: messageOf(whyLost(key)), of, closes: () => closeUnlessNews(held, of, stay) });
       else leftDoubts.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
@@ -3851,6 +3864,17 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const { list } = one;
     return !isOvertaken(one, live, now) && landingChanges(list, live, now);
   }
+
+  function mayArrive(press: ChannelDraft): boolean {
+    const live = roomNow(room);
+    const now = channelOf(live.channels, press);
+    if (!now) return false;
+    const lost = [...lostLists.values()].flat().filter((one) => one.line === lineOf(press));
+    const isOnWay = (one: SaveOut) => one.field === 'seers' && !lost.some(({ n }) => n === one.n) && !(one.late && one.press.sight?.isPast) && wouldChange(one, live, now);
+    return lost.some((one) => mayLand(one, live, now)) || [...(savesOn.get(lineOf(press)) ?? [])].some(isOnWay);
+  }
+
+  const whyComes = (press: ChannelDraft): unknown => (mayArrive(press) ? whyLost(lineOf(press)) : undefined);
 
   function maySetRoles(open: ChannelDraft): boolean {
     const live = roomNow(room);
@@ -4083,6 +4107,15 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     press.owes(partsOf(open, now, item).flatMap((part) => (part.field === 'seers' ? { ...part, owed: true, answers: undefined, stored: () => !isOlderOut(open) && !isOwnOut(open), mayLand: () => aListLands(open, false) || aListLands(open, true) } : [])), true);
     press.failed(why, 'seers');
     if (isOpenToAll(now, item) && isOwnOut(open)) inOpening(open)((form) => (form.picked?.seers === 'shown' ? { ...form, picked: { ...form.picked, seers: undefined }, tried: { ...form.tried, seers: [] } } : form));
+  }
+
+  function tellComes(press: Press, open: ChannelDraft, why: unknown) {
+    const now = roomNow(room);
+    const item = channelOf(now.channels, open);
+    if (!item) return;
+    comesOver.current.set(lineOf(open), open);
+    press.owes(partsOf(open, now, item).flatMap((part) => (part.field === 'seers' ? { ...part, owed: true, answers: undefined, stored: () => !mayArrive(open), mayLand: () => mayArrive(open) } : [])), true);
+    press.failed(why, 'seers');
   }
 
   const whyAsked = (open: ChannelDraft): Error => {
@@ -4500,7 +4533,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const inOpen = inOpening(open);
     const pick = new Error(PICK_WHO);
     const out = {
-      seers: seers && noteSent({ press: from('seers'), field: 'seers', n: turnOf('seers').pressed.n, seers }),
+      seers: seers && noteSent({ press: from('seers'), field: 'seers', n: turnOf('seers').pressed.n, late: true, seers }),
       cooldown: cooldown === undefined ? undefined : noteSent({ press: from('cooldown'), field: 'cooldown', n: turnOf('cooldown').pressed.n, cooldown })
     };
     const ends = await Promise.allSettled([
@@ -4537,6 +4570,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isUnasked = asks && isDeleted(open);
     const doubt = asks && owed.seers === undefined ? doubtOf(open) : undefined;
     const isOpened = asks && doubt === undefined && owed.seers === undefined && !sameOpening(asking, open) && takeOff !== undefined && itemNow !== undefined && isOpenedByOther(takeOff, roomNow(room), itemNow);
+    const comes = isOpened || ended !== null || (!asks && owed.seers === undefined && comesOver.current.has(lineOf(open))) ? whyComes(open) : undefined;
     if (doubt !== undefined) ends[0] = { status: 'rejected', reason: doubt };
     else if (isLeft) press.done('seers');
     else if (isOver || isOpened) press.overtaken('seers');
@@ -4686,8 +4720,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       endsBarred(open, barred);
       if (asks && !isLeft && open.picked?.seers) showKept(open, seers !== undefined && seersEnd.status === 'fulfilled');
       if (orders) showTheirs(open);
-      const late = followsPastDoubt(asked, isOwnLost || seers !== undefined || turnedDown.includes('seers'), !asks);
-      if (late !== undefined) tellDoubt(press, open, late);
+      const late = comes ?? followsPastDoubt(asked, isOwnLost || seers !== undefined || turnedDown.includes('seers'), !asks);
+      if (comes !== undefined) tellComes(press, open, comes);
+      else if (late !== undefined) tellDoubt(press, open, late);
       if (ends.every((end, i) => i === 0 || end.status === 'fulfilled')) closeStored();
       else if (!stay && late === undefined && ends[0].status === 'fulfilled' && isOfOthers && left.every(carried) && turnedDown.length === 0 && replacedOf.length === 0 && !staysForGone && !keepsBarred()) closeOwn();
       if (left.length > 0) showStored(open, left);
@@ -4714,8 +4749,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 && !tellsGone };
     if (orders) showTheirs(open);
-    const late = followsPastDoubt(asked, isOwnLost || seers !== undefined || turnedDown.includes('seers'));
-    if (late !== undefined) tellDoubt(press, open, late);
+    const late = comes ?? followsPastDoubt(asked, isOwnLost || seers !== undefined || turnedDown.includes('seers'));
+    if (comes !== undefined) tellComes(press, open, comes);
+    else if (late !== undefined) tellDoubt(press, open, late);
     if (!stay && late === undefined && turnedDown.length === 0 && replacedOf.length === 0 && !staysForGone && !keepsBarred()) closeOwn();
     if (orders) showTheirs(open);
     if (replacedOf.length === 0 && !staysForGone) closeStored();
@@ -4787,7 +4823,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     }
     const orTried = async <T,>(sent: Promise<T>, add: (tried: Tried) => Tried, lost = (now: ChannelDraft) => now, list?: SentList): Promise<T> => {
       const field = list ? 'seers' : answered;
-      const out = field === 'seers' || field === 'cooldown' ? noteSent({ press: open, field, n: turn.pressed.n, ...(field === 'seers' ? { seers: list } : { cooldown: open.cooldown }) }) : undefined;
+      const out = field === 'seers' || field === 'cooldown' ? noteSent({ press: open, field, n: turn.pressed.n, late: turn.late, ...(field === 'seers' ? { seers: list } : { cooldown: open.cooldown }) }) : undefined;
       try {
         return await sent;
       } catch (err) {
@@ -4826,6 +4862,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     let listLost = false;
     let sentSeers: ChannelOwed['seers'];
     let late: unknown;
+    let comes: unknown;
     let isStored = false;
     let isNameFailed = false;
     const orLeft = async (field: ChannelField, sent: () => Promise<unknown>, asksMore = false) => {
@@ -4971,7 +5008,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           last.current = { draft: open, saved: unsent.length === 0 && turnedDown.length === 0 && !beside && !open.gone, beside };
           if (orders && !open.opened) inOpen((now) => hiddenAfterAll(now, open, roomNow(room)));
           if (orders) showTheirs(open);
-          late = followsPastDoubt(asked, isOwnLost || sentSeers !== undefined || turnedDown.includes('seers'));
+          comes = wanted !== before || (sentSeers === undefined && !aside && comesOver.current.has(lineOf(open))) ? whyComes(open) : undefined;
+          late = comes ?? followsPastDoubt(asked, isOwnLost || sentSeers !== undefined || turnedDown.includes('seers'));
           if (!stay && late === undefined && turnedDown.length === 0 && (!open.gone || open.gone.closes) && !(beside && asksNow(open)) && !keepsBarred() && !isQuestionBarred(aside)) close();
           mayClose = !stay && late === undefined && turnedDown.length === 0;
         }
@@ -4993,7 +5031,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       }
       if (orders && !cut.aborted) showTheirs(open);
       if (isNameFailed) late ??= followsPastDoubt(asked, isOwnLost || sentSeers !== undefined || turnedDown.includes('seers'), true);
-      if (late !== undefined && !cut.aborted) tellDoubt(press, open, late);
+      if (comes !== undefined && !cut.aborted) tellComes(press, open, comes);
+      else if (late !== undefined && !cut.aborted) tellDoubt(press, open, late);
       if (mayClose && !cut.aborted && !isQuestionBarred(aside)) closeAsStored(open);
       if (!cut.aborted) {
         for (const [field, err] of whys) press.failed(err, field);
