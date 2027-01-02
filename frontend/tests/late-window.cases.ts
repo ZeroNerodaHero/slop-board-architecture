@@ -28314,3 +28314,79 @@ test('settings: everyone picked as the answer to the question about a red that g
   await elsewhere({ roles: ['red'] })
   assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow(), stage.shown], [['one/roles []'], [false, true], '', []])
 })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
+  test(`settings: a refused role another owner gives while nobody is lit is lit, and the save takes off only the one pressed off, saved by ${by}`, async () => {
+    await leftWhileWaiting({ ...HIS_BLUE, meanwhile: pressing('role-blue') })
+    await asksWho(save)
+    await elsewhere({ roles: ['blue', 'red'] })
+    assert.deepEqual(litAll(), [false, true, false, false])
+    parts.length = 0
+    await save()
+    await pass(600)
+    assert.deepEqual([parts, inWindow()], [[{ add: [], remove: ['blue'] }], ''])
+  })
+
+  for (const [what, starts, role] of [
+    ['an open channel to a role', [], 'blue'],
+    ['a channel to the same role again', ['red'], 'red']
+  ] as const)
+    test(`settings: another owner who keeps ${what} leaves it his in the form opened again, where its take-off leaves nobody lit and the save asks, saved by ${by}`, async () => {
+      withThree({ roles: [...starts] })
+      await openOne()
+      if (starts.length > 0) await elsewhere({ roles: [] })
+      await elsewhere({ roles: [role] })
+      await fuAgain()
+      await press(`channel-role-${role}`)
+      assert.deepEqual(litAll(), NOBODY)
+      await asksWho(save)
+    })
+
+  test(`settings: a role given at the question who sees the channel and taken off again goes dark, and the save asks again, saved by ${by}`, async () => {
+    await leftWhileWaiting({ ...HIS_BLUE, meanwhile: pressing('role-blue') })
+    await asksWho(save)
+    await elsewhere({ roles: ['blue', 'green'] })
+    assert.deepEqual(litAll(), [false, false, false, true])
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual(litAll(), NOBODY)
+    await asksWho(save)
+  })
+
+  test(`settings: a stored role another owner took off and gave back is his, its take-off leaves nobody lit and the save asks, saved by ${by}`, async () => {
+    withThree({})
+    storing = true
+    await openOne()
+    await press('channel-role-blue')
+    await saveKey()
+    await pass(600)
+    await elsewhere({ roles: [] })
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual(litAll(), [false, false, true, false])
+    await press('channel-role-blue')
+    assert.deepEqual(litAll(), NOBODY)
+    await asksWho(save)
+  })
+
+  test(`settings: another owner's role and her own one that got no answer both pressed off leave nobody lit, and the save asks, saved by ${by}`, async () => {
+    withThree({})
+    await openOne()
+    await press('channel-role-red')
+    await saveLost('roles', NO_ANSWER[0]![1])
+    await elsewhere({ roles: ['blue'] })
+    await press('channel-role-blue')
+    await press('channel-role-red')
+    assert.deepEqual(litAll(), NOBODY)
+    await asksWho(save)
+  })
+}
+
+test('settings: a role another owner kept the channel to before its form was first opened lights everyone when it is pressed off, and the save opens the channel', async () => {
+  withThree({ roles: ['blue'] })
+  await openOne()
+  await press('channel-role-blue')
+  assert.deepEqual(litAll(), [true, false, false, false])
+  parts.length = 0
+  await submit('channel-name')
+  await pass(600)
+  assert.deepEqual([parts, has('channel-name'), inWindow()], [[{ add: [], remove: ['blue'] }], false, ''])
+})
