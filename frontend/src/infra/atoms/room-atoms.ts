@@ -281,6 +281,8 @@ export function leaveRoom(): void {
   store.set(roomErrorAtom, '');
   store.set(roomGoneAtom, false);
   store.set(channelRenamesAtom, null);
+  store.set(memberNewsAtom, new Map());
+  store.set(revokedInvitesAtom, new Set<string>());
 }
 
 export const roomReads = (): number => roomLanded;

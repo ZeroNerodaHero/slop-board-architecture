@@ -1,6 +1,6 @@
 import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, isVoice, type Page, partsLeft, type RoleBody, refusedForSure, type SavedChannel, type SaveTurn, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
-import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
+import { meAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
 import { deleteChannel, editChannel, hearChannelName, reloadRoom, roomAtom, setChannelOrder, timesNameHeard } from '@/infra/atoms/room-atoms';
 import { pressedOn } from '@/infra/in-turn';
@@ -146,6 +146,7 @@ const inside =
   };
 
 const unheardInvites = new Set<string>();
+onAccountLeft(() => unheardInvites.clear());
 
 const reusableShare = (invite: GroupInvite): boolean =>
   invite.created_by === store.get(meAtom) &&
@@ -196,8 +197,9 @@ export const presses = {
         try {
           return await groupApi.joinByCode(code);
         } catch (err) {
+          if (!same()) throw err;
           if (!refusedForSure(err)) unheardInvites.add(invite);
-          else if (same() && unheardInvites.has(invite) && !isIpBanned(err)) {
+          else if (unheardInvites.has(invite) && !isIpBanned(err)) {
             const done = await look().catch(() => null);
             if (same() && done) return done;
           }

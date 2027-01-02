@@ -75,6 +75,7 @@ let lineAsks = 0
 let linesShut = false
 let slow: { path: string; says: (body: unknown, status?: number) => Promise<void> }[] = []
 let holdsLines = false
+let joining: () => Response | Promise<Response> = () => respond({ joined: true })
 
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const canRead = () => {
@@ -93,6 +94,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
       }
       slow.push({ path, says })
     })
+  if (path.startsWith('/api/groups/join/')) return joining()
   if (path === '/api/me') return respond({ name: account })
   if (path === `/api/groups/${server}`) {
     const who = account
@@ -124,9 +126,10 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { enterRoom, leaveRoom, memberNewsAtom, reloadRoom, revokedInvitesAtom, roomAtom, roomErrorAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
+const { presses } = await import('../src/infra/atoms/group-presses.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const shown = () => store.get(roomAtom) as unknown as Room | null
@@ -349,4 +352,53 @@ test('opened lines are opened afresh after the change', async () => {
   holdsLines = true
   await become('bob')
   assert.deepEqual(texts(), ['line one', 'line three', ''])
+})
+
+for (const how of ['leaving the group', 'a log out'])
+  test(`the lists of a visit end with ${how}`, async () => {
+    await membersOnly()
+    hear({ type: 'group', group: server, what: 'banned', who: 'bob', members: 2, reason: '' })
+    hear({ type: 'group', group: server, what: 'left', who: 'cy', members: 1 })
+    store.set(revokedInvitesAtom, new Set(['abc']))
+    await settle()
+    assert.deepEqual([...store.get(memberNewsAtom)], [['bob', 'banned'], ['cy', 'left']])
+    if (how === 'a log out') store.set(meAtom, null)
+    leaveRoom()
+    await settle()
+    assert.deepEqual([store.get(memberNewsAtom).size, store.get(revokedInvitesAtom).size], [0, 0])
+  })
+
+const broken = (): Response => {
+  throw new TypeError('Failed to fetch')
+}
+for (const when of ['before', 'after'])
+  test(`a join without an answer, lost ${when} the account leaves, is not looked up by the next visit`, async () => {
+    let fails: () => void = () => undefined
+    joining = when === 'before' ? broken : () => new Promise((_, lost) => (fails = () => lost(new TypeError('Failed to fetch'))))
+    seenBy = (who) => seen(who, { mine: false })
+    await arrive(false)
+    const first = presses.joinByCode(server, 'abc', true).catch((err: unknown) => String(err))
+    await settle()
+    await become(null)
+    fails()
+    await first
+    seenBy = () => truth
+    await become('ann')
+    joining = () => respond({ error: 'invite not found' }, 404)
+    assert.equal(await presses.joinByCode(server, 'abc', true).then(() => 'joined', (err: Error) => err.message), 'invite not found')
+  })
+
+test('a join without an answer is looked up when it is refused in the same visit', async () => {
+  joining = broken
+  seenBy = (who) => seen(who, { mine: false })
+  await arrive(false)
+  const first = presses.joinByCode(server, 'abc', true).catch((err: unknown) => String(err))
+  await settle()
+  await first
+  truth = { ...truth, mine: true }
+  seenBy = () => truth
+  void reloadRoom()
+  await settle()
+  joining = () => respond({ error: 'invite not found' }, 404)
+  assert.deepEqual(await presses.joinByCode(server, 'abc', true), { pending: false })
 })

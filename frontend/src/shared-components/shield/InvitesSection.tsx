@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { presses } from '@/infra/atoms/group-presses';
-import { revokedInvitesAtom } from '@/infra/atoms/room-atoms';
+import { revokedInvitesAtom, roomNameAtom } from '@/infra/atoms/room-atoms';
 import { store } from '@/infra/store';
 import { withFirst } from '@/app/explore/mod-lists';
 import { LONGEST_WAIT_MS } from '@/infra/refusal-told';
@@ -48,11 +49,12 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
 
   useEffect(() => {
     let live = true;
+    const same = sameAccount();
     groupApi
       .invites(server)
       .then((got) => {
         loaded.current = true;
-        store.set(revokedInvitesAtom, new Set(got.flatMap((one) => (one.revoked ? one.code : []))));
+        if (same() && store.get(roomNameAtom) === server) store.set(revokedInvitesAtom, new Set(got.flatMap((one) => (one.revoked ? one.code : []))));
         if (!live) return;
         setInvites(got);
         setFailed(false);
