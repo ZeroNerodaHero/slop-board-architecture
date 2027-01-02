@@ -2340,10 +2340,11 @@ function withoutRefused(draft: ChannelDraft, room: GroupRoom, offs: string[] = [
   return withTheirGift(withNoneLit(next, kept, item), room, item);
 }
 
+const isLitByPage = ({ litOver, cleared, pressedRoles, roles }: ChannelDraft): boolean => litOver !== undefined && litOver.cleared === cleared && litOver.presses === (pressedRoles?.length ?? 0) && seersWord(roles) === seersWord(litOver.given ?? []);
+
 function withTheirsOverLit(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { litOver } = draft;
-  const isPressed = litOver !== undefined && (litOver.cleared !== draft.cleared || litOver.presses !== (draft.pressedRoles?.length ?? 0) || seersWord(draft.roles) !== seersWord(litOver.given ?? []));
-  if (!litOver || isPressed || draft.onItsWay?.seers) return draft;
+  if (!litOver || !isLitByPage(draft) || draft.onItsWay?.seers) return draft;
   const asStored = (): ChannelDraft => withoutSeers({ ...draft, litOver: undefined, cleared: undefined, gift: undefined }, room, item);
   if (item.hidden) return asStored();
   const kept = keptIds(room, item);
@@ -3068,7 +3069,8 @@ function answers(line: string, n: number) {
 function hearsSeers(room: GroupRoom) {
   for (const item of room.channels ?? []) {
     const line = channelLine(room.name, { uid: item.uid, from: item.name });
-    const was = seenSeers.get(line);
+    const seen = seenSeers.get(line);
+    const was = seen && { ...seen, kept: seen.kept.filter((id) => room.roles.some((role) => role.id === id)) };
     const now = { kept: keptIds(room, item), hidden: item.hidden === true };
     seenSeers.set(line, now);
     if (was && room.perms.channels && !isOwnChange(line, was, now)) endsAlls(line);
@@ -5869,7 +5871,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                         aria-describedby={isHome ? 'channel-seers-everyone-why' : undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (isHome || (everyone && onPage !== open)) return;
+                          if (isHome || (everyone && (onPage !== open || isLitByPage(open)))) return;
                           const kept = keptTo(room, name).length > 0;
                           const still = withLanding(open.barredAdds ? { ...open, stillAdds: [...(open.stillAdds ?? []), ...open.barredAdds] } : open);
                           const isOutOther = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'everyone';

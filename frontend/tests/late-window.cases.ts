@@ -46,6 +46,7 @@ registerHooks({
 })
 const { notes } = (await import('../src/app/explore/ManageSections.tsx')) as unknown as { notes: Record<string, Map<unknown, unknown>> }
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
+const { presses: rolePresses } = await import('../src/infra/atoms/group-presses.ts')
 const { ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts')
 const servers = await import('../src/infra/atoms/groups-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
@@ -9945,6 +9946,25 @@ for (const by of ['the keys', 'the button']) {
     await stores()
     assert.deepEqual([rolesKept(), inWindow(), stage.shown], [['blue', 'green'], '', []])
   })
+
+  for (const [end, theirs] of [["lights the role another owner adds, and her save takes off only the one she took off", { roles: ['blue', 'green'] }], ['lights nothing and sends nothing when another owner hides the channel', { roles: [], hidden: true }]] as [string, ByOther][])
+    test(`everyone she pressed over the everyone the page lit after the refusal ${end}, and the line of the refused role stays, saved by ${by}`, async () => {
+      await litAtRefusal()
+      const line = inWindow()
+      assert.match(line, /visibility not saved: not allowed$/)
+      await press('channel-seers-everyone')
+      assert.deepEqual([lit('seers-everyone'), puts], [[true], []])
+      await elsewhere(theirs)
+      assert.deepEqual([lit('seers-everyone'), roles(), keys.save?.dirty === true, inWindow()], [[false], [false, false, !theirs.hidden], !theirs.hidden, line])
+      if (theirs.hidden) {
+        if (by === 'the keys') await save()
+        await pass(1000)
+        return assert.deepEqual([puts, room.channels.find((one) => one.name === 'one')?.hidden, inWindow(), stage.shown], [[], true, line, []])
+      }
+      await save()
+      await pass(1000)
+      assert.deepEqual([added(), rolesKept(), stage.shown], [[[[], ['blue']]], ['green'], []])
+    })
 
   const lands = async (what: 'role' | 'cooldown' | 'name') => {
     const seq = (one: object) => ({ ...one, save_seq: 8 })
@@ -32904,6 +32924,53 @@ for (const [by, save] of BY_BOTH) {
     await press('channel-seers-everyone')
     await blueAloneDeleted()
     await nameAlone('', by === 'the keys')
+  })
+  test(`settings: everyone saved behind another save is not sent when another owner deletes the role that alone keeps the channel meanwhile, and nothing is told, saved by ${by}`, async () => {
+    byOther({ roles: ['blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-15')
+    await save()
+    await press('channel-seers-everyone')
+    await save()
+    await blueAloneDeleted()
+    await answerAll()
+    await pass(600)
+    assert.deepEqual([puts, has('channel-name') && lit('seers-everyone', 'role-red'), room.channels.find((one) => one.uid === 'one')?.hidden, inWindow(), stage.shown], [['one/cooldown 15'], by === 'the keys' && [false, false], true, '', []])
+  })
+  for (const who of ['another owner deletes', 'she deletes'])
+    for (const when of ['is not saved yet', 'is still out', 'had left and its connection breaks'])
+      test(`settings: everyone that ${when} stays lit and is sent when ${who} one of two roles that keep the channel, saved by ${by}`, async () => {
+        withThree({ roles: ['blue', 'green'] })
+        await openOne()
+        const isUnsaved = when === 'is not saved yet'
+        if (!isUnsaved) slow = /^PUT /
+        await press('channel-seers-everyone')
+        if (!isUnsaved) await save()
+        room = { ...room, roles: room.roles.filter((one) => one.id !== 'blue') } as never
+        if (who === 'she deletes') await rolePresses.deleteRole('slop', 'blue')
+        heard({ what: 'unrole', id: 'blue', channels_changed: true })
+        await pass(300)
+        assert.deepEqual([lit('seers-everyone', 'role-green'), inWindow()], [[true, false], ''])
+        if (isUnsaved) await save()
+        storing = true
+        const isBroken = when === 'had left and its connection breaks'
+        if (isBroken) breaksOnce()
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-green'), inWindow(), stage.shown], [Array(isBroken ? 2 : 1).fill('one/roles []'), by === 'the keys' && [true, false], '', []])
+      })
+  test(`settings: everyone that had left is not sent again when another owner deletes the role that alone keeps the channel and the server leaves it, and the line says so, saved by ${by}`, async () => {
+    byOther({ roles: ['blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-seers-everyone')
+    await save()
+    await blueAloneDeleted()
+    f4Answers(saveLeft)
+    await answerAll()
+    await pass(600)
+    assert.deepEqual([rolePuts(), has('channel-name') && lit('seers-everyone', 'role-red'), room.channels.find((one) => one.uid === 'one')?.hidden, inWindow(), stage.shown], [['one/roles []'], [false, false], true, 'channel visibility not saved: changed somewhere else', []])
   })
   test(`settings: everyone that had left ends when another owner deletes the role that alone keeps the channel, is not sent a second time, and the line stands, saved by ${by}`, async () => {
     byOther({ roles: ['blue'] })
