@@ -131,16 +131,23 @@ interface Props {
 }
 
 export function Gallery({ place, className, under, quiet, near = true, hovers = false }: Props) {
-  const { posts, lost, unloaded, long, retry, more, broken, asking, next } = useGallery(near)
+  const { posts, starts, lost, unloaded, long, retry, more, broken, asking, next } = useGallery(near)
   const { seen } = useFeedTab()
   const box = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const older = useRef<number | null>(null)
+  const drawn = useRef(starts)
   const held = useFeedHeld()
   const rolls = useRolls(box)
   const [away, setAway] = useState(false)
   const [top, setTop] = useState<number | null>(null)
   const [, setLost] = useState(0)
+  const [begun, setBegun] = useState(starts)
+  if (begun !== starts) {
+    setBegun(starts)
+    setAway(false)
+    setTop(null)
+  }
   const still = away || held
   const newest = posts?.[0]?.postId
   if (!still && top !== null) setTop(null)
@@ -150,6 +157,10 @@ export function Gallery({ place, className, under, quiet, near = true, hovers = 
   const failed = lost || stuck
   const waiting = !failed && items.length === 0 && (!posts || unloaded)
   useKeptTop(box, place, seen('media'))
+  useLayoutEffect(() => {
+    if (drawn.current !== starts && box.current) box.current.scrollTop = 0
+    drawn.current = starts
+  }, [starts])
   useEffect(() => () => setFeedHover(false), [])
 
   const askMore = () => {

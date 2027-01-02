@@ -427,6 +427,30 @@ async function crowd(browser, engine) {
     await context.close();
   }
 }
+async function anew(browser, engine) {
+  const many = (from, count) => Array.from({ length: count }, (_, n) => postOf(from - n, { at: NOW - HOUR, images: [image(`m${from - n}`)] }));
+  for (const size of [{}, PHONE]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const { context, page, pages, state } = await open(browser, { ...size, media: many(3000, 300), feed: [] });
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    await scrollTo(page, 100000);
+    await until(page, ({ tiles }) => tiles.length >= PAGE * 2, 'the second page');
+    await scrollTo(page, 400);
+    await page.waitForTimeout(400);
+    const asked = pages().length;
+    state.media = [...many(4200, 1200), ...state.media];
+    await pass(page, 660000);
+    const now = await until(page, ({ tiles }) => tiles[0]?.post === 4200, 'the newest page');
+    await page.waitForTimeout(1500);
+    const rest = await look(page);
+    check(`${at}: a return after very many stops at 20 requests and starts at the top`, now.top === 0 && rest.top === 0 && rest.tiles.length === PAGE && rest.tiles[0].post === 4200 && pages().length === asked + 20, `${rest.top} ${rest.tiles.length} ${pages().length - asked}`);
+    await scrollTo(page, 100000);
+    await until(page, ({ tiles }) => tiles.length >= PAGE * 2 && tiles[PAGE].post === 4200 - PAGE, 'the page after it');
+    check(`${at}: and goes on from there`, (await page.locator('#home-gallery button').count()) === 0);
+    await context.close();
+  }
+}
 async function half(browser, engine) {
   for (const size of [{}, PHONE]) {
     const at = `${engine} ${size.width ?? 1440}`;
@@ -586,7 +610,7 @@ async function phone(browser, engine) {
   check(`${engine}: a finger has the whole row`, tall);
   await context.close();
 }
-const PARTS = [sizes, keys, asks, living, further, returns, flood, crowd, half, pressed, back, filters, states, phone].filter((part) => !process.env.ONLY || process.env.ONLY.split(',').includes(part.name));
+const PARTS = [sizes, keys, asks, living, further, returns, flood, crowd, anew, half, pressed, back, filters, states, phone].filter((part) => !process.env.ONLY || process.env.ONLY.split(',').includes(part.name));
 (async () => {
   await Promise.all(
     [chromium, webkit].filter((type) => !process.env.ENGINE || process.env.ENGINE === type.name()).map(async (type) => {

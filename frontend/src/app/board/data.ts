@@ -3,7 +3,7 @@ import { atom, useAtomValue } from 'jotai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
-import { addLive, type GalleryPage, type GalleryPages, type LivePost, readGalleryPage } from '@/app/board/gallery-pages'
+import { addLive, dropLive, type GalleryPage, type GalleryPages, type LivePost, readGalleryPage, RETURN_ASKS } from '@/app/board/gallery-pages'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, putCard, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
 import { boardKeys } from '@/app/board/keys'
@@ -12,7 +12,7 @@ import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/a
 import type { GetAsksResponse } from '@/contracts/ask'
 import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
-import { getFeed, type GetFeedResponse, getGallery } from '@/contracts/get-feed'
+import { getFeed, type GetFeedResponse, getGallery, type GetGalleryResponse } from '@/contracts/get-feed'
 import { getMine, getThread, type GetThreadResponse, hidePostCard, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, CardPart, FeedPost, Post, ThreadCard } from '@/contracts/model'
@@ -167,7 +167,10 @@ async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: numbe
 }
 
 const galleryLive = atom<readonly LivePost[]>([])
+const galleryStarts = atom(0)
 let galleryRound = 0
+let galleryBudget = { left: RETURN_ASKS }
+let galleryNewest: GetGalleryResponse | null = null
 
 export function keepInGallery(posts: readonly FeedPost[]) {
   const first = queryClient.getQueryData<GalleryPages>(boardKeys.gallery)?.pages[0]
@@ -246,13 +249,32 @@ export function loadFeed(waiting = 0): Promise<GetFeedResponse> {
   return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data, waiting)
 }
 
+async function startGalleryAnew(newest: GetGalleryResponse, round: number) {
+  await queryClient.cancelQueries({ queryKey: boardKeys.gallery, exact: true })
+  queryClient.setQueryData<GalleryPages>(boardKeys.gallery, { pages: [{ ...newest, readAt: Date.now(), round }], pageParams: [null] })
+  store.set(galleryStarts, (starts) => starts + 1)
+}
+
 async function galleryPage(before: number | null): Promise<GalleryPage> {
   const ask = async (from: number | null) => {
     const data = await afterWords(boardKeys.gallery, await getGallery(from, loadOptions(boardKeys.gallery)))
-    return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
+    const answer = { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
+    if (from === null) galleryNewest = answer
+    return answer
   }
-  if (before === null) galleryRound += 1
-  return readGalleryPage(queryClient.getQueryData<GalleryPages>(boardKeys.gallery), before, galleryRound, ask)
+  const kept = queryClient.getQueryState<GalleryPages>(boardKeys.gallery)
+  if (before === null) {
+    galleryRound += 1
+    if (!kept?.fetchFailureCount) {
+      galleryBudget = { left: RETURN_ASKS }
+      galleryNewest = null
+    }
+  }
+  const round = galleryRound
+  const page = await readGalleryPage(kept?.data, before, round, ask, galleryBudget)
+  if (page) return page
+  if (galleryNewest && round === galleryRound) await startGalleryAnew(galleryNewest, round)
+  throw new Error('the gallery was started anew')
 }
 
 export function useGalleryPages(on: boolean) {
@@ -267,10 +289,12 @@ export function useGalleryPages(on: boolean) {
     ...TAB_LONG
   })
   const live = useAtomValue(galleryLive)
+  const starts = useAtomValue(galleryStarts)
   const { failure, retry } = useFailure(boardKeys.gallery, query)
   const stays = (post: FeedPost) => !removedIds.has(post.postId)
   return {
     listed: query.data?.pages.flatMap((page) => page.posts.filter(stays)),
+    starts,
     live: live.filter((one) => one.round >= (query.data?.pages[0]?.round ?? 0)).map(({ post }) => post).filter(stays),
     long: query.hasNextPage || (query.data?.pages.length ?? 0) > 1,
     failure,
@@ -638,7 +662,7 @@ function picturesOf(frame: BoardPostRemoved): number {
 }
 
 function dropFromGallery(postId: number) {
-  store.set(galleryLive, (live) => live.filter(({ post }) => post.postId !== postId))
+  store.set(galleryLive, (live) => dropLive(live, postId))
   const kept = queryClient.getQueryState<GalleryPages>(boardKeys.gallery)
   if (!kept?.data?.pages.some((page) => page.posts.some((post) => post.postId === postId))) return
   const pages = kept.data.pages.map((page) => dropFeedPost(page, postId) ?? page)
