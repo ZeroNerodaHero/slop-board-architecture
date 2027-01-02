@@ -370,7 +370,7 @@ test('a stopped send keeps the voice clip, and a gone box keeps its text and sti
   assert.match(router, /<StrandedNoticeWhenUsed \/>/)
 })
 
-test('both boxes draw the same chip, with no tooltip', () => {
+test('both boxes draw the same chip, and only the comment box has the tooltip', () => {
   assert.match(compose, /<PostAsChip id=\{`\$\{id\}-as`\}/)
   assert.match(compose, /<PostAsChip id="thread-as"/)
   assert.doesNotMatch(compose, /thread-as-anon|thread-as-account|sign in first/)
@@ -380,7 +380,7 @@ test('both boxes draw the same chip, with no tooltip', () => {
   assert.match(chipFn, /aria-label=\{words\.label\}/)
   assert.match(chipFn, /disabled=\{!words\.can\}/)
   assert.match(chipFn, /truncate/)
-  assert.doesNotMatch(chipFn, /Tooltip/)
+  assert.match(chipFn, /if \(size === 'thread'\) return chip\n  return \(\n    <Tooltip content="post as" hideOnPress quiet>/)
 })
 
 test('the chip draws the state classes last, so both boxes show the account the same way', () => {

@@ -341,7 +341,7 @@ function PostAsChip({
   const words = chipWords(me, shown)
   const [wide] = useState(stored)
   const [tapped, setTapped] = useState(false)
-  return (
+  const chip = (
     <Button
       id={id}
       size="sm"
@@ -365,6 +365,12 @@ function PostAsChip({
         {words.you && <span className="shrink-0 whitespace-pre"> (you)</span>}
       </span>
     </Button>
+  )
+  if (size === 'thread') return chip
+  return (
+    <Tooltip content="post as" hideOnPress quiet>
+      <span className={cn('flex shrink-0', !words.can && '*:pointer-events-none')}>{chip}</span>
+    </Tooltip>
   )
 }
 
