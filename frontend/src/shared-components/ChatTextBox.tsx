@@ -66,6 +66,55 @@ export type ComposerElement = HTMLDivElement &
     insertText: (text: string) => void;
   };
 
+interface Box {
+  text: () => string;
+  selection: () => { start: number; end: number };
+  select: (start: number, end: number) => void;
+  insert: (text: string) => void;
+}
+
+const boxes = new WeakMap<Element, Box>();
+const boxOf = (el: Element): Box => boxes.get(el)!;
+
+const BOX_PARTS: PropertyDescriptorMap & ThisType<ComposerElement> = {
+  value: {
+    configurable: true,
+    get() {
+      return boxOf(this).text();
+    }
+  },
+  selectionStart: {
+    configurable: true,
+    get() {
+      return boxOf(this).selection().start;
+    }
+  },
+  selectionEnd: {
+    configurable: true,
+    get() {
+      return boxOf(this).selection().end;
+    }
+  },
+  form: {
+    configurable: true,
+    get() {
+      return this.closest('form');
+    }
+  },
+  setSelectionRange: {
+    configurable: true,
+    value(start: number, end: number) {
+      boxOf(this).select(start, end);
+    }
+  },
+  insertText: {
+    configurable: true,
+    value(text: string) {
+      boxOf(this).insert(text);
+    }
+  }
+};
+
 export interface ComposerChange extends Edit {
   target: ComposerElement;
   currentTarget: ComposerElement;
@@ -305,33 +354,26 @@ export function ChatTextBox({
   useLayoutEffect(() => {
     const el = box.current as ComposerElement | null;
     if (!el) return;
-    Object.defineProperties(el, {
-      value: { configurable: true, get: () => current() },
-      selectionStart: { configurable: true, get: () => selection().start },
-      selectionEnd: { configurable: true, get: () => selection().end },
-      form: { configurable: true, get: () => el.closest('form') },
-      setSelectionRange: {
-        configurable: true,
-        value: (start: number, end: number) => {
-          const pieces = parseComposer(current(), live.current.ids);
-          const a = snapOffset(pieces, Math.min(start, current().length));
-          const b = snapOffset(pieces, Math.min(end, current().length));
-          sel.current = { start: a, end: b };
-          if (el.ownerDocument.activeElement === el) selectComposer(el, a, b);
-          else pending.current = { start: a, end: b };
-        }
+    boxes.set(el, {
+      text: current,
+      selection,
+      select: (start, end) => {
+        const pieces = parseComposer(current(), live.current.ids);
+        const a = snapOffset(pieces, Math.min(start, current().length));
+        const b = snapOffset(pieces, Math.min(end, current().length));
+        sel.current = { start: a, end: b };
+        if (el.ownerDocument.activeElement === el) selectComposer(el, a, b);
+        else pending.current = { start: a, end: b };
       },
-      insertText: {
-        configurable: true,
-        value: (text: string) => {
-          if (el.ownerDocument.activeElement !== el) {
-            el.focus({ preventScroll: true });
-            selectComposer(el, sel.current.start, sel.current.end);
-          }
-          replace(text);
+      insert: (text) => {
+        if (el.ownerDocument.activeElement !== el) {
+          el.focus({ preventScroll: true });
+          selectComposer(el, sel.current.start, sel.current.end);
         }
+        replace(text);
       }
     });
+    Object.defineProperties(el, BOX_PARTS);
     ref.current = el;
     return () => {
       if (ref.current === el) ref.current = null;
