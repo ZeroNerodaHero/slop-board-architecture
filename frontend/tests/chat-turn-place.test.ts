@@ -659,6 +659,63 @@ test('news of the end that comes of a cut does not pull the chat down, a reader 
   cardsGo()
 })
 
+const EARLY_PX = 59
+const toldTooEarly = () => {
+  readAt(log().scrollHeight - VIEW - EARLY_PX)
+  assert.equal(gap(), EARLY_PX)
+  act(() => globalThis.nearEnd(true))
+  draw()
+}
+
+test('a list that tells the end too early leaves a chat paused a small turn above it', () => {
+  toldTooEarly()
+  assert.equal(store.get(room.pausedAtom), true, 'still paused')
+  arrives()
+  assert.equal(gap(), EARLY_PX + globalThis.row, 'the new line comes below the one being read')
+  assert.equal(store.get(room.pausedAtom), true, 'and after a new line')
+})
+
+test('a chat told of its end too early goes on with the newest line once the reader gets there', () => {
+  const row = new FakeElement('p')
+  const ways: Record<string, () => void> = {
+    wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: 100 })),
+    key: () => tellWindow('keydown'),
+    finger: () => {
+      log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 40 }] }))
+      row.heard.touchend!.forEach((run) => run({ touches: [] }))
+      tellWindow('touchend')
+    }
+  }
+  for (const [name, take] of Object.entries(ways)) {
+    toldTooEarly()
+    act(take)
+    log().scrollTop += EARLY_PX - 49
+    scrolled()
+    assert.equal(store.get(room.pausedAtom), true, `${name}: 49 px are not the end`)
+    log().scrollTop = log().scrollHeight
+    scrolled()
+    assert.equal(store.get(room.pausedAtom), false, name)
+    clock += 1000
+    arrives()
+    assert.equal(gap(), 0, `${name}: the next line is followed`)
+  }
+  toldTooEarly()
+  act(() => room.resume(false))
+  draw()
+  assert.equal(gap(), 0, 'the button')
+  assert.equal(store.get(room.pausedAtom), false, 'the button')
+})
+
+test('a chat on its way to the end is not stopped by early news of it', () => {
+  globalThis.opened = { from: COUNT - 5, by: EARLY_PX }
+  assert.equal(gap(), EARLY_PX)
+  act(() => globalThis.nearEnd(true))
+  measured()
+  draw()
+  assert.equal(store.get(room.pausedAtom), false)
+  assert.equal(gap(), 0)
+})
+
 test('previews that open one after another do not scroll the chat under a finger or a wheel, and are paid once it rests', () => {
   const row = new FakeElement('p')
   const hands = {
