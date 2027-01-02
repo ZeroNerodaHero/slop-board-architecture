@@ -5,44 +5,53 @@ import type { FeedPost } from '@/contracts/model'
 
 export interface GalleryPage extends GetGalleryResponse {
   readAt: number
+  round: number
+}
+
+export interface LivePost {
+  post: FeedPost
+  round: number
 }
 
 export type GalleryPages = InfiniteData<GalleryPage, number | null>
 
 const KEPT_MS = 600_000
-const MOST_ASKS = 4
 
 export const hasMedia = (post: FeedPost): boolean => post.images.length > 0 || post.file?.kind === 'video'
 
 export const newestPost = (posts: readonly FeedPost[]): number => posts.reduce((newest, post) => Math.max(newest, post.postId), 0)
 
-export function addLive(live: readonly FeedPost[], posts: readonly FeedPost[], listed: readonly FeedPost[]): readonly FeedPost[] {
-  const known = newestPost(listed)
-  const held = new Set(live.map((post) => post.postId))
+export function addLive(live: readonly LivePost[], posts: readonly FeedPost[], first: GalleryPage, round: number): readonly LivePost[] {
+  const known = newestPost(first.posts)
+  const stays = live.filter((one) => one.round >= first.round)
+  const held = new Set(stays.map(({ post }) => post.postId))
   const fresh = posts.filter((post) => post.postId > known && hasMedia(post) && !held.has(post.postId) && !!held.add(post.postId))
-  return fresh.length > 0 ? [...fresh, ...live] : live
+  return fresh.length > 0 ? [...fresh.map((post) => ({ post, round })), ...stays] : live
 }
 
-function joinPage(held: GalleryPage, answer: GetGalleryResponse, now: number): GalleryPage | null {
+function joinPage(held: GalleryPage, answer: GetGalleryResponse, now: number): Omit<GalleryPage, 'round'> | null {
   const { posts, next } = answer
   if (next === null || newestPost(held.posts) < next) return null
   const older = held.posts.filter((post) => post.postId < next)
   return { posts: [...posts, ...older].filter((post) => post.postId >= (held.next ?? 0)), next: held.next, readAt: older.length > 0 ? held.readAt : now }
 }
 
-export async function readGalleryPage(data: GalleryPages | undefined, before: number | null, ask: (before: number | null) => Promise<GetGalleryResponse>): Promise<GalleryPage> {
+const endOf = ({ posts, next }: GalleryPage): number => next ?? Math.min(...posts.map((post) => post.postId))
+
+export async function readGalleryPage(data: GalleryPages | undefined, before: number | null, round: number, ask: (before: number | null) => Promise<GetGalleryResponse>): Promise<GalleryPage> {
   const now = Date.now()
-  const at = data ? data.pageParams.indexOf(before) : -1
-  const page = data?.pages[at]
-  const held = page && now - page.readAt < KEPT_MS ? page : null
-  if (held && before !== null) return held
+  const held = data?.pages[data.pageParams.indexOf(before)]
+  const fresh = !!held && now - held.readAt < KEPT_MS
+  if (fresh && before !== null) return held
   let answer = await ask(before)
-  for (let asks = 1; held && answer.next !== null; asks += 1) {
-    const joined = joinPage(held, answer, now)
-    if (joined) return joined
-    if (asks === MOST_ASKS) break
+  while (held && answer.next !== null) {
+    const joined = fresh ? joinPage(held, answer, now) : null
+    if (joined) return { ...joined, round }
+    if (answer.next <= endOf(held)) break
     const more = await ask(answer.next)
     answer = { posts: [...answer.posts, ...more.posts], next: more.next }
   }
-  return { ...answer, readAt: now }
+  const { next } = held ?? answer
+  if (next === null || answer.next === null) return { ...answer, readAt: now, round }
+  return { posts: answer.posts.filter((post) => post.postId >= next), next, readAt: now, round }
 }

@@ -385,6 +385,106 @@ async function flood(browser, engine) {
     await context.close();
   }
 }
+const pass = (page, ms) =>
+  page.evaluate((ms) => {
+    window.later = (window.later || 0) + ms;
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    window.dispatchEvent(new Event('focus'));
+  }, ms);
+const shownAt = (page) =>
+  page.evaluate(() => {
+    const box = document.querySelector('#home-gallery').getBoundingClientRect();
+    const tiles = [...document.querySelectorAll('#home-gallery a')];
+    const tile = tiles.find((one) => one.getBoundingClientRect().bottom > box.top + 1);
+    return { hash: tile?.hash, y: Math.round(tile?.getBoundingClientRect().top - box.top), last: tiles.at(-1)?.hash, count: tiles.length };
+  });
+async function crowd(browser, engine) {
+  const many = (from, count) => Array.from({ length: count }, (_, n) => postOf(from - n, { at: NOW - HOUR, images: [image(`m${from - n}`)] }));
+  for (const size of [{}, PHONE]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const { context, page, pages, state } = await open(browser, { ...size, media: many(3000, 300), feed: [] });
+    await page.locator(TAB).click();
+    for (let n = 1; n <= 5; n += 1) {
+      await until(page, ({ tiles }) => tiles.length >= PAGE * n, `page ${n}`);
+      if (n < 5) await scrollTo(page, 100000);
+    }
+    await page.evaluate(() => {
+      const box = document.querySelector('#home-gallery');
+      box.scrollTop = box.scrollHeight - box.clientHeight * 2.2;
+    });
+    await page.waitForTimeout(400);
+    const was = await shownAt(page);
+    const asked = pages().length;
+    state.media = [...many(3100, 100), ...state.media];
+    await pass(page, 660000);
+    for (const end = Date.now() + 8000; Date.now() < end && pages().length < asked + 5; ) await page.waitForTimeout(50);
+    await page.waitForTimeout(600);
+    const now = await shownAt(page);
+    check(`${at}: 100 new ones after 11 minutes move nothing far down`, was.count >= PAGE * 5 && same(was, now), JSON.stringify([was, now, pages().length - asked]));
+    await scrollTo(page, 0);
+    await until(page, ({ tiles }) => tiles[0].post === 3100 && tiles.length === was.count + 100, 'all of them at the top');
+    check(`${at}: and all of them are at the top`, true);
+    await context.close();
+  }
+}
+async function half(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const { context, page, pages, state, live, gone } = await open(browser, size);
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    await scrollTo(page, 100000);
+    await until(page, ({ tiles }) => tiles.length === PAGE * 2, 'the second page');
+    await scrollTo(page, 0);
+    await page.mouse.move(size.width ? 200 : 700, size.width ? 5 : 250);
+    const extra = { images: [image('first')] };
+    live(501, extra);
+    for (let id = 502; id < 602; id += 1) live(id);
+    await until(page, ({ tiles }) => tiles[0].post === 501, 'the live one');
+    const asked = pages().length;
+    state.media = [postOf(501, extra), ...MEDIA];
+    state.brokenNext = true;
+    await pass(page, 660000);
+    for (const end = Date.now() + 8000; Date.now() < end && pages().length < asked + 3; ) await page.waitForTimeout(50);
+    await page.waitForTimeout(500);
+    const now = await look(page);
+    check(`${at}: a live picture stays when the second page of a return fails`, pages().length >= asked + 3 && now.tiles[0].post === 501 && now.tiles.length === PAGE * 2 + 1, `${now.tiles[0].post} ${now.tiles.length} ${pages().length - asked}`);
+    state.brokenNext = false;
+    state.media = MEDIA;
+    await pass(page, 660000);
+    await until(page, ({ tiles }) => tiles[0].post === NEWEST, 'the one taken down meanwhile left');
+    check(`${at}: and the next whole read takes along what is gone`, true);
+    await context.close();
+  }
+}
+async function pressed(browser, engine) {
+  for (const size of [{}, PHONE]) {
+    const at = `${engine} ${size.width ?? 1440}`;
+    const { context, page, pages, state } = await open(browser, size);
+    state.brokenNext = true;
+    await page.locator(TAB).click();
+    await until(page, ({ tiles }) => tiles.length === PAGE, 'the gallery');
+    await scrollTo(page, 100000);
+    const again = page.locator('#home-gallery-more');
+    await again.waitFor();
+    await again.focus();
+    const asked = pages().length;
+    await page.keyboard.press('Enter');
+    for (const end = Date.now() + 8000; Date.now() < end && (pages().length < asked + 2 || (await slot(page)).button !== 'try again'); ) await page.waitForTimeout(50);
+    await page.waitForTimeout(200);
+    const lost = await look(page);
+    check(`${at}: try again by key that fails again keeps the focus`, lost.focus === 'home-gallery-more', lost.focus);
+    const { top } = await slot(page);
+    state.brokenNext = false;
+    await again.focus();
+    await page.keyboard.press('Enter');
+    await until(page, ({ tiles }) => tiles.length >= PAGE * 2, 'the next page');
+    await page.waitForTimeout(200);
+    const now = await look(page);
+    check(`${at}: try again by key goes on at the first new tile without a jump`, now.focus === `#p${MEDIA[PAGE].postId}` && now.top === top, `${now.focus} ${top} ${now.top}`);
+    await context.close();
+  }
+}
 async function back(browser, engine) {
   for (const size of [{}, PHONE]) {
     const { context, page, pages } = await open(browser, size);
@@ -486,7 +586,7 @@ async function phone(browser, engine) {
   check(`${engine}: a finger has the whole row`, tall);
   await context.close();
 }
-const PARTS = [sizes, keys, asks, living, further, returns, flood, back, filters, states, phone].filter((part) => !process.env.ONLY || process.env.ONLY.split(',').includes(part.name));
+const PARTS = [sizes, keys, asks, living, further, returns, flood, crowd, half, pressed, back, filters, states, phone].filter((part) => !process.env.ONLY || process.env.ONLY.split(',').includes(part.name));
 (async () => {
   await Promise.all(
     [chromium, webkit].filter((type) => !process.env.ENGINE || process.env.ENGINE === type.name()).map(async (type) => {

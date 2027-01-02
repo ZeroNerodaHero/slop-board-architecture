@@ -3,7 +3,7 @@ import { atom, useAtomValue } from 'jotai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
-import { addLive, type GalleryPage, type GalleryPages, readGalleryPage } from '@/app/board/gallery-pages'
+import { addLive, type GalleryPage, type GalleryPages, type LivePost, readGalleryPage } from '@/app/board/gallery-pages'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
 import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, putCard, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
 import { boardKeys } from '@/app/board/keys'
@@ -166,13 +166,14 @@ async function withFrames<T>(mark: string, queryKey: QueryKey, ask: (seen: numbe
   }
 }
 
-const galleryLive = atom<readonly FeedPost[]>([])
+const galleryLive = atom<readonly LivePost[]>([])
+let galleryRound = 0
 
 export function keepInGallery(posts: readonly FeedPost[]) {
   const first = queryClient.getQueryData<GalleryPages>(boardKeys.gallery)?.pages[0]
   if (!first) return
   const feed = queryClient.getQueryData<GetFeedResponse>(boardKeys.feed)?.posts ?? []
-  store.set(galleryLive, (live) => addLive(live, [...posts, ...feed], first.posts))
+  store.set(galleryLive, (live) => addLive(live, [...posts, ...feed], first, galleryRound))
 }
 
 function toFeed(post: FeedPost) {
@@ -250,9 +251,8 @@ async function galleryPage(before: number | null): Promise<GalleryPage> {
     const data = await afterWords(boardKeys.gallery, await getGallery(from, loadOptions(boardKeys.gallery)))
     return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
   }
-  const page = await readGalleryPage(queryClient.getQueryData<GalleryPages>(boardKeys.gallery), before, ask)
-  if (before === null) store.set(galleryLive, [])
-  return page
+  if (before === null) galleryRound += 1
+  return readGalleryPage(queryClient.getQueryData<GalleryPages>(boardKeys.gallery), before, galleryRound, ask)
 }
 
 export function useGalleryPages(on: boolean) {
@@ -271,7 +271,7 @@ export function useGalleryPages(on: boolean) {
   const stays = (post: FeedPost) => !removedIds.has(post.postId)
   return {
     listed: query.data?.pages.flatMap((page) => page.posts.filter(stays)),
-    live: live.filter(stays),
+    live: live.filter((one) => one.round >= (query.data?.pages[0]?.round ?? 0)).map(({ post }) => post).filter(stays),
     long: query.hasNextPage || (query.data?.pages.length ?? 0) > 1,
     failure,
     retry,
@@ -638,8 +638,7 @@ function picturesOf(frame: BoardPostRemoved): number {
 }
 
 function dropFromGallery(postId: number) {
-  const without = (posts: readonly FeedPost[]) => (posts.some((post) => post.postId === postId) ? posts.filter((post) => post.postId !== postId) : posts)
-  store.set(galleryLive, without)
+  store.set(galleryLive, (live) => live.filter(({ post }) => post.postId !== postId))
   const kept = queryClient.getQueryState<GalleryPages>(boardKeys.gallery)
   if (!kept?.data?.pages.some((page) => page.posts.some((post) => post.postId === postId))) return
   const pages = kept.data.pages.map((page) => dropFeedPost(page, postId) ?? page)

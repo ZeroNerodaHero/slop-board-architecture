@@ -135,6 +135,7 @@ export function Gallery({ place, className, under, quiet, near = true, hovers = 
   const { seen } = useFeedTab()
   const box = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
+  const older = useRef<number | null>(null)
   const held = useFeedHeld()
   const rolls = useRolls(box)
   const [away, setAway] = useState(false)
@@ -158,6 +159,23 @@ export function Gallery({ place, className, under, quiet, near = true, hovers = 
     if (items.length === 0 || left <= 0 || (el.scrollTop > 0 && left < el.clientHeight)) next()
   }
   useEffect(askMore, [items.length, more])
+
+  useEffect(() => {
+    const from = older.current
+    if (from === null || asking) return
+    const at = items.findIndex((item) => item.post.postId < from)
+    if (at < 0 && unloaded && !broken) return
+    older.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const tiles = box.current?.querySelectorAll('a')
+    const to = at < 0 && broken ? end.current?.querySelector('button') : tiles?.[at < 0 ? tiles.length - 1 : at]
+    to?.focus({ preventScroll: true })
+  }, [items.length, asking, broken, unloaded])
+
+  const askAgain = (byKey: boolean) => {
+    older.current = byKey ? (items.at(-1)?.post.postId ?? null) : null
+    next()
+  }
 
   return (
     <div
@@ -194,7 +212,7 @@ export function Gallery({ place, className, under, quiet, near = true, hovers = 
             {broken && (
               <>
                 <span className="sr-only">media did not load</span>
-                <Button id="home-gallery-more" size="sm" disabled={asking} onClick={next}>
+                <Button id="home-gallery-more" size="sm" disabled={asking} onClick={(e) => askAgain(e.detail === 0)}>
                   try again
                 </Button>
               </>
