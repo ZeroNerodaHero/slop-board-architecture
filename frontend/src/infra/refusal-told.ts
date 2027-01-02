@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { type GroupMember, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
-import type { Mark, Power, Unlisted } from '@/infra/room-changes';
+import type { Mark, ModNews, Power, Unlisted } from '@/infra/room-changes';
 import { store } from '@/infra/store';
 import { isSaid, lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
 
@@ -18,6 +18,7 @@ export interface About {
   power?: Power;
   inRow?: boolean;
   unlisted?: Unlisted;
+  news?: ModNews;
 }
 
 export interface PressError {
@@ -388,11 +389,17 @@ function withoutErrors(told: Told, isOver: (error: PressError | null | undefined
 const notDoneNow = (error: PressError, what: string): PressError => ({ ...error, what, why: `${what}: ${error.reason}`, named: `${error.about?.unlisted?.name} ${what}`, about: { ...error.about, isBan: false, power: 'ban' } });
 
 export function withNotBanned(told: Told, about: About): Told {
-  const now = <T extends PressError | null>(error: T) => (error?.about === about ? notDoneNow(error, 'not banned') : error);
-  return { ...told, line: { ...told.line, error: now(told.line.error) }, ...(told.laterErrors && { laterErrors: told.laterErrors.map(now) }) };
+  const { line, deletes, laterErrors } = told;
+  const was = errorsTold(told).find((error) => error.about === about);
+  if (!was) return told;
+  const next = notDoneNow(was, 'not banned');
+  const now = <T extends PressError | null>(error: T) => (error === was ? next : error);
+  return { ...told, line: { ...line, error: now(line.error) }, ...(deletes && { deletes: deletes.map((one) => ({ ...one, error: now(one.error), after: now(one.after) })) }), ...(laterErrors && { laterErrors: laterErrors.map(now) }) };
 }
 
-export const aboutsTold = ({ line, deletes = [], laterErrors = [] }: Told): readonly About[] => [line.error, ...deletes.map(({ error }) => error), ...laterErrors].flatMap((error) => error?.about ?? []);
+const errorsTold = ({ line, deletes = [], laterErrors = [] }: Told): readonly PressError[] => [line.error, ...deletes.map(({ error }) => error), ...laterErrors].flatMap((error) => error ?? []);
+
+export const aboutsTold = (told: Told): readonly About[] => errorsTold(told).flatMap(({ about }) => about ?? []);
 
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
   [was, open].some((one) => one && (now.line.error?.channel === one.key || lineParts(now).some(({ of = {} }) => Object.hasOwn(of, one.key)))) ? { ...now, quiet: true } : now;

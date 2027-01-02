@@ -50,6 +50,7 @@ export interface Paged<T, P extends Page<T>> {
   put: (fn: (list: T[]) => T[]) => void;
   putFull: (fn: (list: T[]) => T[]) => void;
   holds: (key: string) => boolean;
+  loaded: () => number;
 }
 
 export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P>, raw: string, keyOf: (t: T) => string, refresh: unknown): Paged<T, P> {
@@ -194,8 +195,9 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
   );
 
   const holds = useCallback((key: string) => (held.current ?? []).some((t) => keyer.current(t) === key), []);
+  const loaded = useCallback(() => held.current?.length ?? 0, []);
 
-  return { items, last, asked, total, count, more, failed, hasMore: next !== null, loadMore, put, putFull, holds };
+  return { items, last, asked, total, count, more, failed, hasMore: next !== null, loadMore, put, putFull, holds, loaded };
 }
 
 export function useModEvents(on: (event: ModListEvent) => void): void {

@@ -27,8 +27,8 @@ import { useNavigate } from 'react-router-dom';
 import { AutomodSection } from '@/app/explore/AutomodSection';
 import { closeFirst, NOTHING_TOLD, tell, withoutAbout, withoutNotice } from '@/app/explore/emote-notices';
 import { EmotesSection } from '@/app/explore/EmotesSection';
-import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
-import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
+import { clockShape, clockWords, dayWords, joined, secondsLeft, withFirst } from '@/app/explore/mod-lists';
+import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, type Paged, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { focusNowhere, KeepRowFocus } from '@/app/explore/KeepRowFocus';
 import { readAgain, roomFollowed, roomNow, turnKey, useBox, useKeptField, useLastPress } from '@/app/explore/useKeptField';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
@@ -86,10 +86,11 @@ import { forgetDoubt, isOwnShown, isOwnWord, mayStillCome, mayStillLand, ownPres
 import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
 import { type OpenForm } from '@/infra/refusal-told';
-import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
+import { banField, type ChannelField, isAbove, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import { UNREACHED } from '@/infra/unreached';
+import { whileHidden } from '@/infra/while-hidden';
 import { namedByChannel, type Part, partsText, type Press, type SavesEnd, fieldsOut, saveInTurn, savesOut, type Tell, type Titles, undone, type Unsaved, whyAlone, withoutPart } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
@@ -1131,6 +1132,28 @@ const timeoutKey = (t: GroupTimeout) => t.name;
 
 const banKey = (b: GroupBan) => b.name;
 
+async function readAsLong<T>(read: (ask: PageAsk) => Promise<Page<T>>, ask: PageAsk, { asked, loaded }: Pick<Paged<T, Page<T>>, 'asked' | 'loaded'>, keyOf: (item: T) => string): Promise<Page<T>> {
+  if (ask.cursor) return read(ask);
+  const had = () => (asked === ask.q ? loaded() : 0);
+  let page = await read({ ...ask, limit: Math.max(ask.limit ?? 0, had()) });
+  for (let held = 0; page.next_cursor !== null && page.items.length > held && page.items.length < had(); ) {
+    held = page.items.length;
+    const next = await read({ ...ask, cursor: page.next_cursor, limit: had() - held });
+    page = { ...next, items: joined(page.items, next.items, keyOf) };
+  }
+  return page;
+}
+
+function useFurther({ more, hasMore, loadMore }: Pick<Paged<unknown, Page<unknown>>, 'more' | 'hasMore' | 'loadMore'>, isMissing: boolean): void {
+  const asks = isMissing && hasMore && !more;
+  useEffect(() => {
+    if (!asks) return;
+    const later = whileHidden(loadMore);
+    if (!later.putOff()) loadMore();
+    return later.drop;
+  }, [asks, loadMore]);
+}
+
 function opensOnDelete(open: () => void) {
   return (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'Delete' && e.key !== 'Backspace') return;
@@ -1147,9 +1170,13 @@ function TimeoutsSection({ server, run }: ManageProps) {
   const [front] = told.notices;
   const lifted = useRef(new Set<string>());
   const field = useRef<HTMLInputElement | null>(null);
-  const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}`);
+  const list = usePaged<GroupTimeout, Page<GroupTimeout>>(readTimeouts, q, timeoutKey, `${server}:${tick}`);
   const now = useClock(1000, (list.items?.length ?? 0) > 0);
   useSlashFocus(() => field.current);
+
+  function readTimeouts(ask: PageAsk): Promise<Page<GroupTimeout>> {
+    return readAsLong((page) => api.groupTimeouts(server, page), ask, list, timeoutKey);
+  }
 
   useModEvents((event) => {
     if (event.what !== 'timeout') return;
@@ -1185,7 +1212,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
 
   function extend(item: GroupTimeout, add: string) {
     lifted.current.delete(item.name);
-    const toldLate = late('extended', `timeout of ${item.name}`, { about: { member: item.name, mark: 'timeout', until: item.until, power: 'kick' } });
+    const toldLate = late('extended', `timeout of ${item.name}`, { about: { member: item.name, mark: 'timeout', until: item.until, power: 'kick', inRow: true } });
     presses.timeout(server, item.name, extendedSeconds(item.until, add), { reason: item.reason, was: item.until, add: Number(add) }).catch((err: unknown) => {
       if (!toldLate(err)) fails(item.name, 'extend', err);
     });
@@ -1199,6 +1226,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
   };
   const left = withoutAbout(told, isOver);
   if (left !== told) setTold(left);
+  useFurther(list, left.notices.some(({ about }) => !list.holds(about) && (!list.asked || nameMatch(about, list.asked) !== undefined)));
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -1320,7 +1348,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
     const mine = { after: roomNow(room).save_seq ?? -1, out: true };
     read.current = mine;
     try {
-      return await api.groupBans(server, { ...ask, limit: Math.max(ask.limit ?? 0, list.items?.length ?? 0) });
+      return await readAsLong((page) => api.groupBans(server, page), ask, list, banKey);
     } catch (err) {
       mine.after = -1;
       throw err;
@@ -1349,7 +1377,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
     if (!who || listed || asked.current === who) return;
     asked.current = who;
     heard.current.delete(who);
-    const toldLate = late('banned', who, { about: { member: who, isBan: true, power: 'ban' } });
+    const toldLate = late('banned', who, { about: { member: who, isBan: true, power: 'ban', inRow: !isAbove(room, who) } });
     const same = sameAccount();
     const why = reason.trim();
     void inTurn(
@@ -1401,6 +1429,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   const rows = list.items ?? [];
   const isListed = rows.some((b) => b.name === error?.who);
   if (error && (error.ends === 'banned' ? isListed : !isListed && list.items !== null && !list.hasMore && shows(error.who))) setError(null);
+  useFurther(list, error !== null && !isListed && shows(error.who));
 
   return (
     <div className="flex flex-col gap-2.5">

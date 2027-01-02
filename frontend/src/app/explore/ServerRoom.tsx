@@ -84,7 +84,7 @@ import {
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
-import { channelTitle, lookAtBan, presses, shareRefusal, showsAny } from '@/infra/atoms/group-presses';
+import { channelTitle, lookAtBan, lookAtTimeout, presses, shareRefusal, showsAny, type Walk } from '@/infra/atoms/group-presses';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -110,6 +110,7 @@ import {
   roomInDoubtAtom,
   linkReturnsAtom,
   memberNewsAtom,
+  missedReadsAtom,
   modNewsAtom,
   revokedInvitesAtom,
   rosterMoreAtom,
@@ -117,7 +118,7 @@ import {
   setPinned
 } from '@/infra/atoms/room-atoms';
 import { mayStillLand } from '@/infra/own-saves';
-import { type ChannelRename, channelAfter, isAbove, isUnbanned, markGone, memberGone, nextEnd, seenOf, timeoutEnd, wasBanned, wasBannedSince } from '@/infra/room-changes';
+import { type ChannelRename, channelAfter, isAbove, isBannedAnew, isUnbanned, markGone, memberGone, type ModNews, nextEnd, type Power, seenOf, timeoutEnd, type Unlisted, wasBanned, wasBannedSince, withTimeoutSeen } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
@@ -2310,17 +2311,23 @@ const drawn = (said: readonly { key: string; text: string; parts: string; isRead
 
 const FORM_LINE = 'flow-root text-sm text-decrease before:invisible before:float-left before:-mr-[100%] before:w-full before:content-[attr(data-room)]';
 
-interface Look {
+interface Look extends Walk {
   is: 'owed' | 'out' | 'missed';
+  news: ModNews;
 }
 
-function buttonGone(room: GroupRoom, { power, inRow, role, member }: About): boolean {
+const lookOwed = (news: ModNews): Look => ({ is: 'owed', at: null, news });
+
+function buttonGone(room: GroupRoom, { power, inRow, role, member, unlisted }: About): boolean {
   if (power === undefined) return false;
   const perms = room.roles.find(({ id }) => id === role)?.perms;
-  return !room.perms[power] || (perms !== undefined && !reaches(room, perms)) || (inRow === true && member !== undefined && isAbove(room, member.name));
+  const name = (member ?? unlisted)?.name;
+  return !room.perms[power] || (perms !== undefined && !reaches(room, perms)) || (inRow === true && name !== undefined && isAbove(room, name));
 }
 
 const asksBans = ({ isBan, unban }: About): boolean => isBan === true || unban !== undefined;
+
+const powerToLook = ({ unlisted }: About): Power => (unlisted?.until === undefined ? 'ban' : 'kick');
 
 function ManageDialog({
   server,
@@ -2348,9 +2355,13 @@ function ManageDialog({
   const memberNews = useAtomValue(memberNewsAtom);
   const modNews = useAtomValue(modNewsAtom);
   const inDoubt = useAtomValue(roomInDoubtAtom);
-  const [lookedUp, setLookedUp] = useState<ReadonlySet<About>>(new Set());
+  const [lookedUp, setLookedUp] = useState<ReadonlySet<About | Unlisted>>(new Set());
+  const isLookedUp = (about: About) => lookedUp.has(about.unlisted ?? about);
   const linkReturns = useAtomValue(linkReturnsAtom);
+  const missedReads = useAtomValue(missedReadsAtom);
   const lookedAt = useRef(linkReturns);
+  const readsSeen = useRef(new WeakMap<Unlisted, number>());
+  const returnsSeen = useRef(new WeakMap<Unlisted, number>());
   const looks = useRef(new Map<About, Look>());
   const [lookTurn, setLookTurn] = useState(0);
   const lookedTurn = useRef(0);
@@ -2380,11 +2391,11 @@ function ManageDialog({
   const answers = tabs.some((item) => item.id === asksTab);
   const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab, withBans);
   const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), (about) => {
-    const { role, member, invite, ask, unban, mark, isBan, unlisted } = about;
-    return (role !== undefined && !room.roles.some(({ id }) => id === role)) ||    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || wasBanned(member.name, memberNews) || lookedUp.has(about))) ||
-    (unban !== undefined && (isUnbanned(room, unban, memberNews) || lookedUp.has(about))) ||
+    const { role, member, invite, ask, unban, mark, isBan, unlisted, news } = about;
+    return (role !== undefined && !room.roles.some(({ id }) => id === role)) ||    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || (room.perms.ban && (wasBanned(member.name, memberNews) || (news !== undefined && isBannedAnew(news, modNews, member.name)))) || isLookedUp(about))) ||
+    (unban !== undefined && (isUnbanned(room, unban, memberNews) || isLookedUp(about))) ||
     (member !== undefined && mark !== undefined && markGone(room, member.name, mark, memberNews, clock)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) ||
-    buttonGone(room, about) || (unlisted !== undefined && (timeoutEnd(unlisted, modNews) <= clock || wasBannedSince(unlisted, modNews) || lookedUp.has(about))) ||
+    buttonGone(room, about) || (unlisted !== undefined && (timeoutEnd(unlisted, modNews) <= clock || (room.perms.ban && wasBannedSince(unlisted, modNews)) || isLookedUp(about))) ||
     (ask !== undefined && asks.list?.some(({ name }) => name === ask) === false);
   });
   if (left !== told) setTold(left);
@@ -2407,39 +2418,65 @@ function ManageDialog({
   useEffect(() => {
     const owed = looks.current;
     const abouts = aboutsTold(told);
-    for (const [about, look] of owed)
+    for (const [about, look] of owed) {
+      const isHers = room.perms[powerToLook(about)];
       if (!abouts.includes(about)) owed.delete(about);
-      else if (look.is === 'missed' && lookedTurn.current !== lookTurn) owed.set(about, { is: 'owed' });
-    if (lookedAt.current !== linkReturns) abouts.filter(asksBans).forEach((about) => owed.set(about, { is: 'owed' }));
+      else if (look.is !== 'owed' && about.unban !== undefined && isHers && isBannedAnew(look.news, modNews, about.unban)) owed.set(about, lookOwed(modNews));
+      else if (look.is === 'missed' && lookedTurn.current !== lookTurn) {
+        if (isHers) owed.set(about, { ...look, is: 'owed' });
+        else owed.delete(about);
+      }
+    }
+    if (lookedAt.current !== linkReturns) abouts.filter(asksBans).forEach((about) => owed.set(about, lookOwed(modNews)));
+    for (const about of abouts) {
+      const { unlisted } = about;
+      if (!unlisted || (readsSeen.current.get(unlisted) ?? unlisted.reads) === missedReads) continue;
+      readsSeen.current.set(unlisted, missedReads);
+      if (!asksBans(about) && returnsSeen.current.get(unlisted) !== linkReturns) owed.set(about, lookOwed(modNews));
+    }
     lookedAt.current = linkReturns;
     lookedTurn.current = lookTurn;
     if (owed.size === 0) lookAgain.stop();
     if (inDoubt) return;
-    for (const [about, { is }] of owed) {
+    for (const [about, { is, at }] of owed) {
       const { member, unban, unlisted } = about;
       const name = unban ?? (member && memberGone(room, member, memberNews) ? member.name : unlisted?.name);
       if (is !== 'owed' || name === undefined) continue;
-      const look: Look = { is: 'out' };
+      const look: Look = { is: 'out', at, news: modNews };
       owed.set(about, look);
+      if (unlisted) returnsSeen.current.set(unlisted, linkReturns);
+      const power = powerToLook(about);
+      const isHers = () => store.get(roomAtom)?.perms[power] === true;
+      const goesOn = () => owed.get(about) === look && isHers();
+      const startsAgain = () => goesOn() && unban !== undefined && isBannedAnew(look.news, store.get(modNewsAtom), unban);
       const ends = () => {
         if (owed.get(about) === look) owed.delete(about);
         if (owed.size === 0) lookAgain.stop();
       };
       const again = (err: unknown) => {
-        if (owed.get(about) === look && lookAgain.missed(err)) owed.set(about, { is: 'missed' });
+        if (startsAgain()) return;
+        if (goesOn() && lookAgain.missed(err)) owed.set(about, { ...look, is: 'missed' });
         else ends();
       };
-      lookAtBan(server, name).then(
-        (holds) => {
-          if (holds === null) return again(null);
+      const settles = (over: boolean) => {
+        if (over) setLookedUp((now) => new Set(now).add(unlisted ?? about));
+        else if (about.isBan) setTold((now) => withNotBanned(now, about));
+      };
+      if (power === 'kick')
+        lookAtTimeout(server, name, look, goesOn).then((seen) => {
+          if (seen === 'not known') return again(null);
+          if (goesOn()) store.set(modNewsAtom, withTimeoutSeen(look.news, store.get(modNewsAtom), name, seen === 'none' ? null : seen.until));
           ends();
-          if (unlisted && !holds) setTold((now) => withNotBanned(now, about));
-          else if (unban === undefined || !holds) setLookedUp((now) => new Set(now).add(about));
-        },
-        again
-      );
+        }, again);
+      else
+        lookAtBan(server, name, look, goesOn).then((seen) => {
+          if (startsAgain()) return;
+          if (seen === 'not known') return again(null);
+          if (goesOn()) settles(unban !== undefined ? seen === 'none' : seen !== 'none' || unlisted === undefined);
+          ends();
+        }, again);
     }
-  }, [inDoubt, linkReturns, lookTurn, lookAgain, told, room, memberNews, server]);
+  }, [inDoubt, linkReturns, missedReads, lookTurn, lookAgain, told, room, memberNews, modNews, server]);
 
   useEffect(() => {
     const owed = looks.current;
@@ -2560,8 +2597,8 @@ function ManageDialog({
         ...(!isRefused && { power: undefined }),
         ...(wasUnbanned && { unban: undefined }),
         ...(phone && askIsGone(err) && { ask: undefined }),
-        ...(pressedOnIt.isBan && { isBan: !isRefused }),
-        ...(isUnlisted && { unlisted: { name: pressedOnIt.member!, until, news: modNews } })
+        ...(pressedOnIt.isBan && { isBan: !isRefused, news: modNews }),
+        ...(isUnlisted && { unlisted: { name: pressedOnIt.member!, until, news: modNews, reads: missedReads } })
       };
     };
     if (!work) return setTold((now) => withoutPress(now, own));
@@ -2575,7 +2612,7 @@ function ManageDialog({
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
         const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: aboutOf(about, err) }), ...(!channel && { named: said }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
-        if (error.about && asksBans(error.about) && returns !== store.get(linkReturnsAtom)) looks.current.set(error.about, { is: 'owed' });
+        if (error.about && asksBans(error.about) && returns !== store.get(linkReturnsAtom)) looks.current.set(error.about, lookOwed(modNews));
         if (about?.invite || about?.until !== undefined) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
