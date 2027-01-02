@@ -177,7 +177,7 @@ import {
   withoutGone,
   withoutPress,
   withoutLanded,
-  withoutOwn,
+  pressedOver,
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
@@ -2477,11 +2477,11 @@ function ManageDialog({
       const open = form.current;
       return setTold((now) => hushed(now, open));
     }
-    if (next.over) return setTold((now) => (next.whats.length === 0 ? withoutOwn(now, next.of ?? {}, form.current) : withoutUnsaved(now, next, phone)));
-    if (next.inSettings && !here.current) return;
-    if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const open = form.current;
     const sights = { line: lineInSight(line.current), form: lineInSight(formLine.current, line.current?.parentElement) };
+    if (next.over) return setTold((now) => (next.whats.length === 0 ? pressedOver(now, next, open, sights) : withoutUnsaved(now, next, phone)));
+    if (next.inSettings && !here.current) return;
+    if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const alone = next.alone && shownTab.current === tab;
     setTold((now) => withUnsaved(now, { ...next, alone }, open, sights));
   };

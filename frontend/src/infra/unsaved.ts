@@ -14,6 +14,7 @@ export interface Unsaved {
   role?: string;
   named?: string[];
   over?: true;
+  stays?: Unsaved;
   page?: true;
   inSettings?: true;
   isRange?: true;
