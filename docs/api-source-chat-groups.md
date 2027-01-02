@@ -1580,13 +1580,13 @@ The order of the saves of a group's settings. See docs/groups.md, *the order of 
 
 `fn seers_changed`: Who sees the channel was changed by a role that was made or deleted. It puts the channel's own counter up by one: once for each channel a deleted role hides, and once for each channel a role is made with. A delete that leaves another role on the channel does not count. It is not asked whether it may be written: it has been. The page's press number goes into a field of its own (`seers_by_role`), where it tells a press named in `after` from a later one and holds no save back.
 
-`fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction.
+`fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction. A part of who sees a channel that undoes nothing (`Now::Beside`) is written also when somebody else changed it since `seen`.
 
 `enum Now`: `Same` and `Other` say whether the value asked for is the stored one. `PartSame` is a save that names only a part of the value, and that part is stored. `Unheard` is for what nobody is told of (the filter): the counter stays.
 
 `fn page_key`: The account and the page's word, hashed: a page's number means nothing for another account, and the row names nobody.
 
-`fn prune`: What is older than an hour goes, beyond 64 presses an account pushes out its own oldest, and beyond 256 fields the oldest go. `gone` rises to the highest counter of a field that went.
+`fn prune`: What is older than an hour goes, beyond 64 presses an account pushes out its own oldest, and beyond 256 fields the oldest go. `gone` rises to the highest counter of a field that went. In a channel's row who sees it never goes, nor does the press number of a role (`seers_by_role`) while its page is noted for a change of who sees it.
 
 `fn changed`: The book to store, or nothing when it is as it was. A save writes it in the `UPDATE` of its value: two updates of one row in a transaction also wait for the rows it points to.
 

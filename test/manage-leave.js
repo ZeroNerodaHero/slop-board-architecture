@@ -12,6 +12,13 @@ const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
 };
 
+function addsBeside(room, name, { add, remove }) {
+  if (!add && !remove) return false;
+  const kept = room.roles.filter(({ channels }) => channels.includes(name)).map(({ id }) => id);
+  const after = [...kept.filter((id) => !remove?.includes(id)), ...(add ?? [])];
+  return kept.length > 0 && after.length > 0;
+}
+
 function inOrder(at) {
   const books = {};
   let seq = 1;
@@ -24,12 +31,13 @@ function inOrder(at) {
     const place = path.replace(/channels\/[\w-]+/, 'channels/*');
     const left = [];
     const asked = Object.keys(body).length;
+    const fits = place.endsWith('channels/*/roles') && addsBeside(at.room, path.split('/channels/')[1].split('/')[0], body);
     for (const [part, value] of Object.entries(body)) {
       const book = (books[`${place} ${part}`] ??= { at: 0, by: null, last: {}, made: {} });
       const { n, seen, after = [] } = turn?.parts?.[part] ?? turn ?? {};
       const own = (by) => by === turn?.page || after.some(([page, last]) => page === by && book.last[page] <= last);
       const changes = place.endsWith('channels/*/roles') ? Object.entries(book.made) : [[book.by, book.at]];
-      const lost = turn && (book.last[turn.page] >= n || changes.some(([by, at]) => seen < at && !own(by)));
+      const lost = turn && (book.last[turn.page] >= n || (!fits && changes.some(([by, at]) => seen < at && !own(by))));
       if (turn) book.last[turn.page] = Math.max(book.last[turn.page] ?? 0, n);
       const same = book.value === JSON.stringify(value);
       if (lost) {
@@ -551,6 +559,31 @@ for (const [part, [change, [first, second], path, key, theirs, now]] of Object.e
       await it.until(() => it.at.came.length, 2, 'saves that came');
       await it.page.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' }).first().waitFor({ timeout: 4000 }).catch(() => undefined);
       same([now(it.at.room), it.told.some((words) => words.includes('changed somewhere else'))], [stored, true], 'what is stored, and whether it is told');
+    };
+for (const by of ['the button', 'the keys'])
+  for (const [what, theirs, stored, left] of [
+    ['stays beside the role somebody else kept the channel to', ['r2'], ['r1', 'r2'], 0],
+    ['leaves the channel somebody else opened, and says so', [], [], 1]
+  ])
+    CASES[`channel visibility: a role in a first save on a slow line, sent by ${by}, ${what}`] = async (it) => {
+      const save = (roles) => it.at.saves('PUT', '/api/groups/garden/channels/music/roles', { uid: 'u2', roles });
+      const keptTo = () => it.at.room.roles.filter(({ channels }) => channels.length).map(({ id }) => id).sort();
+      if (left) save(['r2']);
+      await says(it, newsOf(it));
+      await it.into('channels');
+      await it.press('#channel-open-music');
+      it.at.slow = 'on its way';
+      await it.press('#channel-role-r1');
+      if (by === 'the button') await it.press('#channel-save');
+      else await pressSave(it.page);
+      await it.until(() => it.at.held.length, 1, 'saves on their way');
+      save(theirs);
+      newsOf(it);
+      it.at.slow = null;
+      it.at.held.splice(0)[0]();
+      if (left) await it.page.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' }).first().waitFor({ timeout: 4000 }).catch(() => undefined);
+      await wait(300);
+      same([keptTo(), it.at.lefts > 0, it.at.came.length, it.told.some((words) => words.includes('changed somewhere else'))], [stored, left > 0, 1, left > 0], 'who sees it, whether the save was left, the saves that came, and whether it is told');
     };
 CASES['channel visibility: a role taken back in a hidden channel while its save is out does not open it to everyone'] = async (it) => {
   it.at.room.channels[1].hidden = true;
