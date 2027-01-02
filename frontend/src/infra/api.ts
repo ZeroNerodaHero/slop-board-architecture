@@ -789,7 +789,7 @@ function eitherOf(limit: AbortSignal, cut?: AbortSignal): AbortSignal {
 
 export interface SaveTurn {
   cut: AbortSignal;
-  broke?: () => void;
+  broke?: (err: unknown) => void;
   pressed: Pressed;
   parts?: Record<string, Pressed>;
   late: boolean;
@@ -815,7 +815,7 @@ async function heardInTurn<T>(sent: Promise<T>, turn?: SaveTurn): Promise<T> {
   try {
     return await sent;
   } catch (err) {
-    if (err instanceof TypeError) turn?.broke?.();
+    if (err instanceof TypeError) turn?.broke?.(err);
     throw err;
   }
 }

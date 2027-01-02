@@ -2547,6 +2547,8 @@ function olderSeers(older: ChannelOwed['seers'], own: SeersChange, press: Channe
   return older && !change && !isForAll ? { roles: list } : { roles: list, change: { add, remove } };
 }
 
+const isSeersPick = (press: ChannelDraft): boolean => press.picked?.seers === true && seersPicked(press) !== 'hidden';
+
 const isTakenOff = (press: ChannelDraft): boolean => press.picked?.seers === true && seersPicked(press) === 'hidden';
 
 function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom, item: Channel, stored: StoredParts = {}): { owed: ChannelOwed; at: Partial<Record<ChannelField, number>>; owing: Record<keyof ChannelOwed, number[]>; askedBy: number | null; doubts: string[]; doubtsWas: string[] } {
@@ -3720,12 +3722,19 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     }
   }
 
-  async function sendAtOnce(asked: ChannelDraft, open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: Turn<ChannelDraft>): Promise<void> {
+  async function sendAtOnce(asked: ChannelDraft, open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed, broke }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: Turn<ChannelDraft>): Promise<void> {
+    if (broke?.field === 'seers') unanswered.current.set(lineOf(open), broke.err);
     const storedNow = storedParts.get(lineOf(open));
     const earlier = before.map((one, i) => withStood(afterStored(one, pressed[i]?.n ?? 0, storedNow?.seers)));
     const all = [...before.map((one, i) => ({ ...(sameOpening(one, open) ? earlier[i]! : withGiven(earlier[i]!, live, item)), ...(open.given && sameOpening(one, open) && { given: open.given }), refused: [...refusedOf(one).keys(), ...(!sameOpening(one, open) && isTakenBack(lineOf(open), pressed[i]?.n ?? 0, live, item) ? (['seers'] as const) : [])] })), { ...open, refused: [...refusedOf(asked).keys()] }];
     const { owed, at, owing, askedBy, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item, storedNow);
     const refused = refusedOf(asked);
+    const mayUndo = (one: ChannelDraft, i: number) => !sameOpening(one, open) && isSeersPick(one) && one.roles.length > 0 && (pressed[i]?.n ?? 0) > (storedNow?.seers?.n ?? -1);
+    if (broke?.field === 'seers' && orders && owed.seers === undefined && askedBy === null && !refused.has('seers') && isSeersPick(open) && seersPicked(open) === 'everyone' && before.some(mayUndo)) {
+      owed.seers = seersAsked(open, live, item);
+      at.seers = before.length;
+      owing.seers.push(before.length);
+    }
     if (owed.seers === undefined && !isAnswerLost(open) && !refused.has('seers') && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
     const asking = all.find((one) => one.opening === askedBy) ?? open;
     const from = (field: ChannelField): ChannelDraft => all[at[field] ?? before.length] ?? open;
@@ -4132,7 +4141,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         throw err;
       }
     };
-    const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(turn.pressed, field) });
+    const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(turn.pressed, field), broke: (err) => turn.broke?.(err, field) });
     const left: ChannelField[] = [];
     const turnedDown: ChannelField[] = [];
     const whys = new Map<ChannelField, unknown>();
