@@ -2335,6 +2335,7 @@ function hiddenAfterAll(now: ChannelDraft, press: ChannelDraft, room: GroupRoom)
 }
 
 function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles: string[]; change?: SeersChange } {
+  if (open.onItsWay !== undefined && open.cleared && open.picked?.seers === true && seersPicked(open) === 'everyone') return { roles: [] };
   const kept = keptIds(room, item);
   const back = seersPicked(open) === 'hidden' || mayHaveArrived(open.tried.seers, seersWord(kept, item.hidden), seersPicked(open)) ? [] : takenBackIds(open, kept);
   if (back.length > 0) return { roles: kept.filter((id) => !back.includes(id)), change: { add: [], remove: back } };
@@ -4157,8 +4158,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     let gone: Promise<void> | undefined;
     const tells = (field: ChannelField, err: unknown) => {
       whys.set(field, err);
-      if (field === 'seers' && leavesOlder && seersOwed(open, live, item, turn.pressed.n) === 'send') press.owes(parts.map((part) => (part.field === 'seers' ? { ...part, owed: true, answers: undefined, stored: () => false } : part)), true);
+      if (field === 'seers') owesOwn();
       press.failed(err, field);
+    };
+    const owesOwn = () => {
+      if (leavesOlder && seersOwed(open, live, item, turn.pressed.n) === 'send') press.owes(parts.map((part) => (part.field === 'seers' ? { ...part, owed: true, answers: undefined, stored: () => false } : part)), true);
     };
     let answered: ChannelField = 'seers';
     let listLost = false;
@@ -4168,6 +4172,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       answered = field;
       try {
         await sent();
+        if (field === 'seers' && sentSeers) owesOwn();
         if (!asksMore && !(isOwnLost && field === 'seers')) press.done(field);
       } catch (err) {
         const quiet = err instanceof Overtaken && !cut.aborted;
