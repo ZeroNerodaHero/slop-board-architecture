@@ -1607,6 +1607,7 @@ interface ChannelDraft {
   fresh?: boolean;
   typed?: boolean;
   nameTouched?: 'at rest' | 'over a save';
+  namedAt?: number;
   staysOn?: boolean;
   nameShown?: string;
   isRefused?: boolean;
@@ -1626,6 +1627,10 @@ const everyoneSaved = (): number => (timesSavedAll += 1);
 
 const opened = (): number => (openings += 1);
 
+let timesNamed = 0;
+
+const named = (): number => (timesNamed += 1);
+
 const sameOpening = (a: { opening: number } | null, b: { opening: number }): boolean => a?.opening === b.opening;
 
 const channelOf = (channels: Channel[] | undefined, { from, uid }: ChannelDraft): Channel | undefined =>
@@ -1634,6 +1639,9 @@ const channelOf = (channels: Channel[] | undefined, { from, uid }: ChannelDraft)
 const seersPicked = ({ roles, closed, opened }: ChannelDraft): string => seersWord(roles, closed && !opened);
 
 const isDark = ({ roles, opened, emptied }: ChannelDraft): boolean => !!emptied && roles.length === 0 && !opened;
+
+const hasNewPick = (now: ChannelDraft, before: ChannelDraft): boolean =>
+  now.cooldownPick !== before.cooldownPick || now.pressedRoles?.length !== before.pressedRoles?.length || now.cleared !== before.cleared;
 
 const alikeChannel = (a: ChannelDraft, b: ChannelDraft): boolean =>
   cleanName(a.name) === cleanName(b.name) && a.cooldown === b.cooldown && seersPicked(a) === seersPicked(b) && isDark(a) === isDark(b);
@@ -2855,7 +2863,8 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
     next.was.cooldown = stored.cooldown;
     next.tried.cooldown = [];
   }
-  if (left.includes('name') && cleanName(now.name) === cleanName(sent.name)) Object.assign(next, { from: item.name, name: item.name, typed: false });
+  const isNameHers = now.typed === true && !now.nameTouched && (!first || now.namedAt !== sent.namedAt);
+  if (left.includes('name') && !isNameHers && cleanName(now.name) === cleanName(sent.name)) Object.assign(next, { from: item.name, name: item.name, typed: false });
   return next;
 }
 
@@ -2916,6 +2925,7 @@ const refusalHears = new Set<(press: ChannelDraft, field: ChannelField, err: unk
 const ownNames = new Map<string, Set<string>>();
 const toldRange = new Map<string, { told: Unsaved; window: object }>();
 const toldLost = new Map<string, Unsaved>();
+const toldNames = new Map<string, { told: Unsaved; tell: Tell; window: { readonly current: boolean } }>();
 const toldBy = new Map<string, { opening: number; window: object; isSeers: boolean }>();
 const leftDoubts = new Map<string, { kind: 'own' | 'doubt' | 'lost' | 'comes' | 'lands' | 'beside'; press: ChannelDraft; ended?: ChannelDraft; isOwn?: boolean; why: string; of: Titles; stay: boolean; window: object }>();
 const lostSeers = new Map<string, number>();
@@ -2964,6 +2974,7 @@ onAccountLeft(() => {
   ownNames.clear();
   toldRange.clear();
   toldLost.clear();
+  toldNames.clear();
   toldBy.clear();
   leftDoubts.clear();
   lostSeers.clear();
@@ -4002,6 +4013,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const same = sameAccount();
     if (open.besideRange) setDraft((now) => now && { ...now, besideRange: undefined });
     typedAt.current = caretNow();
+    if (held.typed) {
+      const last = wantedOf.current.get(held.opening);
+      const isCarried = held.namedAt !== undefined && last !== undefined && cleanName(last.name) === cleanName(held.name) && hasNewPick(held, last);
+      const namedAt = isCarried ? held.namedAt : named();
+      held.namedAt = namedAt;
+      setDraft((now) => now && { ...now, namedAt });
+    }
     wantedOf.current.set(held.opening, held);
     if (cleanName(held.name) !== held.from) {
       if (held.typed) renamedIn.current.add(held.opening);
@@ -4022,6 +4040,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const lostEarly = toldLost.get(key);
       toldLost.delete(key);
       if (lostEarly) tell({ ...lostEarly, over: true });
+      const leftEarly = toldNames.get(key);
+      const isNameTold = leftEarly?.window.current === true && all?.whats.length === 1 && all.whats[0] === NAME_PART && all.whys[0] === leftEarly.told.whys[0];
+      if (isNameTold) toldNames.delete(key);
+      else endsNameLeft(key);
       const isGone = all !== null && isBarred(held);
       const isSeersTold = isGone && toldGone.has(by?.seers ?? held.opening);
       const refused = toldRefusals.get(key);
@@ -4081,6 +4103,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         return tell({ whats: [], whys: [], alone: false, of, over: true, ...(stays && { stays }) });
       }
       dropsOlderRefusal(key, told);
+      if (isNameTold) return;
       const early = toldRange.get(key)?.told;
       toldRange.delete(key);
       const [why = ''] = told.each?.filter((_, i) => told.whats[i] === COOLDOWN_PART) ?? (told.whats.includes(COOLDOWN_PART) ? told.whys : []);
@@ -4829,6 +4852,27 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     tell(told);
   }
 
+  const isNamedAgain = (press: ChannelDraft): boolean =>
+    allHeld<ChannelDraft>(lineOf(press)).some(({ held }) => held.typed === true && !held.nameTouched && (held.namedAt ?? 0) > (press.namedAt ?? 0));
+
+  function tellsNameLeft(press: ChannelDraft, err: unknown) {
+    const item = channelOf(roomNow(room).channels, press);
+    if (!item || !here.current) return;
+    const why = messageOf(err);
+    const told: Unsaved = { whats: [NAME_PART], whys: [why], each: [why], alone: false, of: titled(press, item, channelTitle(item.name, item)) };
+    const key = lineOf(press);
+    const early = { told, tell, window: here };
+    toldNames.set(key, early);
+    tell(told);
+    void fieldsOut(key)?.then((endOf) => toldNames.get(key) === early && endOf('name') === 'stored' && endsNameLeft(key));
+  }
+
+  function endsNameLeft(key: string) {
+    const early = toldNames.get(key);
+    toldNames.delete(key);
+    early?.tell({ ...early.told, over: true });
+  }
+
   function tellOutOfRange(now: ChannelDraft | null) {
     const live = roomNow(room);
     const item = now && channelOf(live.channels, now);
@@ -4849,6 +4893,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         dropsRefused(press, out);
       }
       if (field === 'name') dropsName(press);
+      if (field === 'name' && leftUnwritten(err) && isNamedAgain(press)) tellsNameLeft(press, err);
       if (field === 'cooldown' && !isOutOfRange(err)) dropsCooldown(press);
       else if (field === 'cooldown' && openNow.current && !sameOpening(openNow.current, press) && lineOf(openNow.current) === lineOf(press)) tellOutOfRange(openNow.current);
       const told = leaves && !!openNow.current && lineOf(openNow.current) === lineOf(press) ? refusalOf(press, err) : null;
@@ -5180,7 +5225,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           (change) => change.what === 'channel_cooldown' && change.channel === item.name && change.cooldown === cooldown,
           ({ seq }) => ({ what: 'channel_cooldown', channel: item.name, uid: item.uid, cooldown, seq })
         ).then((end) => (same() && noteAnswered(from('cooldown'), 'cooldown', turnOf('cooldown').pressed.n), end)).then(done('cooldown'), orLeft('cooldown')),
-      name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(() => same() && noteAnswered(from('name'), 'name', turnOf('name').pressed.n)).then(done('name'), orLeft('name'))
+      name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(() => same() && (noteAnswered(from('name'), 'name', turnOf('name').pressed.n), endsNameLeft(lineOf(open)))).then(done('name'), orLeft('name'))
     ]);
     if (seers && !isEndedLost && ends[1].status === 'fulfilled' && !left.includes('seers')) {
       if (same()) noteStored('seers', from('seers'), turnOf('seers').pressed.n);
@@ -5659,7 +5704,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (!left.includes('cooldown') && !turnedDown.includes('cooldown') && !isUnsent('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         if (!leftBefore.has('name')) await orLeft('name', async () => {
           const here = open.typed ? channelOf(roomFollowed(server)?.channels, open) : undefined;
-          if (nameOwed(open, live, here ?? item, turn.pressed.n)) await rename(open.from, clean, open.uid, turnOf('name'));
+          if (nameOwed(open, live, here ?? item, turn.pressed.n)) await rename(open.from, clean, open.uid, turnOf('name')).then(() => endsNameLeft(lineOf(open)));
         });
         if (![...whys.values()].some(leftUnwritten)) {
           last.current = { draft: open, saved: !isEndedLost && unsent.length === 0 && turnedDown.length === 0 && !beside && !open.gone, beside };
@@ -5672,6 +5717,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         }
         if (left.length > 0 && same()) showStored(open, left);
         if (isResting(open)) last.current = null;
+        if (left.includes('name')) last.current = null;
         if (left.includes('name')) return;
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         const after = roomNow(room);
