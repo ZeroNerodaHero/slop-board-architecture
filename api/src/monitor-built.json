@@ -5143,7 +5143,7 @@
       "what": "A board can take sexual or bloody pictures and videos, blurred until you press them.",
       "where": "threads, lists, cards and the picture viewer of a board that allows it",
       "date": "2027-01-02",
-      "pr": 0,
+      "pr": 3575,
       "how": [
         "The blur says \"nsfw\". A press shows the picture, and it stays shown until you leave the thread. A shown video starts with another press.",
         "Every board has it off for now. A board with it off refuses such a file with \"no nsfw on this board\".",
