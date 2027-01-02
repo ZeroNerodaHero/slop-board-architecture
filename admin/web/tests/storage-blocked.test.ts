@@ -154,7 +154,7 @@ async function press(key: string, value: string) {
 
 const N = 24;
 const line = Array.from({ length: N }, () => 1);
-const board = { slug: 'random', title: 'random', description: '', belong: '', dont: '', note: '', hue: 20, slots: 150, bumpLimit: 300, postMax: 4000, strictSfw: false, autoArchive: true, siteModsOnly: false, category: 'other', threads: 0, position: 0, archivedAt: null };
+const board = { slug: 'random', title: 'random', description: '', belong: '', dont: '', note: '', hue: 20, slots: 150, bumpLimit: 300, postMax: 4000, nsfw: false, autoArchive: true, siteModsOnly: false, category: 'other', threads: 0, position: 0, archivedAt: null };
 const totals = { users: 1, groups: 1, joins: 1, follows: 1, dms: 1, messages: 1, active_24h: 1, active_7d: 1, channels: 1, emotes: 1 };
 let user: string | null = 'ann';
 let editing = 'on';

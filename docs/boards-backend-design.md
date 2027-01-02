@@ -468,7 +468,6 @@ Auth none. Rate read.
       "slots": 150,
       "bumpLimit": 400,
       "postMax": 2000,
-      "strictSfw": false,
       "nsfw": false,
       "threads": 28,
       "archivedThreads": 2
@@ -865,7 +864,7 @@ These are on the admin service (`admin/api`), session cookie `admin_session`, le
 | method | path | body | result |
 | --- | --- | --- | --- |
 | GET | `/api/boards` | | every board, including archived |
-| POST | `/api/boards` | slug, title, description, belong, dont, note, hue, slots, bumpLimit, postMax, strictSfw, autoArchive, position | the board |
+| POST | `/api/boards` | slug, title, description, belong, dont, note, hue, slots, bumpLimit, postMax, nsfw, autoArchive, position | the board |
 | PATCH | `/api/boards/:slug` | any of those fields | the board |
 | POST | `/api/boards/:slug/archive` | | sets `archived_at`. 204. does not delete threads |
 | POST | `/api/boards/:slug/restore` | | clears `archived_at`. 204 |

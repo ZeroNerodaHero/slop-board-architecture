@@ -5146,7 +5146,7 @@
       "pr": 3575,
       "how": [
         "The blur says \"nsfw\". A press shows the picture, and it stays shown until you leave the thread. A shown video starts with another press.",
-        "Every board has it off for now. A board with it off refuses such a file with \"no nsfw on this board\".",
+        "An admin turns it on for a board, and it is off until then. A board with it off refuses such a file with \"no nsfw on this board\".",
         "If a board stops allowing them, each one turns into a picture that says \"oops nsfw\". Nothing is deleted.",
         "They are left out of the media tab and of link previews."
       ],
@@ -5553,7 +5553,7 @@
       "how": [
         "Drag a row to change the order boards show in.",
         "Archive hides a board and restore brings it back.",
-        "Small labels show archived, sfw and mods only boards.",
+        "Small labels show archived, nsfw and mods only boards.",
         "If two admins reorder at once, both changes are saved."
       ],
       "also": [
@@ -5593,7 +5593,7 @@
       "date": "2026-12-19",
       "pr": 1118,
       "how": [
-        "You can change the words, color, limits, strict sfw, auto archive and mods only.",
+        "You can change the words, color, limits, nsfw, auto archive and mods only.",
         "A thread limit can be 1 to 100000, and a post can be up to 8000 letters.",
         "It counts what you have not saved, and you can revert or save.",
         "Lowering the thread limit asks first, because old threads get archived."
@@ -5603,7 +5603,7 @@
         "bump limit",
         "post length",
         "mods only",
-        "sfw",
+        "nsfw",
         "edit board"
       ]
     },

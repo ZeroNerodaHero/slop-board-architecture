@@ -26,7 +26,7 @@ const NEW_BOARD: BoardFields = {
   slots: 150,
   bumpLimit: 300,
   postMax: 2000,
-  strictSfw: false,
+  nsfw: false,
   autoArchive: true,
   siteModsOnly: false,
   category: ''
@@ -51,7 +51,7 @@ const NUMBERS = [
 ] as const;
 
 const SWITCHES = [
-  { key: 'strictSfw', label: 'strict sfw' },
+  { key: 'nsfw', label: 'nsfw' },
   { key: 'autoArchive', label: 'auto archive' },
   { key: 'siteModsOnly', label: 'mods only' }
 ] as const;
@@ -82,7 +82,7 @@ export function BoardForm({ categories, onClose, onSaved, onRefused }: { categor
   const [slug, setSlug] = useState('');
   const [text, setText] = useState({ title: base.title, description: base.description, belong: base.belong, dont: base.dont, note: base.note });
   const [nums, setNums] = useState<Record<NumberKey, string>>({ hue: String(base.hue), slots: String(base.slots), bumpLimit: String(base.bumpLimit), postMax: String(base.postMax) });
-  const [flags, setFlags] = useState({ strictSfw: base.strictSfw, autoArchive: base.autoArchive, siteModsOnly: base.siteModsOnly });
+  const [flags, setFlags] = useState({ nsfw: base.nsfw, autoArchive: base.autoArchive, siteModsOnly: base.siteModsOnly });
   const [category, setCategory] = useState('');
   const { busy, error, run } = useSubmit(onRefused);
 

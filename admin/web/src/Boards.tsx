@@ -89,7 +89,7 @@ export function Boards({ onRefused }: { onRefused: () => void }) {
                     <Chip>{b.category || 'other'}</Chip>
                   </span>
                   {b.archivedAt !== null && <Chip tone="red">archived</Chip>}
-                  {b.strictSfw && <Chip tone="green">sfw</Chip>}
+                  {b.nsfw && <Chip tone="red">nsfw</Chip>}
                   {b.siteModsOnly && <Chip tone="blue">mods only</Chip>}
                 </span>
                 <span className="ml-auto flex gap-2">
