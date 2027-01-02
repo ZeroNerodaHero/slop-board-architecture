@@ -181,6 +181,7 @@ import {
   withUnsaved
 } from '@/infra/refusal-told';
 import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, saidAs, type Sent, type Tell, type Titles, undone, type Unsaved, unsavedText, whyAlone, withMore } from '@/infra/unsaved';
+import { askAgain } from '@/infra/ask-again';
 import { inTurn, pressedNow } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -2305,6 +2306,12 @@ const drawn = (said: readonly { key: string; text: string; parts: string; isRead
 
 const FORM_LINE = 'flow-root text-sm text-decrease before:invisible before:float-left before:-mr-[100%] before:w-full before:content-[attr(data-room)]';
 
+interface Look {
+  is: 'owed' | 'out' | 'missed';
+}
+
+const asksBans = ({ isBan, unban }: About): boolean => isBan === true || unban !== undefined;
+
 function ManageDialog({
   server,
   channel,
@@ -2333,7 +2340,15 @@ function ManageDialog({
   const [lookedUp, setLookedUp] = useState<ReadonlySet<About>>(new Set());
   const linkReturns = useAtomValue(linkReturnsAtom);
   const lookedAt = useRef(linkReturns);
-  const bansToLook = useRef(new Set<About>());
+  const looks = useRef(new Map<About, Look>());
+  const [lookTurn, setLookTurn] = useState(0);
+  const lookedTurn = useRef(0);
+  const [lookAgain] = useState(() =>
+    askAgain(
+      () => setLookTurn((n) => n + 1),
+      () => true
+    )
+  );
   const line = useRef<HTMLParagraphElement | null>(null);
   const formLine = useRef<HTMLParagraphElement | null>(null);
   const form = useRef<OpenForm | null>(null);
@@ -2356,7 +2371,7 @@ function ManageDialog({
   const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel), (about) => {
     const { role, member, invite, ask, unban, mark, isBan } = about;
     return (role !== undefined && !room.roles.some(({ id }) => id === role)) ||    (member !== undefined && memberGone(room, member, memberNews) && (!isBan || wasBanned(member.name, memberNews) || lookedUp.has(about))) ||
-    (unban !== undefined && isUnbanned(room, unban, memberNews)) ||
+    (unban !== undefined && (isUnbanned(room, unban, memberNews) || lookedUp.has(about))) ||
     (member !== undefined && mark !== undefined && markGone(room, member.name, mark, memberNews, clock)) || (invite !== undefined && (revoked.has(invite.code) || (invite.expires_at ?? Infinity) <= clock)) ||
     (ask !== undefined && asks.list?.some(({ name }) => name === ask) === false);
   });
@@ -2378,20 +2393,46 @@ function ManageDialog({
   }
 
   useEffect(() => {
-    const owed = bansToLook.current;
-    if (lookedAt.current !== linkReturns) aboutsTold(told).forEach((about) => about.isBan && owed.add(about));
+    const owed = looks.current;
+    const abouts = aboutsTold(told);
+    for (const [about, look] of owed)
+      if (!abouts.includes(about)) owed.delete(about);
+      else if (look.is === 'missed' && lookedTurn.current !== lookTurn) owed.set(about, { is: 'owed' });
+    if (lookedAt.current !== linkReturns) abouts.filter(asksBans).forEach((about) => owed.set(about, { is: 'owed' }));
     lookedAt.current = linkReturns;
+    lookedTurn.current = lookTurn;
+    if (owed.size === 0) lookAgain.stop();
     if (inDoubt) return;
-    for (const about of aboutsTold(told)) {
-      const { member } = about;
-      if (!owed.has(about) || !member || !memberGone(room, member, memberNews)) continue;
-      owed.delete(about);
-      lookAtBan(server, member.name).then(
-        () => setLookedUp((now) => new Set(now).add(about)),
-        () => undefined
+    for (const [about, { is }] of owed) {
+      const { member, unban } = about;
+      const name = unban ?? (member && memberGone(room, member, memberNews) ? member.name : undefined);
+      if (is !== 'owed' || name === undefined) continue;
+      const look: Look = { is: 'out' };
+      owed.set(about, look);
+      const ends = () => {
+        if (owed.get(about) === look) owed.delete(about);
+        if (owed.size === 0) lookAgain.stop();
+      };
+      lookAtBan(server, name).then(
+        (holds) => {
+          ends();
+          if (unban === undefined ? holds !== null : holds === false) setLookedUp((now) => new Set(now).add(about));
+        },
+        (err: unknown) => {
+          if (owed.get(about) === look && lookAgain.missed(err)) owed.set(about, { is: 'missed' });
+          else ends();
+        }
       );
     }
-  }, [inDoubt, linkReturns, told, room, memberNews, server]);
+  }, [inDoubt, linkReturns, lookTurn, lookAgain, told, room, memberNews, server]);
+
+  useEffect(() => {
+    const owed = looks.current;
+    return () => {
+      owed.clear();
+      lookAgain.stop();
+    };
+  }, [lookAgain]);
 
   const ends = Math.min(nextEnd(room, clock), ...aboutsTold(told).map(({ invite }) => invite?.expires_at ?? Infinity));
   useEffect(() => {
@@ -2485,7 +2526,7 @@ function ManageDialog({
   const inNotice = wordsOf(unsavedUp && withNames(unsavedUp, names), false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
-  const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, isTried, about } = {}) => {
+  const run: Run = async (work, doing = 'saved', what, afterClose, { press = `${doing} ${what ?? ''}`, thing = what, named = `${thing} not ${doing}`, asks, isTried, returns = store.get(linkReturnsAtom), about } = {}) => {
     const same = sameAccount();
     const tried = isTried ? asks?.replaceAll(': ', ':\u00a0') : undefined;
     const pressed = (pressCount.current += 1);
@@ -2502,8 +2543,9 @@ function ManageDialog({
       const said = err instanceof Unknown ? (asks ?? err.tries) : isTried && asks ? asks : named;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...(!hadMark && { mark: undefined }), ...(wasUnbanned && { unban: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: said }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : (tried ?? `not ${doing}`), why: messageOf(err), press: own, reason: whyAlone(err), ...(about && { about: { ...about, member, ...((!hadMark || (about.mark === 'below' && !surelyNotDone(err))) && { mark: undefined }), ...(wasUnbanned && { unban: undefined }), ...(phone && askIsGone(err) && { ask: undefined }), ...(about.isBan && { isBan: !surelyNotDone(err) }) } }), ...(!channel && { named: said }), ...(channel && { channel, title, mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
+        if (error.about && asksBans(error.about) && returns !== store.get(linkReturnsAtom)) looks.current.set(error.about, { is: 'owed' });
         if (about?.invite) setClock(Date.now());
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);

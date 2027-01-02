@@ -1,6 +1,8 @@
 import { sameAccount } from '@/infra/atoms/auth-atoms';
+import { linkReturnsAtom } from '@/infra/atoms/room-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import type { About } from '@/infra/refusal-told';
+import { store } from '@/infra/store';
 import type { Unsaved } from '@/infra/unsaved';
 import { useWindowUp } from '@/shared-components/window-hold';
 
@@ -11,6 +13,7 @@ export interface Own {
   asks?: string;
   isTried?: boolean;
   isPress?: boolean;
+  returns?: number;
   about?: Partial<Omit<About, 'member'>> & { member?: string };
 }
 
@@ -21,10 +24,11 @@ export function useLateError(run: Run) {
   return (doing?: string, what?: string, own?: Own) => {
     if (here.current && own?.isPress !== false) void run(null, doing, what, undefined, own);
     const same = sameAccount();
+    const returns = store.get(linkReturnsAtom);
     return (err: unknown, cause = err): boolean => {
       if (err instanceof Overtaken || !same()) return true;
       if (here.current) return false;
-      void run(() => Promise.reject(err), doing, what, undefined, { ...own, isTried: !surelyNotDone(cause) });
+      void run(() => Promise.reject(err), doing, what, undefined, { ...own, returns, isTried: !surelyNotDone(cause) });
       return true;
     };
   };

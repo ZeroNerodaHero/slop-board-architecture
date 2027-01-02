@@ -123,13 +123,14 @@ const isRunning = ({ timeout }: GroupMember, now: number): boolean => (timeout ?
 
 export const nextEnd = (room: GroupRoom, now: number): number => Math.min(...(room.roster ?? []).filter((member) => isRunning(member, now)).map(({ timeout }) => (timeout ?? 0) * 1000));
 
-export type Mark = 'timeout' | 'owner' | 'plain' | { role: string } | { lacksRole: string } | { timeoutWas: number | null };
+export type Mark = 'timeout' | 'owner' | 'plain' | 'below' | { role: string } | { lacksRole: string } | { timeoutWas: number | null };
 
 export function markGone(room: GroupRoom, name: string, mark: Mark, news: MemberNews, now: number): boolean {
   const row = rowOf(room, name);
   if (!row) return mark === 'owner' && news.get(name) === 'demoted';
   if (mark === 'owner') return !row.owner;
   if (mark === 'plain') return row.owner;
+  if (mark === 'below') return row.owner && !room.owner;
   if (mark === 'timeout') return !isRunning(row, now);
   if ('timeoutWas' in mark) return isRunning(row, now) && row.timeout !== mark.timeoutWas;
   return 'role' in mark ? !row.roles.some(({ id }) => id === mark.role) : row.roles.some(({ id }) => id === mark.lacksRole);
