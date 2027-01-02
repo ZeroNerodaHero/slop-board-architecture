@@ -2475,6 +2475,7 @@ function ManageDialog({
       return setTold((now) => hushed(now, open));
     }
     if (next.over) return setTold((now) => (next.whats.length === 0 ? withoutOwn(now, next.of ?? {}, form.current) : withoutUnsaved(now, next, phone)));
+    if (next.inSettings && !here.current) return;
     if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const open = form.current;
     const sights = { line: lineInSight(line.current), form: lineInSight(formLine.current, line.current?.parentElement) };
