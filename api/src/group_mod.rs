@@ -3853,7 +3853,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn a_late_first_save_opens_nothing_for_the_next_one_over_somebody_else() {
+    async fn a_late_first_save_hides_no_change_of_who_sees_a_channel_and_the_other_fields_end_as_before() {
         let k = keeps("svh").await;
         for save in saves_of(&k).await {
             let what = save.what;
@@ -3863,14 +3863,20 @@ mod tests {
                 k.value(&save).await;
             }
             let theirs = k.value(&save).await;
-            let first = k.says("owner", &save, 0, Some(json!({ "page": what, "n": 1 }))).await;
-            assert!(first.0.is_success() && first.1["left"].is_null(), "{what}: a first try is written as ever: {}", first.1);
+            let written = |said: &(StatusCode, Value)| said.0.is_success() && said.1["left"].is_null();
+            assert!(written(&k.says("owner", &save, 0, Some(json!({ "page": what, "n": 1 }))).await), "{what}: a first try is written as ever");
             let mine = k.value(&save).await;
             assert_ne!(mine, theirs, "{what}");
-            assert!(is_left(k.says("owner", &save, 2, Some(json!({ "page": what, "n": 2, "seen": seen }))).await), "{what}: pressed before the other change was seen");
-            let reloaded = json!({ "page": format!("new {what}"), "n": 1, "seen": seen, "after": [[what, 2]] });
-            assert!(is_left(k.says("owner", &save, 2, Some(reloaded)).await), "{what}: after a reload too");
-            assert_eq!(k.value(&save).await, mine, "{what}");
+            let late = k.says("owner", &save, 2, Some(json!({ "page": what, "n": 2, "seen": seen }))).await;
+            if what == "channel seers" {
+                assert!(is_left(late), "{what}: pressed before the other change was seen");
+                let reloaded = json!({ "page": format!("new {what}"), "n": 1, "seen": seen, "after": [[what, 2]] });
+                assert!(is_left(k.says("owner", &save, 2, Some(reloaded)).await), "{what}: after a reload too");
+                assert_eq!(k.value(&save).await, mine, "{what}");
+            } else {
+                assert!(written(&late), "{what}: {}", late.1);
+                assert_ne!(k.value(&save).await, mine, "{what}");
+            }
         }
         k.done().await;
     }
@@ -3905,27 +3911,34 @@ mod tests {
         saves_of(&k).await;
         let path = "/channels/both/roles";
         let (everyone, takes_red_off) = (json!({ "roles": [] }), json!({ "roles": [], "add": [], "remove": [red] }));
-        let yellow = k.send("POST", "owner", "/roles", json!({ "name": "yellow", "color": "#ffff00" })).await.1["id"].clone();
+        let yellow = async || k.send("POST", "owner", "/roles", json!({ "name": "yellow", "color": "#ffff00" })).await.1["id"].clone();
         let hides = json!({ "roles": [blue], "add": [], "remove": [blue] });
         let orders = [
             ("blue kept, then everyone", vec![json!({ "roles": [blue] })], false, everyone, vec![red, blue]),
             ("hidden, then red off", vec![json!({ "roles": [blue] }), hides], false, takes_red_off.clone(), vec![red]),
-            ("its only role deleted, then red off", vec![json!({ "roles": [yellow] })], true, takes_red_off, vec![red]),
+            ("its only role deleted, then red off", vec![json!({ "roles": [] })], true, takes_red_off, vec![red]),
         ];
-        for (i, (order, his, deletes, next, want)) in orders.into_iter().enumerate() {
+        let both_ways = orders.into_iter().enumerate().flat_map(|(i, order)| [(i, true, order.clone()), (i, false, order)]);
+        for (i, his_turn, (order, his, deletes, next, want)) in both_ways {
             let turned = |mut body: Value, turn: Value| {
                 body["turn"] = turn;
                 body
             };
-            let page = format!("page {i}");
+            let page = format!("page {i} {his_turn}");
+            let order = format!("{order}, his saves with a turn {his_turn}");
             assert!(k.send("PUT", "owner", path, json!({ "roles": [] })).await.0.is_success(), "{order}");
             let seen = k.seen("owner", Some("both")).await;
-            for (n, body) in his.into_iter().enumerate() {
-                let said = k.send("PUT", "helper", path, turned(body, json!({ "page": page, "n": n + 1 }))).await;
+            let role = if deletes { yellow().await } else { Value::Null };
+            for (n, mut body) in his.into_iter().enumerate() {
+                if deletes {
+                    body["roles"] = json!([role]);
+                }
+                let body = if his_turn { turned(body, json!({ "page": page, "n": n + 1 })) } else { body };
+                let said = k.send("PUT", "helper", path, body).await;
                 assert!(said.0.is_success(), "{order}: {}", said.1);
             }
             if deletes {
-                let gone = k.ask("DELETE", "helper", &format!("/roles/{}", yellow.as_str().unwrap())).send().await.unwrap();
+                let gone = k.ask("DELETE", "helper", &format!("/roles/{}", role.as_str().unwrap())).send().await.unwrap();
                 assert!(gone.status().is_success(), "{order}");
             }
             let hidden: bool = sqlx::query_scalar("SELECT hidden FROM channels WHERE server = $1 AND name = 'both'").bind(&k.group).fetch_one(&k.db).await.unwrap();
@@ -3939,6 +3952,49 @@ mod tests {
             sees.sort();
             want.sort();
             assert_eq!(sees, want, "{order}");
+            let hidden: bool = sqlx::query_scalar("SELECT hidden FROM channels WHERE server = $1 AND name = 'both'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+            assert!(!hidden, "{order}: her first role was written over it");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn waiting_saves_of_who_sees_a_channel_are_held_against_what_others_changed_alone() {
+        let k = keeps("svg").await;
+        saves_of(&k).await;
+        let [red, blue, green] = ["staff", "helpers", "shapers"].map(|name| json!([k.roles[name]]));
+        let save = async |who: &str, roles: &Value, turn: Option<Value>| {
+            let mut body = json!({ "roles": roles });
+            if let Some(turn) = turn {
+                body["turn"] = turn;
+            }
+            k.send("PUT", who, "/channels/both/roles", body).await
+        };
+        let sees = async || json!(k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect::<Vec<_>>());
+        for theirs_before in [false, true] {
+            sqlx::query("UPDATE channels SET save_turns = '{}' WHERE server = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            if theirs_before {
+                assert!(save("helper", &green, Some(json!({ "page": "h", "n": 1 }))).await.0.is_success());
+            }
+            let seen = k.seen("owner", Some("both")).await;
+            assert!(save("owner", &red, Some(json!({ "page": "p", "n": 1 }))).await.0.is_success());
+            let next = save("owner", &blue, Some(json!({ "page": "p", "n": 2, "seen": seen }))).await;
+            assert!(next.0.is_success(), "two saves in a row, he changed it before she looked {theirs_before}: {}", next.1);
+            assert_eq!(sees().await, blue);
+
+            assert!(save("owner", &green, Some(json!({ "page": "r", "n": 1 }))).await.0.is_success(), "the first save after a reload");
+            assert!(save("owner", &red, Some(json!({ "page": "p", "n": 3 }))).await.0.is_success(), "a slow one of the page before it");
+            let after = json!([["p", 3]]);
+            let waited = save("owner", &blue, Some(json!({ "page": "r", "n": 2, "seen": seen, "after": after }))).await;
+            assert!(waited.0.is_success(), "all of it is hers: {}", waited.1);
+            assert_eq!(sees().await, blue);
+
+            let seen = k.seen("owner", Some("both")).await;
+            assert!(save("owner", &red, Some(json!({ "page": "r", "n": 3 }))).await.0.is_success());
+            assert!(save("helper", &green, None).await.0.is_success());
+            assert!(is_left(save("owner", &blue, Some(json!({ "page": "r", "n": 4, "seen": seen, "after": after }))).await), "he saves without a turn between her two");
+            assert_eq!(sees().await, green);
         }
         k.done().await;
     }

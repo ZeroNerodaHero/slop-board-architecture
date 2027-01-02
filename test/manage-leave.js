@@ -25,10 +25,11 @@ function inOrder(at) {
     const left = [];
     const asked = Object.keys(body).length;
     for (const [part, value] of Object.entries(body)) {
-      const book = (books[`${place} ${part}`] ??= { at: 0, by: null, last: {} });
+      const book = (books[`${place} ${part}`] ??= { at: 0, by: null, last: {}, made: {} });
       const { n, seen, after = [] } = turn?.parts?.[part] ?? turn ?? {};
-      const before = book.by === turn?.page || after.some(([page, last]) => page === book.by && book.last[page] <= last);
-      const lost = turn && (book.last[turn.page] >= n || (seen < book.at && !before));
+      const own = (by) => by === turn?.page || after.some(([page, last]) => page === by && book.last[page] <= last);
+      const changes = place.endsWith('channels/*/roles') ? Object.entries(book.made) : [[book.by, book.at]];
+      const lost = turn && (book.last[turn.page] >= n || changes.some(([by, at]) => seen < at && !own(by)));
       if (turn) book.last[turn.page] = Math.max(book.last[turn.page] ?? 0, n);
       const same = book.value === JSON.stringify(value);
       if (lost) {
@@ -36,7 +37,10 @@ function inOrder(at) {
         delete body[part];
         continue;
       }
-      if (!same) Object.assign(book, { at: (seq += 1), by: turn?.page, value: JSON.stringify(value) });
+      if (!same) {
+        Object.assign(book, { at: (seq += 1), by: turn?.page, value: JSON.stringify(value) });
+        book.made[turn?.page ?? ''] = seq;
+      }
     }
     at.done.push(...Object.entries(body).map((part) => JSON.stringify(part)));
     if (path.endsWith('/automod')) return [200, at.store(method, path, body)[2]];
