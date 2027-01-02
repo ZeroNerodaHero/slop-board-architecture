@@ -2007,7 +2007,7 @@ function cooldownOwed(open: ChannelDraft, item: Channel): boolean {
 
 type SeersSight = { seen?: number; kept: string[]; hidden: boolean; known: string[]; isPast?: boolean };
 type SentList = { roles: string[]; change?: SeersChange };
-type LostList = { n: number; line: string; late: boolean; why: unknown; list: SentList; sight?: SeersSight; givesBack: boolean; wasHeard?: boolean };
+type LostList = { n: number; line: string; late: boolean; why: string; list: SentList; sight?: SeersSight; givesBack: boolean; wasHeard?: boolean };
 
 const isWholeEveryone = ({ roles, change }: SentList): boolean => !change && roles.length === 0;
 
@@ -3818,7 +3818,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (refusedForSure(err)) return;
     ownStored.set(lineOf(press), new Set([...(ownStored.get(lineOf(press)) ?? []), ...(list.change?.add ?? list.roles)]));
     const givesBack = list.change?.add.some((id) => !press.pressedRoles?.includes(id) && !press.sight?.kept.includes(id)) ?? false;
-    for (const opening of new Set([press.opening, ...openings])) lostLists.set(opening, [...(lostLists.get(opening) ?? []), { n, line: lineOf(press), late, why: err, list, sight: press.sight, givesBack }]);
+    for (const opening of new Set([press.opening, ...openings])) lostLists.set(opening, [...(lostLists.get(opening) ?? []), { n, line: lineOf(press), late, why: messageOf(err), list, sight: press.sight, givesBack }]);
   }
 
   function hasWholeLanded(press: ChannelDraft): boolean {
@@ -4543,7 +4543,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const orLeft = (field: keyof ChannelOwed) => (err: unknown) => {
       if (field === 'seers' || field === 'cooldown') noteEnd(out[field], err);
       if (isThere(field, err)) return done(field)();
-      if (field === 'seers' && seers) noteLost(from('seers'), err, turnOf('seers'), seers, open.opening);
+      if (field === 'seers' && seers && same()) noteLost(from('seers'), err, turnOf('seers'), seers, open.opening);
       if (leftUnwritten(err) || err instanceof Overtaken) left.push(field);
       if (leftUnwritten(err) && field === 'seers') dropOlderDoubts(from('seers'));
       if (err instanceof Overtaken) return press.overtaken(field);
@@ -4565,7 +4565,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           setChannelRoles(server, item.name, listSent(from('seers'), seers.change && seers.roles.length === 0 && (open.picked?.seers || !carried('seers')) ? open.roles : seers.roles, live, item), item.uid, seers.change, numbered(turnOf('seers'), from('seers'))),
           () => false,
           ({ roles, hidden, seq }) => (noteStands(from('seers'), hidden === true), { what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
-        )).then((end) => (noteStored('seers', from('seers'), turnOf('seers').pressed.n), dropOlderDoubts(from('seers')), end)).then(() => {
+        )).then((end) => (same() && noteStored('seers', from('seers'), turnOf('seers').pressed.n), dropOlderDoubts(from('seers')), end)).then(() => {
           if (!unsure && !carried('seers') && same()) inOpen((now) => withStart(now, open));
           return asks || done('seers')();
         }, orLeft('seers')),
@@ -4575,14 +4575,14 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           api.setChannelCooldown(server, item.name, cooldown, item.uid, turnOf('cooldown')),
           (change) => change.what === 'channel_cooldown' && change.channel === item.name && change.cooldown === cooldown,
           ({ seq }) => ({ what: 'channel_cooldown', channel: item.name, uid: item.uid, cooldown, seq })
-        ).then((end) => (noteAnswered(from('cooldown'), 'cooldown', turnOf('cooldown').pressed.n), end)).then(done('cooldown'), orLeft('cooldown')),
-      name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(() => noteAnswered(from('name'), 'name', turnOf('name').pressed.n)).then(done('name'), orLeft('name'))
+        ).then((end) => (same() && noteAnswered(from('cooldown'), 'cooldown', turnOf('cooldown').pressed.n), end)).then(done('cooldown'), orLeft('cooldown')),
+      name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(() => same() && noteAnswered(from('name'), 'name', turnOf('name').pressed.n)).then(done('name'), orLeft('name'))
     ]);
     if (seers && ends[1].status === 'fulfilled' && !left.includes('seers')) {
-      noteStored('seers', from('seers'), turnOf('seers').pressed.n);
+      if (same()) noteStored('seers', from('seers'), turnOf('seers').pressed.n);
       press.overRefused('seers', leavesOut(from('seers')));
     }
-    if (cooldown !== undefined && ends[2].status === 'fulfilled' && !left.includes('cooldown')) noteStored('cooldown', from('cooldown'), turnOf('cooldown').pressed.n);
+    if (cooldown !== undefined && ends[2].status === 'fulfilled' && !left.includes('cooldown') && same()) noteStored('cooldown', from('cooldown'), turnOf('cooldown').pressed.n);
     const itemNow = channelOf(roomNow(room).channels, open);
     const isReplaced = !item.hidden && itemNow !== undefined && keptIds(roomNow(room), itemNow).length > 0 && seersWord(keptIds(roomNow(room), itemNow)) !== seersWord(keptIds(live, item));
     const isOver = asks && owed.seers === undefined && (isReplaced || (item.hidden === true && (doubts.length === 0 || read.has(open.opening)))) && !asksNow(asking);
@@ -4856,8 +4856,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (leftUnwritten(err) && answered === 'seers') dropOlderDoubts(open);
         if (answered === 'seers') noteUnanswered(open, err);
         listLost ||= answered === 'seers' && !refusedForSure(err) && !(err instanceof Overtaken);
-        if (list) noteLost(open, err, turn, list);
-        const isUnsure = !refusedForSure(err) && !leftUnwritten(err) && !(err instanceof Overtaken) && !(err instanceof TypeError);
+        if (list && same()) noteLost(open, err, turn, list);
+        const isUnsure = same() && !refusedForSure(err) && !leftUnwritten(err) && !(err instanceof Overtaken) && !(err instanceof TypeError);
         if (field === 'cooldown' && isUnsure) {
           lostCooldowns.set(lineOf(open), turn.pressed.n);
         }
@@ -4995,7 +4995,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
             (now) => withLost(now, open, part, keptIds(live, item)),
             sentSeers
           );
-          noteStored('seers', open, turn.pressed.n);
+          if (same()) noteStored('seers', open, turn.pressed.n);
           press.overRefused('seers', leavesOut(open));
           dropOlderDoubts(open);
           isStored = true;
@@ -5018,8 +5018,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
             ),
             (tried) => ({ ...tried, cooldown: [...tried.cooldown, open.cooldown] })
           );
-          noteAnswered(open, 'cooldown', turn.pressed.n);
-          noteStored('cooldown', open, turn.pressed.n);
+          if (same()) {
+            noteAnswered(open, 'cooldown', turn.pressed.n);
+            noteStored('cooldown', open, turn.pressed.n);
+          }
           isStored = true;
         });
         if (!same()) return;

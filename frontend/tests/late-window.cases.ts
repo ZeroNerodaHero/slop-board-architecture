@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import { afterEach, beforeEach, mock } from 'node:test'
 
 import { event, go, leave as leavePage, link, openPage, pass, release, says, see, setStage, settle, stage } from './fake-page.ts'
@@ -37,7 +38,13 @@ const { ExplorePage } = await import('../src/app/explore/ExplorePage.tsx')
 const { JoinPage } = await import('../src/app/join/JoinPage.tsx')
 const { ServerPage } = await import('../src/app/explore/ServerRoom.tsx')
 const { RefusalsAway } = await import('../src/shared-components/RefusalNotice.tsx')
-await import('../src/app/explore/ManageSections.tsx')
+registerHooks({
+  load(url, context, next) {
+    const got = next(url, context)
+    return url.endsWith('/ManageSections.tsx') ? { ...got, source: `${String(got.source)}\nexport const notes = { lostLists, lostSeers, lostCooldowns, ownStored, storedParts, answeredAt }` } : got
+  }
+})
+const { notes } = (await import('../src/app/explore/ManageSections.tsx')) as unknown as { notes: Record<string, Map<unknown, unknown>> }
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts')
 const servers = await import('../src/infra/atoms/groups-atoms.ts')
@@ -24031,6 +24038,54 @@ test('another account that comes while a log out waits stays logged in, and gets
   await letAllGo()
   await pass(6_000)
   assert.deepEqual([outs(), end.done, store.get(auth.meAtom), fieldSaves, stage.shown], [0, false, 'bob', ['about: one'], []])
+})
+
+const noted = () => Object.keys(notes).filter((list) => notes[list]!.size > 0)
+const CHANGES: [string, () => Promise<unknown>][] = [
+  ['who sees it', () => press('channel-role-red')],
+  ['cooldown', () => press('channel-cooldown-30')]
+]
+const LATE_ENDS: [string, (() => void) | null][] = [
+  ['runs out', null],
+  ['fails', () => (lost = [/^PUT /, noLink])],
+  ['is stored', () => undefined]
+]
+for (const [field, change] of CHANGES)
+  for (const [end, ends] of LATE_ENDS)
+    for (const sent of ['alone', 'with a later one at once'])
+      test(`channel window, ${field}: the lists of a visit end with the account, also when a save sent ${sent} ${end} after the log out`, async () => {
+        await openOne()
+        slow = /^PUT /
+        await change()
+        await saveKey()
+        if (sent !== 'alone') {
+          await press('channel-role-blue')
+          await press('channel-cooldown-60')
+          await saveKey()
+          globalThis.dispatchEvent(new Event('pagehide'))
+          await settle()
+        }
+        assert.equal(waits.length > 0, true)
+        void auth.logoutAll()
+        await pass(100)
+        assert.equal(store.get(auth.meAtom), null)
+        ends?.()
+        while (ends && waits.length > 0) {
+          for (const { go } of waits.splice(0)) go()
+          await pass(500)
+        }
+        await pass(60_000)
+        assert.deepEqual(noted(), [])
+        await become('bob')
+        assert.deepEqual([noted(), stage.shown], [[], []])
+      })
+
+test('channel window: a lost save keeps the words of its error for the visit', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[1]![1])
+  assert.deepEqual([...notes.lostLists!.values()].flat().map((one) => (one as { why: unknown }).why), ['database error'])
+  assert.equal(inWindow(), 'channel visibility not saved: database error')
 })
 
 test('a save a log out waits for keeps the number and the sight of its press', async () => {
