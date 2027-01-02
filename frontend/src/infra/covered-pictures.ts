@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 const FILE = /^\/api\/(chat-images|chat-videos)\//;
 const MARK = /over":\s*"data:image\//;
+const MOST_OPEN = 4000;
 const ANY = /\/api\/chat-(images|videos)\//;
 
 interface Covered {
@@ -15,12 +16,19 @@ export interface CoveredPicture {
 }
 
 const covered = new Map<string, Covered>();
+const open = new Set<string>();
 const listeners = new Set<() => void>();
 let changes = 0;
 let telling = false;
 
 const fileOf = (src: string) => src.split('?')[0] ?? src;
 const isFile = (src: unknown): src is string => typeof src === 'string' && FILE.test(src);
+
+function toldOpen(src: string) {
+  open.delete(src);
+  open.add(src);
+  if (open.size > MOST_OPEN) for (const oldest of open) return void open.delete(oldest);
+}
 
 function changed() {
   changes++;
@@ -35,11 +43,13 @@ function changed() {
 function take(srcs: readonly unknown[], cover: unknown, fresh: boolean) {
   const files = srcs.filter(isFile).map(fileOf);
   if (files.length === 0) return;
-  if (!fresh && files.some((src) => covered.has(src))) return;
+  if (!fresh && files.some((src) => covered.has(src) || open.has(src))) return;
   if (typeof cover !== 'string' || !cover.startsWith('data:image/')) {
+    if (fresh) files.forEach(toldOpen);
     if (files.filter((src) => covered.delete(src)).length > 0) changed();
     return;
   }
+  for (const src of files) open.delete(src);
   const known = files.flatMap((src) => covered.get(src) ?? [])[0];
   if (known?.cover === cover && files.every((src) => covered.get(src) === known)) return;
   const one = known ?? { cover, shown: false };
@@ -61,7 +71,7 @@ function walk(data: unknown, fresh: boolean) {
 }
 
 export function learnCovered(data: unknown, text?: string) {
-  if (text !== undefined && !(MARK.test(text) || (covered.size > 0 && ANY.test(text)))) return;
+  if (text !== undefined && !ANY.test(text)) return;
   walk(data, true);
 }
 

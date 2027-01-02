@@ -74,6 +74,17 @@ test('a fresh answer without the cover lifts it, an old copy never does', () => 
   assert.equal(isCovered(pic('c1')), false)
 })
 
+test('an old copy read after a fresh answer does not bring a lifted cover back', () => {
+  const src = '/api/chat-videos/h1'
+  learn({ thread: { posts: [{ images: [{ id: 'h1', src: pic('h1') }], file: { kind: 'video', src, poster: pic('h2') } }] } })
+  const old = [{ thumb: pic('h1'), thumbCover: COVER }, { kind: 'video', src, poster: pic('h2'), cover: COVER }]
+  learnKeptCovers(old, JSON.stringify(old))
+  for (const one of [pic('h1'), pic('h2'), src]) assert.equal(isCovered(one), false, one)
+  learn({ src: pic('h1'), cover: COVER })
+  learnKeptCovers([{ thumb: pic('h1') }], JSON.stringify(old))
+  assert.equal(isCovered(pic('h1')), true)
+})
+
 test('only board pictures and a data picture count', () => {
   learn({ src: 'https://example.com/a.png', cover: COVER })
   learn({ src: pic('d1'), cover: 'https://example.com/a.png' })
