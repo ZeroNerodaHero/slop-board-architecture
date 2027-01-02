@@ -57,6 +57,7 @@ pub(crate) fn by(who: Uuid, turn: &Option<Turn>) -> By<'_> {
 pub(crate) enum Now {
     Same,
     PartSame,
+    Beside,
     Other,
     Unheard,
 }
@@ -138,6 +139,8 @@ pub(crate) struct Book {
     fields: BTreeMap<String, Field>,
     #[serde(skip)]
     dirty: bool,
+    #[serde(skip)]
+    of_channel: bool,
 }
 
 pub(crate) fn left() -> ApiError {
@@ -183,9 +186,15 @@ impl Book {
                 }
                 _ => changed_at > seen && !kept.and_then(|kept| kept.by.as_ref()).is_some_and(mine),
             });
-            spent || moved
+            let unknown = match kept {
+                Some(kept) if kept.by.is_some() || (kept.at > 0 && kept.rest.is_some()) => 0,
+                Some(kept) => kept.rest.unwrap_or(changed_at),
+                None => changed_at,
+            };
+            let fits = now == Now::Beside && press.seen.is_some_and(|seen| seen >= unknown);
+            spent || (moved && !fits)
         });
-        let changes = !lost && now == Now::Other;
+        let changes = !lost && matches!(now, Now::Beside | Now::Other);
         if changes || mine.is_some() {
             self.dirty = true;
             let kept = self.fields.entry(field.to_owned()).or_insert_with(|| Field { at: changed_at, ..Field::default() });
@@ -243,6 +252,9 @@ impl Book {
 
     fn forgets(&mut self, field: &str, at: i64) {
         let name_gone = self.gone_of(NAME);
+        if self.of_channel && !self.fields.contains_key(SEERS) {
+            self.fields.insert(SEERS.to_owned(), Field { rest: Some(self.gone), ..Field::default() });
+        }
         if at > self.gone || field == NAME {
             self.name_gone = Some(if field == NAME { name_gone.max(at) } else { name_gone });
         }
@@ -251,13 +263,17 @@ impl Book {
 
     fn prune(&mut self, secs: i64) {
         let old = |at: i64| at < secs - KEPT_SECS;
-        for field in self.fields.values_mut() {
-            field.pages.retain(|_, (_, at)| !old(*at));
+        let makers: Vec<String> = self.fields.get(SEERS).filter(|_| self.of_channel).map(|seers| seers.made.keys().chain(&seers.by).cloned().collect()).unwrap_or_default();
+        for (name, field) in &mut self.fields {
+            field.pages.retain(|page, (_, at)| !old(*at) || (name == SEERS_BY_ROLE && makers.contains(page)));
         }
-        let forgotten: Vec<(String, i64)> = self.fields.iter().filter(|(_, field)| old(field.secs)).map(|(name, field)| (name.clone(), field.at)).collect();
+        let is_kept = |name: &str, field: &Field| name == SEERS_BY_ROLE && field.pages.keys().any(|page| makers.contains(page));
+        let forgotten: Vec<(String, i64)> = self.fields.iter().filter(|(name, field)| old(field.secs) && !is_kept(name, field)).map(|(name, field)| (name.clone(), field.at)).collect();
         for (name, at) in forgotten {
             self.forgets(&name, at);
-            self.fields.remove(&name);
+            if !self.of_channel || name != SEERS {
+                self.fields.remove(&name);
+            }
         }
         let mut presses: HashMap<String, Vec<(i64, String, String)>> = HashMap::new();
         for (name, field) in &self.fields {
@@ -314,7 +330,7 @@ pub(crate) async fn of_group(tx: &mut sqlx::PgConnection, group: &str) -> Result
 pub(crate) async fn of_channel(tx: &mut sqlx::PgConnection, channel: Uuid) -> Result<Option<(String, i32, Book)>, sqlx::Error> {
     let stored: Option<(String, i32, Value)> =
         sqlx::query_as("SELECT name, cooldown, save_turns FROM channels WHERE uid = $1 FOR NO KEY UPDATE").bind(channel).fetch_optional(tx).await?;
-    Ok(stored.map(|(name, cooldown, book)| (name, cooldown, Book::of(book))))
+    Ok(stored.map(|(name, cooldown, book)| (name, cooldown, Book { of_channel: true, ..Book::of(book) })))
 }
 
 #[cfg(test)]
@@ -655,6 +671,70 @@ mod tests {
             let keeps = book.fields[field].rest.is_some() || !book.fields[field].made.is_empty();
             assert_eq!((keeps, book.asks(field, Some((ann, &says("p", 2, 0, json!([])))), Now::Other)), (want == Way::Left, want), "{field}");
         }
+    }
+
+    #[test]
+    fn the_press_of_a_role_is_kept_as_long_as_the_change_it_made() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let now = chrono::Utc::now().timestamp();
+        let an_hour_later = |book: &mut Book| {
+            for field in book.fields.values_mut() {
+                field.secs -= KEPT_SECS + 5;
+                field.pages.values_mut().for_each(|(_, at)| *at -= KEPT_SECS + 5);
+            }
+            book.asks_at("cooldown", "", Some((moss, &turn("q", 1))), Now::Other, now);
+            *book = Book { of_channel: true, ..Book::of(book.changed().unwrap()) };
+        };
+        let mut book = Book { of_channel: true, ..Book::default() };
+        book.seers_changed(Some((ann, &turn("p", 3))));
+        an_hour_later(&mut book);
+        an_hour_later(&mut book);
+        assert_eq!(book.asks("seers", Some((ann, &says("tab", 1, 0, json!([])))), Now::Other), Way::Left, "another tab had not seen it");
+        assert_eq!(book.asks("seers", Some((ann, &says("older", 1, 0, json!([["p", 2]])))), Now::Other), Way::Left, "the delete came after the presses it names");
+        assert_eq!(book.asks("seers", Some((moss, &says("his", 1, 0, json!([["p", 3]])))), Now::Other), Way::Left, "it was not his");
+        assert_eq!(book.asks("seers", Some((ann, &says("new", 1, 0, json!([["p", 3]])))), Now::Other), Way::Write, "her own delete");
+        for n in 0..=MAKERS_KEPT as i64 {
+            book.asks("seers", Some((moss, &says(&format!("m{n}"), 1, book.seq(), json!([])))), Now::Other);
+        }
+        an_hour_later(&mut book);
+        assert!(!book.fields.contains_key(SEERS_BY_ROLE), "it goes with the change it made");
+    }
+
+    #[test]
+    fn what_other_fields_of_a_channel_did_an_hour_ago_holds_back_nobody_who_sets_who_sees_it() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let now = chrono::Utc::now().timestamp();
+        let stored = |book: &mut Book| Book { of_channel: true, ..Book::of(book.changed().unwrap()) };
+        for theirs in [false, true] {
+            let mut book = Book { of_channel: true, ..Book::default() };
+            if theirs {
+                book.asks_at("seers", "", Some((moss, &turn("q", 1))), Now::Other, now - KEPT_SECS - 9);
+            }
+            let heard = book.seq();
+            book.asks_at("cooldown", "", Some((ann, &turn("p", 1))), Now::Other, now - KEPT_SECS - 5);
+            book.asks_at("name", "", Some((ann, &turn("p", 2))), Now::Other, now);
+            let mut book = stored(&mut book);
+            assert!(!book.fields.contains_key("cooldown"));
+            if theirs {
+                assert_eq!(book.asks("seers", Some((ann, &says("old", 1, heard - 1, json!([])))), Now::Other), Way::Left, "his change is not forgotten");
+            }
+            assert_eq!(book.asks("seers", Some((ann, &says("p", 3, heard, json!([])))), Now::Other), Way::Write, "nobody else changed who sees it since");
+            let mut book = stored(&mut book);
+            assert_eq!(book.asks("seers", Some((moss, &says("q", 2, heard, json!([])))), Now::Other), Way::Left, "her change is one he had not seen");
+        }
+        for of_channel in [false, true] {
+            let mut book = Book { of_channel, ..Book::default() };
+            book.asks_at("seers", "", Some((moss, &turn("q", 1))), Now::Other, now - KEPT_SECS - 9);
+            book.asks_at("name", "", Some((moss, &turn("q", 2))), Now::Other, now);
+            let mut book = Book { of_channel, ..Book::of(book.changed().unwrap()) };
+            assert_eq!((book.gone, book.fields.contains_key("seers")), (1, of_channel));
+            assert_eq!(book.asks("about", Some((ann, &says("p", 1, 0, json!([])))), Now::Other), Way::Left, "the other fields are judged as before");
+        }
+        let mut book = Book { of_channel: true, ..Book::of(json!({ "seq": 9, "gone": 9 })) };
+        book.asks_at("cooldown", "", None, Now::Other, now - KEPT_SECS - 5);
+        let mut book = stored(&mut book);
+        assert_eq!(book.asks("seers", Some((ann, &says("p", 1, 8, json!([])))), Now::Other), Way::Left, "what was forgotten before may have been who sees it");
+        assert_eq!(book.asks("seers", Some((ann, &says("r", 1, 9, json!([])))), Now::Other), Way::Write);
     }
 
     #[test]
