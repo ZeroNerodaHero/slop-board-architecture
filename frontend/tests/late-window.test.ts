@@ -18239,6 +18239,56 @@ for (const [how, taps] of [['put back', ['channel-cooldown-30', 'channel-cooldow
     assert.deepEqual([[...new Set(puts.filter((put) => put.includes('cooldown')))], stage.shown, has('channel-name')], [[taps.length > 0 ? 'one/cooldown 0' : 'one/cooldown 15'], [], true])
   })
 
+for (const [part, pick, path, lights] of [
+  ['cooldown', 'channel-cooldown-15', COOLDOWN_PUT, 'cooldown-15'],
+  ['role', 'channel-role-red', ROLES_PUT, 'role-red']
+] as const)
+  for (const how of ['in turn', 'at once'] as const)
+    for (const end of ['is stored', 'is refused', 'was changed somewhere else'] as const)
+      test(`settings: the form opened again stays while the ${part} saved after a name is on its way, and tells it there when that ${end}, ${how}`, async () => {
+        storing = true
+        await openOne()
+        slow = /^PUT /
+        await nameAndSave('news')
+        await pickAndSave(pick)
+        await press('channel-cancel')
+        await press('channel-open-one')
+        if (how === 'at once') {
+          lost = [PUT_ONE, () => (lost = null, noLink())]
+          waits.splice(0, 1)[0]!.go()
+          await pass(300)
+        }
+        const name = waits.findIndex(({ ask }) => PUT_ONE.test(ask))
+        waits.splice(name, 1)[0]!.go()
+        await pass(300)
+        keptAs('news')
+        await pass(300)
+        assert.deepEqual([has('channel-name') && propsAt('channel-name').value, lit(lights), inWindow()], ['news', [true], ''])
+        assert.ok(waits.some(({ ask }) => path.test(ask)), 'the later part is still out')
+        if (end !== 'is stored') lost = [path, () => (end === 'is refused' ? says(403, { error: 'not allowed' }) : saveLeft())]
+        else if (part === 'cooldown') byOther({ cooldown: 15 })
+        await answerAll()
+        lost = null
+        await pass(300)
+        const line = `channel ${part === 'role' ? 'visibility' : part} not saved: ${end === 'is refused' ? 'not allowed' : 'changed somewhere else'}`
+        assert.deepEqual([has('channel-name'), inWindow(), stage.shown], end === 'is stored' ? [false, '', []] : [true, line, []])
+      })
+
+for (const [part, pick] of [['cooldown', 'channel-cooldown-15'], ['role', 'channel-role-red']] as const)
+  test(`settings: a ${part} refused before the name beside it is stored is told in the untouched form opened again, which stays`, async () => {
+    await openOne()
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await pickAndSave(pick)
+    await press('channel-cancel')
+    await press('channel-open-one')
+    lost = [/\/(cooldown|roles)$/, () => (lost = null, says(403, { error: 'not allowed' }))]
+    await answerAll()
+    keptAs('news')
+    await pass(300)
+    assert.deepEqual([has('channel-name') && propsAt('channel-name').value, inWindow(), stage.shown], ['news', `channel ${part === 'role' ? 'visibility' : part} not saved: not allowed`, []])
+  })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
