@@ -4187,6 +4187,109 @@ mod tests {
         k.done().await;
     }
 
+    type Arrived = ((StatusCode, Value), (Vec<uuid::Uuid>, bool));
+
+    fn left_and_hidden() -> Arrived {
+        ((StatusCode::CONFLICT, json!({ "error": "changed somewhere else", "code": "save_left" })), (vec![], true))
+    }
+
+    async fn who_sees_both(k: &Keeps) -> (Vec<uuid::Uuid>, bool) {
+        let hidden = sqlx::query_scalar("SELECT hidden FROM channels WHERE server = $1 AND name = 'both'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        (k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect(), hidden)
+    }
+
+    async fn yellow_alone_keeps_both(k: &Keeps, who: &str, turn: Value) -> (uuid::Uuid, Value) {
+        let (status, made) = k.send("POST", "owner", "/roles", json!({ "name": "yellow", "color": "#ffff00" })).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        let yellow = made["id"].as_str().unwrap().parse().unwrap();
+        let (status, said) = k.send("PUT", who, "/channels/both/roles", json!({ "roles": [yellow], "turn": turn })).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(who_sees_both(k).await, (vec![yellow], false));
+        (yellow, k.seen("owner", Some("both")).await)
+    }
+
+    async fn deletes_yellow(k: &Keeps, who: &str, yellow: uuid::Uuid, turn: Option<Value>) {
+        let gone = k.ask("DELETE", who, &format!("/roles/{yellow}"));
+        let gone = if let Some(turn) = turn { gone.json(&json!({ "turn": turn })) } else { gone };
+        assert_eq!(gone.send().await.unwrap().status(), StatusCode::NO_CONTENT, "{who} deletes yellow");
+        assert_eq!(who_sees_both(k).await, (vec![], true), "the delete hides the channel");
+    }
+
+    async fn hers_arrives(k: &Keeps, mut body: Value, turn: Value) -> Arrived {
+        body["turn"] = turn;
+        let said = k.send("PUT", "owner", "/channels/both/roles", body).await;
+        (said, who_sees_both(k).await)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn everyone_that_waited_is_left_when_someone_with_only_the_power_over_roles_deleted_the_only_role() {
+        let k = keeps("gya").await;
+        saves_of(&k).await;
+        let mut ends = Vec::new();
+        for (what, turn) in [("cat's page sends its turn", Some(json!({ "page": "cat's", "n": 1 }))), ("cat's page sends no body", None)] {
+            let (yellow, seen) = yellow_alone_keeps_both(&k, "helper", Value::Null).await;
+            k.hold("shaper", yellow).await;
+            deletes_yellow(&k, "shaper", yellow, turn).await;
+            ends.push((what, hers_arrives(&k, json!({ "roles": [] }), json!({ "page": format!("hers, {what}"), "n": 2, "seen": seen })).await));
+        }
+        let want: Vec<_> = ends.iter().map(|(what, _)| (*what, left_and_hidden())).collect();
+        assert_eq!(ends, want, "her page had not heard the delete when it sent everyone");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn everyone_of_the_page_she_loaded_away_is_left_when_she_deleted_the_only_role_on_the_new_one() {
+        let k = keeps("gyc").await;
+        saves_of(&k).await;
+        let (yellow, seen) = yellow_alone_keeps_both(&k, "owner", json!({ "page": "old", "n": 1 })).await;
+        deletes_yellow(&k, "owner", yellow, Some(json!({ "page": "new", "n": 1 }))).await;
+        let end = hers_arrives(&k, json!({ "roles": [] }), json!({ "page": "old", "n": 2, "seen": seen })).await;
+        assert_eq!(end, left_and_hidden(), "the old page is gone, so nobody reads this answer");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn everyone_that_answers_the_question_is_left_when_it_was_pressed_before_the_only_role_was_deleted() {
+        let k = keeps("gye").await;
+        saves_of(&k).await;
+        let (yellow, seen) = yellow_alone_keeps_both(&k, "helper", Value::Null).await;
+        deletes_yellow(&k, "helper", yellow, Some(json!({ "page": "his", "n": 1 }))).await;
+        let end = hers_arrives(&k, json!({ "roles": [] }), json!({ "page": "hers", "n": 2, "seen": seen })).await;
+        assert_eq!(end, left_and_hidden(), "her press 1 never arrived, and she pressed everyone before the delete");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn everyone_sent_as_she_left_the_page_is_left_when_the_only_role_was_deleted_on_its_way() {
+        let k = keeps("gyf").await;
+        saves_of(&k).await;
+        let (yellow, seen) = yellow_alone_keeps_both(&k, "helper", Value::Null).await;
+        let (status, said) = k.send("PUT", "owner", "/channels/both/cooldown", json!({ "seconds": 30, "turn": { "page": "hers", "n": 1 } })).await;
+        assert!(status.is_success(), "the cooldown everyone waits behind: {said}");
+        deletes_yellow(&k, "helper", yellow, Some(json!({ "page": "his", "n": 1 }))).await;
+        let end = hers_arrives(&k, json!({ "roles": [] }), json!({ "page": "hers", "n": 2, "seen": seen })).await;
+        assert_eq!(end, left_and_hidden(), "her page was gone before it heard the delete, so nobody reads this answer");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_tick_that_waited_and_says_what_it_had_seen_is_left_when_the_only_role_was_deleted() {
+        let k = keeps("gyg").await;
+        saves_of(&k).await;
+        let blue = k.roles["helpers"];
+        let (yellow, seen) = yellow_alone_keeps_both(&k, "helper", Value::Null).await;
+        deletes_yellow(&k, "helper", yellow, Some(json!({ "page": "his", "n": 1 }))).await;
+        let tick = json!({ "roles": [yellow, blue], "add": [blue], "remove": [] });
+        let end = hers_arrives(&k, tick, json!({ "page": "hers", "n": 2, "seen": seen })).await;
+        assert_eq!(end, left_and_hidden(), "her page had not heard the delete when it sent blue, and blue is not stored");
+        k.done().await;
+    }
+
     #[tokio::test]
     #[ignore]
     async fn waiting_saves_of_who_sees_a_channel_are_held_against_what_others_changed_alone() {
