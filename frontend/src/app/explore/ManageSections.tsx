@@ -2944,6 +2944,7 @@ interface SeenSeers {
 const seenSeers = new Map<string, SeenSeers>();
 const endedAlls = new WeakSet<ChannelDraft>();
 const endedOut = new WeakSet<ChannelDraft>();
+const hidByDelete = new WeakSet<ChannelDraft>();
 let answered: { line: string; n: number } | undefined;
 const theirsHears = new Set<(line: string) => void>();
 const surelyRefused = new Map<string, { why: unknown; ids: string[] }>();
@@ -3047,12 +3048,13 @@ function isOwnChange(line: string, was: SeenSeers, now: SeenSeers): boolean {
   return reached.some((one) => wordOf(one) === wordOf(now));
 }
 
-function endsAlls(line: string) {
+function endsAlls(line: string, isHidByDelete: boolean) {
   const isOut = (n: number) => [...(savesOn.get(line) ?? [])].some((one) => one.field === 'seers' && one.n === n);
   for (const { held, n } of allHeld<ChannelDraft>(line, true)) {
     if (!isPressedAll(held) || endedAlls.has(held) || n <= (allsLanded.get(line) ?? -1) || (answered?.line === line && answered.n === n)) continue;
     endedAlls.add(held);
     if (isOut(n)) endedOut.add(held);
+    if (isHidByDelete) hidByDelete.add(held);
   }
   for (const one of [...lostLists.values()].flat()) if (one.line === line && isWholeEveryone(one.list) && lostSeers.get(line) === one.n) lostSeers.delete(line);
   for (const hears of theirsHears) hears(line);
@@ -3073,7 +3075,7 @@ function hearsSeers(room: GroupRoom) {
     const was = seen && { ...seen, kept: seen.kept.filter((id) => room.roles.some((role) => role.id === id)) };
     const now = { kept: keptIds(room, item), hidden: item.hidden === true };
     seenSeers.set(line, now);
-    if (was && room.perms.channels && !isOwnChange(line, was, now)) endsAlls(line);
+    if (was && room.perms.channels && !isOwnChange(line, was, now)) endsAlls(line, now.hidden && seen.kept.length > 0 && was.kept.length === 0);
   }
 }
 
@@ -5131,7 +5133,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (field === 'seers') noteSure(from('seers'), err, seers);
       if (isThere(field, err)) return done(field)();
       if (field === 'seers' && seers && same()) noteLost(hasEndedOut() ? ([...before, asked][at.seers ?? before.length] ?? asked) : from('seers'), err, turnOf('seers'), seers, open.opening);
-      if (field === 'seers' && hasEndedOut() && (leftUnwritten(err) || !refusedForSure(err))) {
+      const isLeftHidden = leftUnwritten(err) && [...before, asked].some((one) => hidByDelete.has(one));
+      if (field === 'seers' && hasEndedOut() && !isLeftHidden && (leftUnwritten(err) || !refusedForSure(err))) {
         isEndedLost = true;
         return press.overtaken(field);
       }
@@ -5516,7 +5519,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       } catch (err) {
         if (err instanceof PickEnded) return press.done(field);
         const quiet = err instanceof Overtaken && !cut.aborted;
-        if (field === 'seers' && hasEndedOut() && (!cut.aborted || err instanceof TypeError) && (leftUnwritten(err) || !refusedForSure(err))) {
+        if (field === 'seers' && hasEndedOut() && !(leftUnwritten(err) && hidByDelete.has(asked)) && (!cut.aborted || err instanceof TypeError) && (leftUnwritten(err) || !refusedForSure(err))) {
           isEndedLost = true;
           return cut.aborted ? undefined : press.overtaken('seers');
         }
