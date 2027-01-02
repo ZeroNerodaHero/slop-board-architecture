@@ -14511,6 +14511,29 @@ for (const [when, byKey] of [['before', false], ['before', true], ['after', fals
     assert.deepEqual([about, turn.parts], ['words more', { about: { n: turn.n, seen: 12 } }])
   })
 
+for (const [later, closes] of [['words more', false], ['theirs', true]] as const)
+  test(`channel window: an about typed on while its save is out, before another owner's about is heard, ${closes ? 'closes the window when it reads the same as theirs' : 'stays and is sent over it by the next press'}`, async () => {
+    room = counted({ about: 'old' })
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-about', 'words')
+    slow = /^PUT /
+    await submit('channel-edit-about')
+    type('channel-edit-about', later)
+    lost = [PUT_ONE, () => says(200, channelOf('one', { about: 'words', save_seq: 11 }))]
+    heard({ what: 'channel_about', channel: 'one', about: 'theirs', uid: 'one', seq: 12 })
+    await settle()
+    await land()
+    await pass(500)
+    lost = null
+    assert.deepEqual([has(SHUT.edit), stage.shown, windowSent().map(({ about }) => about)], [!closes, [], ['words']])
+    if (closes) return
+    assert.deepEqual([propsAt('channel-edit-about').value, propsAt('channel-edit-submit').disabled], [later, false])
+    await submit('channel-edit-about')
+    await pass(500)
+    assert.deepEqual([has(SHUT.edit), stage.shown, windowSent().map(({ about }) => about)], [false, [], [later]])
+  })
+
 test("channel window: an about already out before another owner's about is heard keeps its number when the page is left", async () => {
   room = counted({ about: 'old' })
   await arrive('/groups/slop')
@@ -14660,6 +14683,103 @@ test('channel window: letters typed while a save is out stay when somebody else 
   type('channel-edit-about', 'later')
   await theirNews()
   assert.deepEqual(windowShows().slice(0, 2), ['other', 'later'])
+})
+
+for (const [what, was, sent, later, title] of [
+  ['about', '', 'words', 'words and more', 'edit #one'],
+  ['name', 'one', 'news', 'newsroom', 'edit #news']
+] as const)
+  for (const byKey of [false, true])
+    test(`channel window, ${what}: letters typed while its save is out stay once it is stored and go with the next press, by ${byKey ? 'the save keys' : 'the form'}`, async () => {
+      const box = `channel-edit-${what}`
+      const save = () => (byKey ? saveKey() : submit(box))
+      const shows = () => [propsAt('channel-edit-title').children, propsAt(box).value, propsAt('channel-edit-submit').disabled, propsAt('channel-edit-submit').children]
+      await arrive('/groups/slop')
+      await press('channel-edit-one')
+      assert.equal(propsAt(box).value, was)
+      type(box, sent)
+      slow = /^PUT /
+      await save()
+      type(box, later)
+      assert.deepEqual(shows(), ['edit #one', later, true, 'saving…'])
+      lost = [PUT_ONE, () => says(200, channelOf(title.slice(6), { uid: 'one', about: what === 'about' ? sent : '' }))]
+      await land()
+      await pass(500)
+      lost = null
+      assert.deepEqual([has(SHUT.edit), stage.shown, windowSent().map((one) => one[what])], [true, [], [sent]])
+      assert.deepEqual(shows(), [title, later, false, 'save'])
+      await save()
+      await pass(500)
+      assert.deepEqual([has(SHUT.edit), stage.shown, windowSent().map((one) => one[what])], [byKey, [], [later]])
+      if (byKey) await shutOne(SHUT.edit)
+    })
+
+for (const [what, sent, order, ...after] of [
+  ['about', 'words', 'letters typed and taken away', 'words and', 'words'],
+  ['about', 'words', 'a space typed at the end', 'words '],
+  ['name', 'news', 'letters typed and taken away', 'newsroom', 'news'],
+  ['name', 'news', 'a key the box does not take', 'news!']
+] as const)
+  test(`channel window, ${what}: ${order} while its save is out leaves nothing to save, so it closes once that is stored`, async () => {
+    const box = `channel-edit-${what}`
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type(box, sent)
+    slow = /^PUT /
+    await submit(box)
+    for (const words of after) type(box, words)
+    await land()
+    await pass(500)
+    assert.deepEqual([has(SHUT.edit), stage.shown, windowSent().map((one) => one[what])], [false, [], [sent]])
+  })
+
+test('channel window, name: emptied while its save is out it stays open and empty with save off once that is stored', async () => {
+  await nameLate()
+  type('channel-edit-name', '')
+  await land()
+  await pass(500)
+  assert.deepEqual([has(SHUT.edit), stage.shown, windowSent().map(({ name }) => name)], [true, [], ['news']])
+  assert.deepEqual([propsAt('channel-edit-title').children, ...windowShows(), propsAt('channel-edit-submit').children], ['edit #news', '', '', true, 'save'])
+  await shutOne(SHUT.edit)
+})
+
+for (const [what, late, sent, later] of [['about', editLate, 'words', 'words and more'], ['name', nameLate, 'news', 'newsroom']] as const)
+  test(`channel window, ${what}: a second press while its save is out does nothing, and the next one sends the later letters`, async () => {
+    const box = `channel-edit-${what}`
+    await late()
+    type(box, later)
+    await submit(box)
+    assert.deepEqual([windowSent().map((one) => one[what]), propsAt('channel-edit-submit').disabled], [[sent], true])
+    lost = [PUT_ONE, () => says(200, channelOf(what === 'name' ? sent : 'one', { uid: 'one', about: what === 'about' ? sent : '' }))]
+    await land()
+    await pass(500)
+    lost = null
+    assert.deepEqual([has(SHUT.edit), stage.shown, windowSent()], [true, [], []])
+    assert.deepEqual([propsAt(box).value, propsAt('channel-edit-submit').disabled], [later, false])
+    await submit(box)
+    await pass(500)
+    assert.deepEqual([has(SHUT.edit), stage.shown, windowSent().map((one) => one[what])], [false, [], [later]])
+  })
+
+test('channel window: a letter typed in the name and taken away while an about is out closes it once that is stored, though an older rename may still land', async () => {
+  await nameLate()
+  slow = null
+  lost = [ONE_UNREAD, noLink]
+  await land()
+  await pass(12_000)
+  lost = null
+  await shutOne(SHUT.edit)
+  const before = stage.shown.length
+  windowSent()
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  type('channel-edit-name', 'onee')
+  type('channel-edit-name', 'one')
+  await land()
+  await pass(500)
+  assert.deepEqual([has(SHUT.edit), stage.shown.slice(before), windowSent().map(({ name, about }) => [name, about])], [false, [], [[undefined, 'words']]])
 })
 
 test('channel window: the group read asked before a refusal does not fill it, the one asked after it does', async () => {

@@ -1080,6 +1080,103 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     await leave(it, LEAVES['the page is loaded again']);
     same([it.at.came, now(it.at.room), it.told], [[], 'one', []], 'saves that came after the page was left, what is stored, and what is told');
   };
+  for (const hand of ['enter', 'the button']) {
+    const typesOn = async (it, keys, slow = 'on its way') => {
+      await windowOpens(it);
+      await it.page.locator(`#${id}`).fill('one');
+      it.at.slow = slow;
+      await HANDS[hand](it, id, '#channel-edit-submit');
+      await it.until(() => it.at.held.length, 1, 'saves on their way');
+      if (hand === 'the button') await it.press(`#${id}`);
+      for (const key of keys) await it.page.keyboard.press(key);
+      same(await windowButton(it), 'saving\u2026', 'the button');
+    };
+    const isStored = async (it) => {
+      it.at.slow = null;
+      it.at.held.splice(0).forEach((answer) => answer());
+      await it.until(() => now(it.at.room), 'one', 'what is stored');
+    };
+    const title = what === 'name' ? 'edit #one' : 'edit #music';
+    const stays = async (it, shows, isOn = true) => {
+      await it.page.locator('#channel-edit-submit').filter({ hasText: /^save$/ }).waitFor();
+      await wait(400);
+      same([await it.page.locator('#channel-edit-title').innerText(), await it.page.locator(`#${id}`).inputValue(), await it.page.locator('#channel-edit-submit').isEnabled(), it.at.came.length, it.told], [title, shows, isOn, 1, []], 'the heading, the field, save, how often it was sent, and what is told');
+    };
+    const sendsRest = async (it, words) => {
+      await HANDS[hand](it, id, '#channel-edit-submit');
+      await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+      same([now(it.at.room), it.at.came.length, it.told], [words, 2, []], 'what is stored, how often it was sent, and what is told');
+    };
+    const closes = async (it, words = 'one') => {
+      await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+      await wait(400);
+      same([now(it.at.room), it.at.came.length, it.told], [words, 1, []], 'what is stored, how often it was sent, and what is told');
+    };
+    CASES[`channel window, ${what}: letters typed after ${hand} stay in the open window once the save is stored, and the next press stores them`] = async (it) => {
+      await typesOn(it, 'more');
+      await isStored(it);
+      await stays(it, 'onemore');
+      same(now(it.at.room), 'one', 'what is stored');
+      await sendsRest(it, 'onemore');
+    };
+    CASES[`channel window, ${what}: pressed again by ${hand} while the save is out nothing is sent, and the next press stores the later letters`] = async (it) => {
+      await typesOn(it, 'more');
+      if (hand === 'enter') await it.page.keyboard.press('Enter');
+      else await it.page.locator('#channel-edit-submit').click({ force: true });
+      await wait(200);
+      same([await it.page.locator('#channel-edit-submit').isDisabled(), it.at.came.length], [true, 1], 'save is off, and how often it was sent');
+      await isStored(it);
+      await stays(it, 'onemore');
+      await sendsRest(it, 'onemore');
+    };
+    if (what === 'name')
+      CASES[`channel window, name: emptied after ${hand} it stays open and empty with save off once the save is stored`] = async (it) => {
+        await typesOn(it, ['Backspace', 'Backspace', 'Backspace']);
+        await isStored(it);
+        await stays(it, '', false);
+      };
+    if (what === 'about') {
+      for (const [later, which] of [['more', 'stay and are stored over it by the next press'], ['', 'close it when they read the same']])
+        CASES[`channel window, about: letters typed after ${hand} before another owner's about is heard ${which}`] = async (it) => {
+          await typesOn(it, 'more', 'stored');
+          it.at.saves('PUT', '/api/groups/garden/channels/music', { about: later ? 'theirs' : 'onemore', uid: 'u2' });
+          await says(it, newsOf(it));
+          it.at.slow = null;
+          it.at.held.splice(0).forEach((answer) => answer());
+          if (!later) return closes(it, 'onemore');
+          await stays(it, 'onemore');
+          return sendsRest(it, 'onemore');
+        };
+      CASES[`channel window, about: a letter typed in the name and taken away after ${hand} closes it once the save is stored, though an older rename may still land`] = async (it) => {
+        it.at.breaks = 'every';
+        await windowPress(it, 'name', null, 'songs');
+        await it.page.locator('#channel-edit-status').filter({ hasText: 'could not reach the server' }).waitFor();
+        it.at.breaks = null;
+        await it.press('#channel-edit-status-ok');
+        await it.press('#channel-edit button:has-text("cancel")');
+        await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+        it.at.came.length = 0;
+        it.told.length = 0;
+        await typesOn(it, []);
+        await it.press('#channel-edit-name');
+        for (const key of ['End', 'x', 'Backspace']) await it.page.keyboard.press(key);
+        same(await it.page.locator('#channel-edit-name').inputValue(), 'music', 'the name');
+        await isStored(it);
+        await closes(it);
+        same(it.at.room.channels[1].name, 'music', 'the stored name');
+      };
+    }
+    for (const [order, keys, shows] of [
+      ['letters typed and taken away', ['m', 'o', 'Backspace', 'Backspace'], 'one'],
+      what === 'name' ? ['a key the field does not take', ['!'], 'one'] : ['a space typed at the end', ['Space'], 'one ']
+    ])
+      CASES[`channel window, ${what}: ${order} after ${hand}, it closes once the save is stored`] = async (it) => {
+        await typesOn(it, keys);
+        same(await it.page.locator(`#${id}`).inputValue(), shows, 'the field');
+        await isStored(it);
+        await closes(it);
+      };
+  }
   CASES[`channel window, ${what}: broken off once while the page stays, it is stored, nothing is told and its button stays off`] = async (it) => {
     it.at.breaks = 'the first';
     await windowOut(it, what, 'on its way');
@@ -1696,6 +1793,35 @@ for (const [how, save] of [
     same(WINDOW.name[1](it.at.room), 'music', 'what is stored');
   };
 }
+CASES['channel window, name: on a phone, over the page of its channel, it stays once the rename is stored, the address moves in place, the drawer stays open and one step back closes only the window'] = async (it) => {
+  if (!it.phone) return;
+  const { page } = it;
+  const at = (path) => page.waitForURL((url) => url.pathname === path);
+  const behind = () => page.evaluate(() => {
+    const row = document.querySelector('#group-drawer [id^="channel-edit-"]');
+    const { x, y, width } = row?.getBoundingClientRect() ?? {};
+    return [row?.checkVisibility({ visibilityProperty: true }) ?? false, x, y, width, history.length];
+  });
+  await page.goto(`${it.at.url}/groups/garden/music`);
+  await windowOpens(it);
+  await page.locator('#channel-edit-name').fill('songs');
+  it.at.slow = 'on its way';
+  await page.locator('#channel-edit-name').press('Enter');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  await page.keyboard.type('more');
+  const was = await behind();
+  same(was[0], true, 'the drawer before the save is stored');
+  it.at.slow = null;
+  it.at.held.splice(0).forEach((answer) => answer());
+  await at('/groups/garden/songs');
+  await wait(600);
+  same(await behind(), was, 'the drawer, a place in it and the steps');
+  same([await page.locator('#channel-edit-name').inputValue(), await windowButton(it), it.told], ['songsmore', 'save', []], 'the field, the button, and what is told');
+  await page.goBack();
+  await page.locator('#channel-edit').waitFor({ state: 'detached' });
+  await wait(600);
+  same([new URL(page.url()).pathname, await behind(), it.told], ['/groups/garden/songs', was, []], 'the address, the drawer, and what is told');
+};
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {

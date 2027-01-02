@@ -871,12 +871,16 @@ export function ServerPage({ server }: { server: string }) {
     wasMissing.current = missing;
   }, [missing]);
 
-  const drawerAt = drawerPlace(channel, voiceView.view);
+  const nowCalled = (name: string) => channelAfter(name, renames ?? []);
+  const voiceAt = nowCalled(search.get('voice') ?? '');
+  const drawerAt = { channel: nowCalled(channel), view: room?.channels?.some((item) => isVoice(item) && item.name === voiceAt) ? voiceAt : null };
   const [drawerWas, setDrawerWas] = useState(drawerAt);
-  if (drawerWas !== drawerAt) {
+  if (drawerPlace(drawerWas.channel, drawerWas.view) !== drawerPlace(drawerAt.channel, drawerAt.view)) {
     setDrawerWas(drawerAt);
-    setDrawer(false);
-    setPinSheet(false);
+    if (drawerPlace(nowCalled(drawerWas.channel), drawerWas.view && nowCalled(drawerWas.view)) !== drawerPlace(drawerAt.channel, drawerAt.view)) {
+      setDrawer(false);
+      setPinSheet(false);
+    }
   }
 
   const [pinView, setPinView] = useState(voiceView.view);
@@ -1493,6 +1497,15 @@ const withSeen = ({ seen, seenIn }: ReturnType<typeof shownOf>, from: ReturnType
 
 const withField = (now: ReturnType<typeof shownOf>, from: typeof now, field: keyof Typing) => ({ ...now, [field]: from[field], opened: { ...now.opened, [field]: from[field] }, ...withSeen(now, from, field) });
 
+type Words = { name: string; about: string };
+type Shown = Words & { base: ReturnType<typeof shownOf>; stored: ReturnType<typeof shownOf> | null };
+
+const hasLaterLetters = (pressed: Words, { base, stored, ...now }: Shown) =>
+  (['name', 'about'] as const).some((field) => {
+    const isNewer = stored !== null && stored.seen[field]! > base.seen[field]!;
+    return now[field] !== pressed[field] && now[field] !== base[field] && !(isNewer && now[field] === stored[field]);
+  });
+
 const fieldsNotSaved = (sent: string[], err: unknown): string[] => (leftUnwritten(err) ? (leftOf(err) ?? sent) : sent);
 
 const partsNotSaved = (channel: string, title: string, err: unknown, sent: Sent): Unsaved =>
@@ -1541,6 +1554,11 @@ function ChannelDialog({
   }, [held]);
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
+  const shown: Shown = { name: clean, about: about.trim(), base, stored: own ? shownOf(own) : null };
+  const latest = useRef(shown);
+  useLayoutEffect(() => {
+    latest.current = shown;
+  });
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
   const isNameBack = !hasSentName && clean === base.opened.name;
   const nameOwed = () => editing !== undefined && ((clean !== base.name && !isNameBack) || (typed.name > 0 && ((hasSentName && own !== undefined && own.name !== clean) || mayStillLand([server, editing.uid ?? base.name], 'name', clean))));
@@ -1693,7 +1711,9 @@ function ChannelDialog({
     if (end.saved) {
       const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });
       const fields = [...(isRenamed ? ['name' as const] : []), ...(reworded ? ['about' as const] : [])];
-      setBase((now) => fields.reduce((next, field) => withField(next, saved, field), now));
+      const withSaved = (now: typeof base) => fields.reduce((next, field) => withField(next, saved, field), now);
+      setBase(withSaved);
+      latest.current = { ...latest.current, base: withSaved(latest.current.base) };
       settle(fields, typed);
     } else
       for (const err of end.errors) {
@@ -1715,7 +1735,7 @@ function ChannelDialog({
       return;
     }
     if (editing) {
-      if (await saveEdit()) close();
+      if ((await saveEdit()) && !hasLaterLetters(shown, latest.current)) close();
       return;
     }
     setSending(true);
