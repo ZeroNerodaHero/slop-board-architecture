@@ -38,7 +38,11 @@ A board post, the first of a thread or a comment, gets the same card from the sa
 
 Limits, all a minute: 20 posts with a link per address (`rl:unfurl:board:ip:<address>`), 20 parts per poster (`rl:unfurl:board:who:<poster hash>`), 60 for all boards together (`rl:unfurl:boards`). Over the last two the post may be tried again a minute later.
 
-Older posts: when somebody opens a thread (the view the page sends, never the read itself), up to 3 posts with a link that were never tried are queued, once in 10 seconds per thread, the oldest first. `unfurl:post:<id>` remembers a try for a day, so a page that gives nothing is asked once a day at most. The posts are not changed.
+Older posts: when somebody opens a thread (the view the page sends, never the read itself), up to 3 posts with a link that were never tried are queued, once in 10 seconds per thread, the oldest first. The posts are not changed.
+
+`unfurl:post:<id>` is the mark that a post was tried. While its job waits and runs the mark lasts 5 minutes, longer than a job can live (2 minutes in the list, 30 seconds of work), so two apis never read the same link side by side. Once the card is stored or the site gave none, the mark lasts a day, so a page that gives nothing is asked once a day at most. A site that is still being read after 25 seconds counts as one that gave none. A job that is lost on the way (the database refused, the 30 seconds passed, the api stopped) leaves the short mark, and the post is tried again when its thread is next opened after that. `unfurl:post-asked:<id>` counts those tries: the fourth within a day sets the long mark at once, so a page that stops the api each time is not read every 5 minutes.
+
+An api that was told to stop takes no new job from either list. They wait for another api, or for the next one.
 
 The picture is public as long as its post is there. Deleting a post takes its rows and pictures along in one step and marks them `media_removed`. The table has no foreign key, so a version of the api that does not know it can still delete a post, and every api takes off what such a delete left every 10 minutes (`board_cards::sweep`), without the lease of the chat pictures' sweep, which an older version may hold. An older version also skips the event and never reads the list `unfurl:post-jobs`. Closed threads stay in the archive with their pictures and cards. A moderator who takes a picture down leaves the card without it.
 

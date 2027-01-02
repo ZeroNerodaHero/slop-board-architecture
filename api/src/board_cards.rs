@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use tokio::time::{timeout_at, Instant};
 use url::Url;
 use uuid::Uuid;
 
@@ -20,6 +22,9 @@ pub(crate) const AT_ONCE: usize = 2;
 const QUEUE_KEEP: i64 = 300;
 const QUEUE_TTL_SECS: i64 = 3600;
 const TRIED_SECS: i64 = 24 * 3600;
+const ASKED_SECS: i64 = 300;
+const LOST_AT_MOST: i64 = 3;
+const READ_WITHIN: Duration = Duration::from_secs(25);
 const AGAIN_SECS: i64 = 60;
 const WINDOW_SECS: i64 = 60;
 const PER_POSTER: i64 = 20;
@@ -94,6 +99,10 @@ fn tried_key(post: i64) -> String {
     format!("unfurl:post:{post}")
 }
 
+fn asked_key(post: i64) -> String {
+    format!("unfurl:post-asked:{post}")
+}
+
 async fn over(s: &AppState, key: &str, most: i64) -> bool {
     match ratelimit::hit(&s.redis, key, WINDOW_SECS).await {
         Ok((n, _)) => n > most,
@@ -109,9 +118,13 @@ async fn queue(r: &mut Redis, post: i64) -> redis::RedisResult<bool> {
     if waiting >= QUEUE_KEEP {
         return Ok(false);
     }
-    let first: Option<String> = redis::cmd("SET").arg(tried_key(post)).arg(1).arg("NX").arg("EX").arg(TRIED_SECS).query_async(r).await?;
+    let first: Option<String> = redis::cmd("SET").arg(tried_key(post)).arg(1).arg("NX").arg("EX").arg(ASKED_SECS).query_async(r).await?;
     if first.is_none() {
         return Ok(false);
+    }
+    let (asked,): (i64,) = redis::pipe().incr(asked_key(post), 1).expire(asked_key(post), TRIED_SECS).ignore().query_async(r).await?;
+    if asked > LOST_AT_MOST {
+        r.expire::<_, ()>(tried_key(post), TRIED_SECS).await?;
     }
     let raw = json!(Job { post, at: unfurl::now_ms() }).to_string();
     redis::pipe().lpush(QUEUE, raw).ignore().expire(QUEUE, QUEUE_TTL_SECS).ignore().query_async::<()>(r).await?;
@@ -164,17 +177,26 @@ async fn look_back(s: &AppState, thread: Uuid) -> Result<usize, ApiError> {
 }
 
 pub(crate) async fn run(s: &AppState, job: Job) {
-    let tried = if unfurl::fresh(job.at) { make(s, job.post).await } else { Ok(Tried::Later) };
-    match tried {
-        Ok(Tried::Kept | Tried::NoCard) => {}
-        Ok(Tried::Later) => {
-            let _: Result<(), _> = s.redis.clone().expire(tried_key(job.post), AGAIN_SECS).await;
-        }
-        Err(e) => log::warn!("board cards: post {}: {}", job.post, e.message()),
+    run_within(s, job, READ_WITHIN).await;
+}
+
+async fn run_within(s: &AppState, job: Job, reading: Duration) {
+    if unfurl::now_ms() - job.at >= ASKED_SECS * 1000 {
+        return;
+    }
+    let tried = if unfurl::fresh(job.at) { make(s, job.post, reading).await } else { Ok(Tried::Later) };
+    let mut r = s.redis.clone();
+    let marked: redis::RedisResult<()> = match tried {
+        Ok(Tried::Kept | Tried::NoCard) => redis::cmd("SET").arg(tried_key(job.post)).arg(1).arg("EX").arg(TRIED_SECS).query_async(&mut r).await,
+        Ok(Tried::Later) => redis::pipe().expire(tried_key(job.post), AGAIN_SECS).ignore().del(asked_key(job.post)).ignore().query_async(&mut r).await,
+        Err(e) => return log::warn!("board cards: post {}: {}", job.post, e.message()),
+    };
+    if let Err(e) = marked {
+        log::warn!("board cards: post {}: mark: {e}", job.post);
     }
 }
 
-async fn make(s: &AppState, public_id: i64) -> Result<Tried, ApiError> {
+async fn make(s: &AppState, public_id: i64, reading: Duration) -> Result<Tried, ApiError> {
     let row: Option<(Uuid, String, Vec<u8>, String, String, Vec<String>)> = sqlx::query_as(
         "SELECT p.id, p.body, p.poster_hash, b.slug, t.slug, ARRAY(SELECT c.part FROM board_post_cards c WHERE c.post_id = p.id)
          FROM board_posts p JOIN board_threads t ON t.id = p.thread_id JOIN boards b ON b.id = t.board_id
@@ -186,13 +208,20 @@ async fn make(s: &AppState, public_id: i64) -> Result<Tried, ApiError> {
     let Some((id, body, poster, board, thread, have)) = row else { return Ok(Tried::NoCard) };
     let post = Waiting { id, public_id, board, thread };
     let mut tried = Tried::NoCard;
+    let until = Instant::now() + reading;
     for (part, url) in missing(&body, &have) {
         if over(s, &format!("rl:unfurl:board:who:{}", crate::boards::hex_of(&poster)), PER_POSTER).await || over(s, "rl:unfurl:boards", ALL_BOARDS).await {
             return Ok(Tried::Later);
         }
-        let read = match part {
-            Part::Card => card_of(s, &url).await,
-            Part::Still => still_of(s, &url).await,
+        let read = async {
+            match part {
+                Part::Card => card_of(s, &url).await,
+                Part::Still => still_of(s, &url).await,
+            }
+        };
+        let Ok(read) = timeout_at(until, read).await else {
+            log::info!("board cards: post {public_id}: reading the {} took too long", part.name());
+            return Ok(tried);
         };
         if let Some((card, picture)) = read {
             if keep(s, &post, part, card, picture).await? == Tried::Kept {
@@ -400,6 +429,10 @@ pub(crate) mod tests {
         run(s, Job { post, at: unfurl::now_ms() }).await;
     }
 
+    pub(crate) async fn try_queued(s: &AppState, post: i64, secs_ago: i64, reading: Duration) {
+        run_within(s, Job { post, at: unfurl::now_ms() - secs_ago * 1000 }, reading).await;
+    }
+
     pub(crate) async fn queued(s: &AppState, post: i64) -> Vec<String> {
         let mut r = s.redis.clone();
         let all: Vec<String> = r.lrange(QUEUE, 0, -1).await.unwrap();
@@ -412,6 +445,10 @@ pub(crate) mod tests {
 
     pub(crate) async fn tried_for(s: &AppState, post: i64) -> i64 {
         s.redis.clone().ttl(tried_key(post)).await.unwrap()
+    }
+
+    pub(crate) async fn minutes_pass(s: &AppState, post: i64, minutes: i64) {
+        let _: bool = s.redis.clone().expire(tried_key(post), tried_for(s, post).await - minutes * 60).await.unwrap();
     }
 
     pub(crate) async fn read_again(s: &AppState, thread: Uuid) -> usize {

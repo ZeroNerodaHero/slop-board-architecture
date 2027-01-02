@@ -142,6 +142,9 @@ where
             continue;
         };
         let Ok(slot) = slots.clone().acquire_owned().await else { return };
+        if crate::socket::draining() {
+            return;
+        }
         let queue = crate::slots::key(list);
         let popped: Result<Option<(String, String)>, _> = c.brpop(queue.as_ref(), POP_SECS).await;
         let raw = match popped {
@@ -743,6 +746,28 @@ mod tests {
         assert_eq!(from_row(None, false), None);
         assert_eq!(parse_stored(Some("")), None);
         assert_eq!(parse_stored(Some(&serde_json::to_string(&embed).unwrap())), Some(embed));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_api_that_stops_leaves_new_jobs_to_another() {
+        if std::env::var_os("STOPPING_FRESH_PROCESS").is_none() {
+            let name = "unfurl::tests::an_api_that_stops_leaves_new_jobs_to_another";
+            let run = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--ignored", "--nocapture"]).env("STOPPING_FRESH_PROCESS", "1").output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::default()).await;
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let mut r = s.redis.clone();
+        let list: &'static str = Box::leak(format!("unfurl:test-jobs:{}", std::process::id()).into_boxed_str());
+        r.lpush::<_, _, ()>(list, 7).await.unwrap();
+        crate::socket::start_drain();
+        let ended = tokio::time::timeout(Duration::from_secs(3), work(s, url, list, 1, |_, _: i64| async {})).await;
+        let left: i64 = r.llen(list).await.unwrap();
+        r.del::<_, ()>(list).await.unwrap();
+        assert_eq!((ended.is_ok(), left), (true, 1));
     }
 
     #[tokio::test]
