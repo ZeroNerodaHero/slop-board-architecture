@@ -3995,6 +3995,12 @@ mod tests {
             assert!(save("helper", &green, None).await.0.is_success());
             assert!(is_left(save("owner", &blue, Some(json!({ "page": "r", "n": 4, "seen": seen, "after": after }))).await), "he saves without a turn between her two");
             assert_eq!(sees().await, green);
+
+            let unheard = k.seen("owner", Some("both")).await;
+            assert!(save("helper", &red, Some(json!({ "page": "h", "n": 2 }))).await.0.is_success());
+            assert!(save("owner", &blue, Some(json!({ "page": "r", "n": 5 }))).await.0.is_success(), "pressed after his change, which her page has not heard");
+            assert!(is_left(save("owner", &green, Some(json!({ "page": "r", "n": 6, "seen": unheard, "after": after }))).await), "his change came before her first press");
+            assert_eq!(sees().await, blue);
         }
         k.done().await;
     }
