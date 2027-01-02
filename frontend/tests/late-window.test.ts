@@ -16037,6 +16037,28 @@ test('settings: a role saved after everyone is the one thing sent when the page 
   assert.deepEqual([sent.length, rolePuts()], [1, ['one/roles ["red"]']])
 })
 
+test('settings: everyone saved in the form opened again goes out after the red from before cancel when the page is closed', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await elsewhere({ roles: [], hidden: false })
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  assert.deepEqual(waits.map(({ ask }) => ROLES_PUT.test(ask)), [true])
+  globalThis.dispatchEvent(new Event('pagehide'))
+  await pass(300)
+  const sent = waits.splice(1)
+  waits = []
+  await goAll(sent)
+  slow = null
+  assert.deepEqual([sent.length, rolePuts()], [1, ['one/roles []']])
+})
+
 test('settings: a cooldown picked while the saves before it are sent at once keeps its own later number, and the older one is not sent after it', async () => {
   await everyoneThen(() => pickAndSave('channel-seers-everyone', 'channel-role-red', 'channel-cooldown-15'))
   turns.length = 0
