@@ -205,6 +205,9 @@ https://*.nodentity.xyz {
 	log
 	import csp
 
+	@outside not remote_ip 127.0.0.1
+	request_header @outside CF-Connecting-IP {client_ip}
+
 	handle /api/metrics {
 		reverse_proxy agent:4300 {
 			stream_close_delay 1h

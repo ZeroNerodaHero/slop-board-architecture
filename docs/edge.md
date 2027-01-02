@@ -110,8 +110,13 @@ swapped at build time (`frontend/scripts/share-shell.ts`) for a caddy template a
 ```
 
 Caddy (`share_head` in `frontend/Caddyfile.edge`) asks itself for `/api/og/head/<path>`, which goes
-without cookies to nginx (cached 5 min, `s-maxage=300`) and on to the api (`api/src/share.rs`). The
-api answers the `<title>`, description, Open Graph and Twitter tags:
+without cookies to nginx (cached 5 min, `s-maxage=300`) and on to the api (`api/src/share.rs`).
+
+That inside call comes from `127.0.0.1`, so the visitor's address travels in `CF-Connecting-IP`. For every request
+that is not such a call, the `request_header` line at the top of `:443` writes the address caddy resolved (`{client_ip}`)
+into it, so a page head is counted for the same address as every other route.
+
+The api answers the `<title>`, description, Open Graph and Twitter tags:
 
 - `/groups/<name>`: `join <title>` (`join <title> · nodentity` in `<title>`), the about cut to 150
   (or `<n> members`, `1 member`), theme-color, and `/api/og/groups/<name>.<png|jpg>?v=<hash>` (png when
