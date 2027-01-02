@@ -78,7 +78,6 @@ export interface Told {
   quiet: boolean;
   unread?: Unsaved;
   over?: readonly Unsaved[];
-  aside?: readonly Unsaved[];
   form?: InForm;
   errorInForm?: ErrorInForm;
   deletes?: readonly OpenDelete[];
@@ -232,7 +231,7 @@ function errorInPlace(now: Told, open: OpenForm | null): Told {
 
 const holdsDelete = (up: NoticeUp | undefined): boolean => up !== undefined && up.errors.some((one) => one.mayLand);
 
-const withoutWords = ({ turn, aside }: Told): Told => ({ ...NOTHING_TOLD, ...(turn && { turn }), ...(aside && { aside }) });
+const withoutWords = ({ turn }: Told): Told => ({ ...NOTHING_TOLD, ...(turn && { turn }) });
 
 const lasting = ({ deletes = [] }: Told): readonly OpenDelete[] => deletes.filter((one) => one.error.mayLand);
 
@@ -367,13 +366,7 @@ export function leftPart(told: Told): Told {
   const away = lasting(now).flatMap((one) => (one.where === 'closed' ? [] : [{ ...one, where: 'notice' as const, after: null, channels: [], isAway: true }]));
   const unread = lateParts(now).reduce<Unsaved | null>(joined, null) ?? (lineParts(now).length === 0 ? now.unread : null);
   const left = { ...withoutWords(told), ...(unread && { unread, where: { ...NOTHING_TOLD.where, unsaved: 'notice' as const } }) };
-  const aside = [...(told.aside ?? []), ...partsLeft(now)];
-  return withDeletes({ ...left, ...(aside.length > 0 && { aside }), ...(up && (holdsDelete(up) || (unread && up.unsaved === unread)) && { up }) }, away);
-}
-
-export function besideAgain({ aside = [], ...now }: Told, isHere: (channel: string) => boolean): Told {
-  const again = aside.filter((one) => keysOf(one).every(isHere));
-  return again.length === 0 || !isReadInLine(now) ? now : { ...withParts(now, again.reduce(withPart, lineParts(now))), quiet: true };
+  return withDeletes({ ...left, ...(up && (holdsDelete(up) || (unread && up.unsaved === unread)) && { up }) }, away);
 }
 
 const hasLanded = ({ kept, late }: Unsaved): boolean => kept === true && late !== undefined && !late.isOut();
@@ -508,8 +501,6 @@ function withoutEnded({ over = [], ...now }: Told): Told {
 
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
   const later = now.later && lessOver(now.later, over);
-  const aside = now.aside && lessOver(now.aside, over);
-  if (aside && aside.length !== now.aside?.length) return withoutUnsaved({ ...now, aside }, over, phone);
   if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return { ...now, ...(later && { later }), over: [...(now.over ?? []), over] };
   return withoutOver(now, over);
 }

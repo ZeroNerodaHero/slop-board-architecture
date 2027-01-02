@@ -21663,14 +21663,15 @@ test('settings: a second save of a cooldown taken back while it is out stays tak
   assert.deepEqual(puts, ['one/cooldown 0'])
 })
 
-for (const over of ['a name of that channel is saved', 'the roles tab is opened'])
-  test(`settings: the line of a role that waited and was changed somewhere else stays at the top after cancel when ${over}, until who sees the channel is saved`, async () => {
+for (const over of ['stays at the top after cancel when a name of that channel is saved, until who sees the channel is saved', 'stands at the top after cancel until the roles tab is opened'])
+  test(`settings: the line of a role that waited and was changed somewhere else ${over}`, async () => {
+    const isName = over.startsWith('stays')
     await leftWhileWaiting({ meanwhile: pressing('role-red'), stored: { roles: ['blue'] } })
     assert.deepEqual([litAll(), inWindow()], [[false, false, true, false], LEFT_LINE])
     await press('channel-cancel')
     await pass(1000)
     assert.deepEqual([has('channel-name'), inWindow()], [false, '#one visibility not saved: changed somewhere else'])
-    if (over === 'a name of that channel is saved') {
+    if (isName) {
       await press('channel-open-one')
       assert.deepEqual([litAll(), inWindow().endsWith('changed somewhere else')], [[false, false, true, false], true])
       await nameAndSave('solo')
@@ -21679,7 +21680,8 @@ for (const over of ['a name of that channel is saved', 'the roles tab is opened'
       await press('manage-tab-channels')
     }
     await pass(600)
-    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, here(LEFT_LINE), []])
+    assert.deepEqual([has('channel-name'), inWindow(), stage.shown], [false, isName ? here(LEFT_LINE) : '', []])
+    if (!isName) return
     await press('channel-open-one'.replace('one', nameNow()))
     await press('channel-role-red')
     await submit('channel-name')
