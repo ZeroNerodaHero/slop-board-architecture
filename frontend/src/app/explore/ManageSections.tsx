@@ -2737,8 +2737,10 @@ function isAnswerStored(press: ChannelDraft, now: ChannelDraft, room: GroupRoom)
 function hiddenAfterAll(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): ChannelDraft {
   if (isDark(press) && now.opened) return now;
   const isTurned = now.hidSince === true && seersPicked(now) === 'hidden' && now.was.roles.length === 0;
+  const isPartOff = press.picked?.seers === true && press.roles.length > 0 && press.roles.length < press.was.roles.length;
+  const isAllGone = isPartOff && !now.offOver && now.roles.every((id) => press.roles.includes(id));
   const isStored = press.picked?.seers === true && seersPicked(press) === 'everyone' && (isTurned || (!seersChanged(now) && seersPicked(now) === 'everyone'));
-  if (!isStored || !channelOf(room.channels, now)?.hidden) return now;
+  if (!(isStored || isAllGone) || !channelOf(room.channels, now)?.hidden) return now;
   return { ...now, roles: [], opened: false, closed: true, hidSince: true, saved: true, was: { ...now.was, roles: [], hidden: true }, picked: { ...now.picked, seers: true } };
 }
 
