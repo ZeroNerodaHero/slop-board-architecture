@@ -6791,6 +6791,31 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
     })
 
+  for (const ends of ['is told again when they are closed', 'is not told once that list arrived'])
+    for (const where of ['a hidden channel', 'a channel kept to two roles'])
+      test(`a lost list of roles keeps its reason in ${where} when settings are closed and opened again and nothing is saved, and ${ends}, saved by ${by}`, async () => {
+        const isHidden = where === 'a hidden channel'
+        await wholeListLost(isHidden ? { roles: [], hidden: true } : undefined)
+        assert.deepEqual(await closesTold(), [[NOTED], ['#one visibility']])
+        ;(globalThis as unknown as { told: { close: () => void } }).told.close()
+        await pass(500)
+        assert.deepEqual(stage.shown, [])
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-channels')
+        await press('channel-open-one')
+        assert.equal(inWindow(), '')
+        await savesNothing()
+        assert.equal(inWindow(), here(lostBefore))
+        const arrives = ends.startsWith('is not')
+        if (arrives) {
+          numbered(9)
+          await elsewhere({ roles: ['blue'], hidden: false })
+          assert.equal(inWindow(), '')
+        }
+        assert.deepEqual(await closesTold(), arrives ? [[], []] : [[NOTED], ['#one visibility']])
+      })
+
   for (const [what, then, told] of [
     ['tells that the server could not be reached', null, [[NOTED], ['#one visibility']]],
     ['tells nothing once that list arrived', { roles: ['blue'], hidden: false }, [[], []]],
