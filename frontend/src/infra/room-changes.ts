@@ -140,13 +140,17 @@ export type Power = 'kick' | 'ban' | 'roles';
 export const isAbove = (room: GroupRoom, name: string): boolean => !room.owner && rowOf(room, name)?.owner === true;
 
 export type ModFact = { what: 'timeout'; who: string; until: number | null } | { what: 'banned'; who: string; reason: string } | { what: 'unbanned'; who: string };
-export type ModNews = ReadonlyMap<string, ModFact>;
+type HeardFact = ModFact & { seq?: number };
+export type ModNews = ReadonlyMap<string, HeardFact>;
 
 const factKey = (what: ModFact['what'], who: string): string => `${what === 'timeout' ? 'timeout' : 'ban'} ${who}`;
 
-export const withModNews = (news: ModNews, fact: ModFact): ModNews => new Map(news).set(factKey(fact.what, fact.who), fact);
+export function withModNews(news: ModNews, fact: HeardFact): ModNews {
+  const key = factKey(fact.what, fact.who);
+  return (news.get(key)?.seq ?? -1) > (fact.seq ?? Infinity) ? news : new Map(news).set(key, fact);
+}
 
-function heardSince(was: ModNews, now: ModNews, what: ModFact['what'], who: string): ModFact | undefined {
+function heardSince(was: ModNews, now: ModNews, what: ModFact['what'], who: string): HeardFact | undefined {
   const fact = now.get(factKey(what, who));
   return fact === was.get(factKey(what, who)) ? undefined : fact;
 }
@@ -155,6 +159,7 @@ export interface Unlisted {
   name: string;
   until?: number;
   news: ModNews;
+  reads: number;
 }
 
 export function timeoutEnd({ name, until, news }: Unlisted, now: ModNews): number {
@@ -163,7 +168,11 @@ export function timeoutEnd({ name, until, news }: Unlisted, now: ModNews): numbe
   return ((fact?.what === 'timeout' ? fact.until : until) ?? 0) * 1000;
 }
 
-export const wasBannedSince = ({ name, until, news }: Unlisted, now: ModNews): boolean => until === undefined && heardSince(news, now, 'banned', name)?.what === 'banned';
+export const isBannedAnew = (was: ModNews, now: ModNews, name: string): boolean => heardSince(was, now, 'banned', name)?.what === 'banned';
+
+export const wasBannedSince = ({ name, until, news }: Unlisted, now: ModNews): boolean => until === undefined && isBannedAnew(news, now, name);
+
+export const withTimeoutSeen = (was: ModNews, now: ModNews, who: string, until: number | null): ModNews => (heardSince(was, now, 'timeout', who) ? now : withModNews(now, { what: 'timeout', who, until }));
 
 export function withMemberNews(news: MemberNews, change: GroupChange): MemberNews {
   if (change.what === 'left' || change.what === 'banned' || change.what === 'unbanned') return new Map(news).set(change.who, change.what);

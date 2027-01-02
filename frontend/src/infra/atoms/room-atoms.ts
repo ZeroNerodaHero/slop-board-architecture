@@ -358,8 +358,11 @@ export type ModListEvent = ModListChange & { seq: number };
 
 export const modListEventAtom = atom<ModListEvent | null>(null);
 
+function keepModFact(fact: ModFact, seq?: number): void {
+  store.set(modNewsAtom, withModNews(store.get(modNewsAtom), { ...fact, seq }));
+}
+
 function tellModLists(change: ModListChange): void {
-  if (change.what !== 'late') store.set(modNewsAtom, withModNews(store.get(modNewsAtom), change));
   store.set(modListEventAtom, { ...change, seq: (store.get(modListEventAtom)?.seq ?? 0) + 1 });
 }
 
@@ -1084,10 +1087,12 @@ function applyNow(change: GroupChange): void {
   if ((change.what === 'joined' || change.what === 'left' || change.what === 'banned') && change.who === me) chat?.maySay(change.what === 'joined');
   switch (change.what) {
     case 'banned':
+      if (change.who !== me && (!older || late !== null)) keepModFact({ what: 'banned', who: change.who, reason: change.reason }, change.seq);
       if (change.who !== me && !older) tellModLists({ what: 'banned', who: change.who, reason: change.reason });
       else if (change.who !== me && late !== null) tellModLists({ what: 'late', at: late });
       break;
     case 'unbanned':
+      if (!older || late !== null) keepModFact({ what: 'unbanned', who: change.who }, change.seq);
       if (!older) tellModLists({ what: 'unbanned', who: change.who });
       else if (late !== null) tellModLists({ what: 'late', at: late });
       break;
@@ -1116,6 +1121,7 @@ function applyNow(change: GroupChange): void {
       break;
     case 'timeout':
       if (change.who === me) chat?.settleWaits({ timeout: change.until }, []);
+      keepModFact({ what: 'timeout', who: change.who, until: change.until });
       tellModLists({ what: 'timeout', who: change.who, until: change.until });
       store.set(timeoutsTickAtom, store.get(timeoutsTickAtom) + 1);
       break;

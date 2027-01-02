@@ -191,7 +191,8 @@ test('search is debounced, abortable and keyset paged', () => {
   assert.match(lists, /const ctl = new AbortController\(\);/);
   assert.match(lists, /loader\s*\.current\(\{ q, limit: PAGE_SIZE, signal: ctl\.signal \}\)/);
   assert.match(lists, /loader\s*\.current\(\{ q: asked, cursor: next, limit: PAGE_SIZE, signal: ctl\.signal \}\)/);
-  assert.match(timeouts, /usePaged<GroupTimeout, Page<GroupTimeout>>\(\(ask\) => api\.groupTimeouts\(server, ask\), q, timeoutKey, `\$\{server\}:\$\{tick\}`\)/);
+  assert.match(timeouts, /usePaged<GroupTimeout, Page<GroupTimeout>>\(readTimeouts, q, timeoutKey, `\$\{server\}:\$\{tick\}`\)/);
+  assert.match(timeouts, /function readTimeouts\(ask: PageAsk\)[^\n]+\n\s*return readAsLong\(\(page\) => api\.groupTimeouts\(server, page\), ask, list, timeoutKey\);/);
 });
 
 test('cards hold a face, a name, one muted line and a boxed action', () => {

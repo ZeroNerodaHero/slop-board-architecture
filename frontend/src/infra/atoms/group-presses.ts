@@ -1,4 +1,4 @@
-import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, isVoice, type Page, partsLeft, type RoleBody, refusedForSure, type SavedChannel, type SaveTurn, statusOf } from '@/infra/api';
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, isVoice, type Page, type PageAsk, partsLeft, type RoleBody, refusedForSure, type SavedChannel, type SaveTurn, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
@@ -97,8 +97,22 @@ const inBans = (server: string, name: string, done: (ban: GroupBan | undefined) 
     (ban) => kept(done(ban))
   );
 
-export const lookAtBan = (server: string, name: string): Promise<boolean | null> =>
-  looked(() => api.groupBans(server, { q: name, limit: LONGEST_PAGE })).then(({ items, next_cursor }) => items.some(named(name)) || (next_cursor ? null : false));
+export interface Walk {
+  at: string | null;
+}
+
+async function found<T extends { name: string }>(list: (ask: PageAsk) => Promise<Page<T>>, name: string, walk: Walk, goesOn: () => boolean): Promise<T | 'none' | 'not known'> {
+  do {
+    const { items, next_cursor } = await looked(() => list({ q: name, limit: LONGEST_PAGE, cursor: walk.at }));
+    const item = items.find(named(name));
+    if (item || next_cursor === null) return item ?? 'none';
+    walk.at = next_cursor;
+  } while (goesOn() && document.visibilityState === 'visible');
+  return 'not known';
+}
+
+export const lookAtBan = (server: string, name: string, walk: Walk, goesOn: () => boolean) => found((ask) => api.groupBans(server, ask), name, walk, goesOn);
+export const lookAtTimeout = (server: string, name: string, walk: Walk, goesOn: () => boolean) => found((ask) => api.groupTimeouts(server, ask), name, walk, goesOn);
 
 const inTimeouts = (server: string, name: string, done: (timeout: GroupTimeout | undefined) => boolean) =>
   listed(
