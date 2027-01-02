@@ -2816,6 +2816,54 @@ WIDE.push(
   ])
 );
 
+const NARROW = [['a phone', {}, true], ['a narrow window', { width: 390, height: 800 }]];
+const focusOn = (it) => it.page.evaluate(() => document.activeElement.closest('dialog')?.id ?? document.activeElement.localName);
+WIDE.push(
+  ...[...NARROW, ['a computer', {}]].flatMap(([where, size, phone]) =>
+    Object.entries({ 'the save keys': (it) => pressSave(it.page), 'its button': (it) => it.press('#group-badge-save') }).map(([how, saves]) => [`about and badge, the badge saved by ${how}: the save keys then save about on ${where}`, { ...size, crowd: 'public' }, async (it) => {
+      await it.fromList();
+      await it.into('about', ABOUT);
+      await it.type(ABOUT, 'two');
+      await it.write('group-badge', 'MOSS');
+      await saves(it);
+      await it.out(1);
+      await it.answer();
+      await it.until(() => it.page.locator('#group-badge').isDisabled(), true, 'the badge cannot be changed again');
+      await pressSave(it.page);
+      await it.out(1);
+      await it.answer();
+      await pressSave(it.page);
+      await wait(SILENT_MS);
+      same(it.at.sent, ['MOSS', 'a place to talktwo'], 'what was sent');
+    }, phone])
+  ),
+  ...NARROW.map(([where, size, phone]) => [`about, a notice in front on ${where}: the save keys save nothing until it is closed`, { ...size, crowd: 'public' }, async (it) => {
+    await it.fromList();
+    await it.into('about', 'group-tab-title');
+    it.at.ends = ['refused'];
+    await it.type('group-tab-title', 'one');
+    await it.keys('Enter');
+    await it.out(1);
+    await it.into('about', ABOUT);
+    await it.type(ABOUT, 'two');
+    await it.press('#group-manage h3:visible >> nth=0');
+    await it.answer();
+    await it.page.locator('dialog#group-manage-error:modal').waitFor();
+    same(await focusOn(it), 'group-manage-error', 'the focus');
+    await pressSave(it.page);
+    await it.page.evaluate(() => document.activeElement.blur());
+    same(await focusOn(it), 'body', 'the focus after it left the notice');
+    await pressSave(it.page);
+    await wait(SILENT_MS);
+    same(it.at.sent, ['one'], 'what was sent behind the notice');
+    await it.press('#group-manage-error-ok');
+    await it.gone('group-manage-error');
+    await pressSave(it.page);
+    await it.out(2);
+    same([...it.at.sent].sort(), ['a place to talktwo', 'one', 'one'], 'what was sent after the notice');
+  }, phone])
+);
+
 const JOBS = Object.entries(CASES)
   .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]))
   .concat(WIDE.map(([name, size, run, phone = false]) => [name, phone, run, size]))
