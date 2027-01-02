@@ -36,9 +36,9 @@ function answer(p, count) {
   return undefined;
 }
 
-async function open(browser, { path = '/board/tech', count = 12, width = 1280, height = 800, shape, list = false, held } = {}) {
+async function open(browser, { path = '/board/tech', count = 12, width = 1280, height = 800, shape, list = false, held, me, touch = false } = {}) {
   const wide = width === 768 && browser.browserType().name() === 'webkit' ? 784 : width;
-  const context = await browser.newContext({ viewport: { width: wide, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: wide, height }, serviceWorkers: 'block', reducedMotion: 'reduce', hasTouch: touch, isMobile: touch });
   await context.addInitScript(
     ([look, rows]) => {
       delete window.SharedWorker;
@@ -54,14 +54,14 @@ async function open(browser, { path = '/board/tech', count = 12, width = 1280, h
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     if (held && p.startsWith('/api/boards')) await held(p);
-    const body = answer(p, count);
-    const status = p === '/api/me' ? 401 : body === undefined ? 404 : 200;
+    const body = p === '/api/me' && me ? me : answer(p, count);
+    const status = p === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto(BASE + path);
-  await page.locator(held ? '#board-tools #board-new-thread' : '#board-threads').waitFor();
+  await page.locator(held ? '#board-tools #board-new-thread' : path.includes('/t0') ? '#reply-as' : '#board-threads').waitFor();
   await page.evaluate(() => document.fonts.ready);
   return page;
 }
@@ -118,7 +118,32 @@ const drag = (page, type, on = 'board-threads') =>
     },
     [type, on]
   );
-const tab = (page) => page.keyboard.press(`${process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit' ? 'Alt+' : ''}Tab`);
+const tab = (page, back = '') => page.keyboard.press(`${back}${process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit' ? 'Alt+' : ''}Tab`);
+
+const MAYA = { id: '00000000-0000-0000-0000-000000000001', name: 'maya', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+const AS = '[role="tooltip"]';
+const readAs = (page) =>
+  page.evaluate(() => {
+    const at = (el) => {
+      const { left, top, right, bottom } = el.getBoundingClientRect();
+      return { left, top, right, bottom };
+    };
+    const chip = document.getElementById('reply-as');
+    const tip = document.querySelector('[role="tooltip"]');
+    return {
+      row: JSON.stringify(['reply-as', 'reply-attach', 'reply-text'].map((id) => at(document.getElementById(id)))),
+      chip: at(chip),
+      state: [chip.dataset.postAs, chip.disabled, chip.getAttribute('aria-label')].join(),
+      tip: tip && { ...at(tip), words: tip.textContent, hidden: tip.getAttribute('aria-hidden') }
+    };
+  });
+const saysPostAs = async (page, before, where) => {
+  await page.locator(AS).waitFor();
+  const now = await readAs(page);
+  expect(now.tip.words === 'post as' && now.tip.hidden === 'true', `${where}: it says ${JSON.stringify(now.tip)}`);
+  expect(now.tip.left >= 0 && now.tip.bottom <= now.chip.top, `${where}: it is at ${JSON.stringify(now)}`);
+  expect(now.row === before.row && now.state === before.state, `${where}: the box changed: ${before.row} ${before.state} ${now.row} ${now.state}`);
+};
 
 const PLACES = { 'a board': {}, 'an empty board': { count: 0 }, 'three threads': { count: 3 }, 'the archive': { path: '/board/tech/archive' }, 'a list': { list: true }, 'a long name': { path: `/board/${LONG}` }, 'a long name in the archive': { path: `/board/${LONG}/archive` } };
 
@@ -257,6 +282,62 @@ const TESTS = {
     await page.keyboard.press('Shift');
     await page.locator('#board-new-thread').focus();
     await tip.waitFor();
+  },
+  'the comment box says post as on hover, signed in and out, and the new thread window does not': async (start) => {
+    for (const me of [undefined, MAYA]) {
+      const where = me ? 'signed in' : 'signed out';
+      const page = await start({ path: '/board/tech/t0', me });
+      const chip = page.locator('#reply-as');
+      const tip = page.locator(AS);
+      await page.locator(`#reply-as:${me ? 'enabled' : 'disabled'}`).waitFor();
+      const before = await readAs(page);
+      const spot = await chip.boundingBox();
+      const over = () => page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2);
+      await over();
+      await saysPostAs(page, before, where);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/post-as-${me ? 'in' : 'out'}.png`, clip: { x: Math.max(0, spot.x - 24), y: spot.y - 60, width: 420, height: 110 } });
+      await page.mouse.down();
+      await tip.waitFor({ state: 'detached' });
+      await page.mouse.up();
+      await page.waitForTimeout(600);
+      expect(!(await tip.count()), `${where}: it is back after the press`);
+      expect((await chip.getAttribute('data-post-as')) === (me ? 'account' : 'anon'), `${where}: the press did the wrong thing`);
+      await page.mouse.move(700, 300);
+      if (me) {
+        const named = await readAs(page);
+        await over();
+        await saysPostAs(page, named, 'with the account');
+        await page.mouse.move(700, 300);
+        await tip.waitFor({ state: 'detached' });
+        await page.locator('#reply-attach').focus();
+        await tab(page, 'Shift+');
+        expect(await chip.evaluate((el) => el === document.activeElement), 'shift and tab do not reach the button');
+        await saysPostAs(page, named, 'keyboard');
+      } else {
+        await chip.evaluate((el) => el.focus());
+        expect(!(await chip.evaluate((el) => el === document.activeElement || el.parentElement.tabIndex >= 0)), 'signed out it takes the focus');
+      }
+      const board = await start({ me });
+      await board.locator('#board-new-thread').click();
+      const other = board.locator('#thread-as');
+      await other.waitFor();
+      await board.waitForTimeout(600);
+      const at = await other.boundingBox();
+      await board.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await board.waitForTimeout(900);
+      expect(!(await board.locator(AS).count()), `${where}: the new thread window has a tooltip`);
+    }
+  },
+  'a finger on the button of the comment box shows no tooltip': async (start) => {
+    for (const me of [undefined, MAYA]) {
+      const page = await start({ path: '/board/tech/t0', me, width: 390, height: 844, touch: true });
+      await page.locator(`#reply-as:${me ? 'enabled' : 'disabled'}`).waitFor();
+      const spot = await page.locator('#reply-as').boundingBox();
+      await page.touchscreen.tap(spot.x + spot.width / 2, spot.y + spot.height / 2);
+      await page.waitForTimeout(900);
+      expect(!(await page.locator(AS).count()), `${me ? 'signed in' : 'signed out'}: a tap shows a tooltip`);
+      if (me) expect((await page.locator('#reply-as').getAttribute('data-post-as')) === 'account', 'the tap did not switch');
+    }
   },
   'a press opens the form': async (start) => {
     const page = await start();
