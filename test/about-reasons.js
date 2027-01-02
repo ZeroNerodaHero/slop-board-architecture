@@ -1,5 +1,6 @@
 const { join } = require('node:path');
 const playwright = require('./browser');
+const scrollBarsOfAnIphone = require('./browser/iphone-bars');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -110,6 +111,7 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
   page.on('console', (line) => line.type() === 'error' && !/^(Failed to load resource|ResizeObserver loop)/.test(line.text()) && errors.push(line.text().slice(0, 200)));
   page.setDefaultTimeout(15000);
   await page.goto(`${BASE}/profile/ann`, { waitUntil: 'domcontentloaded' });
+  if (touch && browser.browserType().name() === 'webkit') await scrollBarsOfAnIphone(page);
   if (edit) {
     await page.locator('#about-edit').click();
     await page.locator('#about-undo').waitFor();

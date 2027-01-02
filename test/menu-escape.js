@@ -1,4 +1,5 @@
 const playwright = require('./browser');
+const scrollBarsOfAnIphone = require('./browser/iphone-bars');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -631,18 +632,6 @@ async function movedOn(page) {
   const top = await page.evaluate(() => Math.round(window.list.scrollTop));
   expect(top === 40, `the list went to ${top} after the focus had moved on`);
 }
-
-const scrollBarsOfAnIphone = (page) =>
-  page.evaluate(() => {
-    const clean = (sheet) => {
-      for (let n = sheet.cssRules.length - 1; n >= 0; n -= 1) {
-        const rule = sheet.cssRules[n];
-        if (rule.selectorText?.includes('::-webkit-scrollbar')) sheet.deleteRule(n);
-        else if (rule.cssRules) clean(rule);
-      }
-    };
-    for (const sheet of document.styleSheets) clean(sheet);
-  });
 
 const TAP_AGAIN = 550;
 
