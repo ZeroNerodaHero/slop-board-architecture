@@ -107,6 +107,7 @@
     { "script": "news-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 40, "webkit": 60 } },
     { "script": "news-markdown", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 5, "webkit": 10 } },
     { "script": "new-posts", "on": "build", "engines": ["both"], "seconds": 15, "env": { "SETTLE_MS": "5000" } },
+    { "script": "nsfw-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 80 } },
     { "script": "home-gallery", "on": "build", "engines": ["both"], "seconds": 30 },
     { "script": "offline-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "old-tab-words", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 25 } },
