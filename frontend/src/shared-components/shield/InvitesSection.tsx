@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { presses } from '@/infra/atoms/group-presses';
+import { revokedInvitesAtom } from '@/infra/atoms/room-atoms';
+import { store } from '@/infra/store';
 import { withFirst } from '@/app/explore/mod-lists';
 import { copyText } from '@/infra/copy-text';
 import { rowPressedTwice } from '@/infra/double-press';
@@ -21,6 +23,10 @@ const APPROVES: SegmentedOption<Approve>[] = [
   { value: 'ask', label: 'ask first' },
   { value: 'auto', label: 'let in' }
 ];
+
+const CODE_START = 6;
+
+const shortCode = ({ code }: GroupInvite): string => (code.length > CODE_START ? `${code.slice(0, CODE_START)}…` : code);
 
 function inviteWords(invite: GroupInvite): string {
   const uses = invite.max_uses === null ? `${invite.uses} used` : `${invite.uses}/${invite.max_uses} used`;
@@ -45,6 +51,7 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
       .invites(server)
       .then((got) => {
         loaded.current = true;
+        store.set(revokedInvitesAtom, new Set(got.flatMap((one) => (one.revoked ? one.code : []))));
         if (!live) return;
         setInvites(got);
         setFailed(false);
@@ -121,7 +128,7 @@ export function InvitesSection({ server, run }: { server: string; run: Run }) {
                 void run(async () => {
                   await presses.revokeInvite(server, invite.code);
                   setInvites((now) => now?.filter((i) => i.code !== invite.code) ?? null);
-                }, 'revoked', 'invite', undefined, `revoke ${invite.code}`);
+                }, 'revoked', 'invite', undefined, { press: `revoke ${invite.code}`, named: `invite ${shortCode(invite)} not revoked`, asks: `revoke invite ${shortCode(invite)}`, about: { invite } });
               }}
             >
               revoke

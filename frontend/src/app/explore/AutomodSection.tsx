@@ -62,8 +62,17 @@ interface Saves {
   unsure: Partial<GroupAutomodSettings>;
   presses: Record<string, Pressed>;
   out: Turn<unknown> | null;
-  show: ((settings: GroupAutomodSettings, why: string) => void) | null;
+  show: ((settings: GroupAutomodSettings, why: string, failed: string[]) => void) | null;
 }
+
+const SWITCHES: Record<keyof GroupAutomodSettings, string> = {
+  enabled: 'filter',
+  mode: 'filter mode',
+  warns_before_timeout: 'warns before timeout',
+  window_minutes: 'window minutes',
+  timeout_seconds: 'timeout length',
+  warns_before_ban: 'warns before ban'
+};
 
 const running = new Set<Saves>();
 
@@ -104,7 +113,7 @@ async function send(mine: Saves, turn: Turn<unknown>) {
   }
   if (Object.keys(mine.waiting).length > 0) return;
   running.delete(mine);
-  if (store.get(meAtom) === mine.me) mine.show?.(mine.kept ?? kept, why);
+  if (store.get(meAtom) === mine.me) mine.show?.(mine.kept ?? kept, why, Object.keys(sent));
 }
 
 const wordKey = (w: GroupBannedWord) => w.normalized;
@@ -148,9 +157,9 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     );
     return () => {
       live = false;
-      const toldLate = late(undefined, 'filter');
-      mine.show = (_, why) => {
-        if (why) toldLate(why);
+      const toldLate = new Map(Object.entries(SWITCHES).map(([key, name]) => [key, late(undefined, 'filter', { press: name, thing: name })]));
+      mine.show = (_, why, failed) => {
+        if (why) for (const key of failed) toldLate.get(key)?.(why);
       };
     };
   }, [server, me]);
@@ -182,7 +191,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
       setFull(true);
       return;
     }
-    const toldLate = late('added', 'filter word');
+    const toldLate = late('added', 'filter word', { press: `filter word ${word.toLowerCase()}`, thing: `filter word ${word}` });
     const same = sameAccount();
     sending.current = word;
     void inTurn(
@@ -219,7 +228,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   }
 
   async function remove(item: GroupBannedWord) {
-    const toldLate = late('removed', 'filter word');
+    const toldLate = late('removed', 'filter word', { press: `filter word ${item.normalized}`, thing: `filter word ${item.word}`, asks: `remove filter word ${item.word}` });
     setBusy(true);
     try {
       await presses.removeWord(server, item.normalized);

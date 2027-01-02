@@ -1,18 +1,27 @@
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { Overtaken } from '@/infra/press';
+import type { About } from '@/infra/refusal-told';
 import type { Unsaved } from '@/infra/unsaved';
 import { useWindowUp } from '@/shared-components/window-hold';
 
-export type Run = (work: () => Promise<unknown>, doing?: string, what?: string, afterClose?: (err: unknown) => Unsaved, press?: string) => Promise<void>;
+export interface Own {
+  press?: string;
+  thing?: string;
+  named?: string;
+  asks?: string;
+  about?: Partial<Omit<About, 'member'>> & { member?: string };
+}
+
+export type Run = (work: () => Promise<unknown>, doing?: string, what?: string, afterClose?: (err: unknown) => Unsaved, own?: Own) => Promise<void>;
 
 export function useLateError(run: Run) {
   const here = useWindowUp();
-  return (doing?: string, what?: string) => {
+  return (doing?: string, what?: string, own?: Own) => {
     const same = sameAccount();
     return (err: unknown): boolean => {
       if (err instanceof Overtaken || !same()) return true;
       if (here.current) return false;
-      void run(() => Promise.reject(err), doing, what);
+      void run(() => Promise.reject(err), doing, what, undefined, own);
       return true;
     };
   };

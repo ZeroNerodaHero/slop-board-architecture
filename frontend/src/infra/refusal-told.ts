@@ -1,10 +1,17 @@
 import { atom } from 'jotai';
 
-import { messageOf, refusedForSure } from '@/infra/api';
+import { type GroupMember, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
 import { lateOf, NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore, withoutPart } from '@/infra/unsaved';
+
+export interface About {
+  role?: string;
+  member?: GroupMember;
+  invite?: { code: string; expires_at: number | null };
+  ask?: string;
+}
 
 export interface PressError {
   what: string | null;
@@ -16,6 +23,8 @@ export interface PressError {
   reason?: string;
   inForm?: boolean;
   press?: string;
+  named?: string;
+  about?: About;
 }
 
 export interface Refusal {
@@ -111,6 +120,8 @@ const toldInForm = (error: PressError, inForm: boolean): PressError => (error.ti
 export const errorLead = (error: PressError | null): string | undefined => (error?.what && error.title !== undefined ? `${error.inForm ? 'channel' : error.title} ${error.what}` : undefined);
 
 export const byChannel = (error: PressError): PressError => (error.title === undefined ? error : { ...error, why: deleteText(error) });
+
+export const byPart = (error: PressError): PressError => (error.named === undefined ? byChannel(error) : { ...error, what: null, why: `${error.named}: ${error.reason}` });
 
 export const readable = (words: Edges, pane: Edges): boolean => words.top >= pane.top - ROUNDING && words.bottom <= pane.bottom + ROUNDING;
 
@@ -347,17 +358,20 @@ function withoutTries(now: Told, isOver: (one: Unsaved) => boolean): Told {
 export const withoutLanded = (now: Told, phone: boolean): Told =>
   phone || now.where.unsaved === 'notice' || now.form?.where === 'notice' || !allParts(now).some(hasLanded) ? now : withoutTries(now, hasLanded);
 
-export function withoutGone(told: Told, isHere: (channel: string) => boolean): Told {
-  const isOver = (error: PressError | null | undefined) => error?.channel !== undefined && !isHere(error.channel);
+export function withoutGone(told: Told, isHere: (channel: string) => boolean, isGone: (about: About) => boolean = () => false): Told {
+  const isOver = (error: PressError | null | undefined) => (error?.channel !== undefined && !isHere(error.channel)) || (error?.about !== undefined && isGone(error.about));
   const isLost = (one: Unsaved) => one.late !== undefined && keysOf(one).every((channel) => channel !== '' && !isHere(channel));
-  if (allParts(told).some(isLost)) return withoutGone(withoutTries(told, isLost), isHere);
+  if (allParts(told).some(isLost)) return withoutGone(withoutTries(told, isLost), isHere, isGone);
   const { errorInForm, ...rest } = told;
-  const { deletes = [], line } = told;
-  if (![errorInForm?.error, line.error, ...deletes.map((one) => one.error)].some(isOver)) return told;
-  const { up, ...left } = withDeletes(isOver(errorInForm?.error) ? rest : told, deletes.filter((one) => !isOver(one.error)));
+  const { deletes = [], line, laterErrors = [] } = told;
+  if (![errorInForm?.error, line.error, ...deletes.map((one) => one.error), ...laterErrors].some(isOver)) return told;
+  const { up, laterErrors: _, ...left } = withDeletes(isOver(errorInForm?.error) ? rest : told, deletes.filter((one) => !isOver(one.error)));
+  const later = laterErrors.filter((one) => !isOver(one));
   const isUp = up && (up.errors.length === 0 || !up.errors.every(isOver));
-  return { ...left, ...(isUp && { up }), quiet: true, ...(isOver(line.error) && { line: { ...line, error: null } }) };
+  return { ...left, ...(isUp && { up }), ...(later.length > 0 && { laterErrors: later }), quiet: true, ...(isOver(line.error) && { line: { ...line, error: null } }) };
 }
+
+export const invitesTold = ({ line, deletes = [] }: Told): readonly NonNullable<About['invite']>[] => [line.error, ...deletes.map(({ error }) => error)].flatMap((error) => error?.about?.invite ?? []);
 
 export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
   [was, open].some((one) => one && (now.line.error?.channel === one.key || lineParts(now).some(({ of = {} }) => Object.hasOwn(of, one.key)))) ? { ...now, quiet: true } : now;
@@ -540,7 +554,7 @@ export function noticeClosed(told: Told, kind: Kind, phone: boolean): Told {
 
 function oneError(errors: readonly PressError[]): PressError | null {
   const [first = null, ...others] = errors;
-  return others.length === 0 ? first : { what: null, why: errors.map((error) => (error.title === undefined ? errorText(error) : deleteText(error))).join('; ') };
+  return others.length === 0 ? first : { what: null, why: errors.map((error) => errorText(byPart({ ...error, what: error.title === undefined ? error.what : null }))).join('; ') };
 }
 
 function toTell(now: Told, phone: boolean): NoticeUp {

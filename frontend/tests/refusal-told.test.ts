@@ -453,39 +453,43 @@ test('two questions of two channels that end while their notice is up both go af
 
 const SONGS = { what: null, why: 'delete #songs: no answer here', channel: 'songs', mayLand: true }
 const order = (now: told.Told) => told.lineUnits(now).map(({ error }) => error?.why)
+const KICK = { ...BROKE, named: 'bob not kicked', reason: 'broke' }
+const NAMED = 'bob not kicked: broke'
+const drawn = (now: told.Told) => told.lineUnits(now).flatMap(({ error }, _, units) => (error ? [(units.length > 1 ? told.byPart(error) : error).why] : []))
 
 test('a delete that can still be done stands behind the error that is there, and before one that comes later', () => {
-  const late = withError(withError(NOTHING_TOLD, BROKE, null, true), SONGS, null, true)
-  assert.deepEqual([order(late), late.quiet], [[BROKE.why, SONGS.why], false])
-  const early = withError(withError(NOTHING_TOLD, SONGS, null, true), BROKE, null, true)
-  assert.deepEqual([order(early), early.quiet], [[SONGS.why, BROKE.why], false])
+  const late = withError(withError(NOTHING_TOLD, KICK, null, true), SONGS, null, true)
+  assert.deepEqual([drawn(late), late.quiet], [[NAMED, SONGS.why], false])
+  const early = withError(withError(NOTHING_TOLD, SONGS, null, true), KICK, null, true)
+  assert.deepEqual([drawn(early), early.quiet], [[SONGS.why, NAMED], false])
   const again = told.pressedAgain(late, null)
-  assert.deepEqual([order(again), again.quiet], [[BROKE.why, SONGS.why], true])
-  assert.deepEqual(order(withError(told.pressedAgain({ ...late, line: { ...late.line, error: null } }, null), BROKE, null, true)), [SONGS.why, BROKE.why])
+  assert.deepEqual([drawn(again), again.quiet], [[NAMED, SONGS.why], true])
+  assert.deepEqual(drawn(withError(told.pressedAgain({ ...late, line: { ...late.line, error: null } }, null), KICK, null, true)), [SONGS.why, NAMED])
 })
 
 test('a delete out of sight has a notice of its own, a phone has all errors in one', () => {
-  const both = withError(withError(NOTHING_TOLD, BROKE, null, true), SONGS, null, false)
+  const both = withError(withError(NOTHING_TOLD, KICK, null, true), SONGS, null, false)
   assert.deepEqual([noticeOf(both, false).error, both.quiet], [SONGS, true])
-  assert.equal(noticeOf(both, true).error?.why, `${errorText(BROKE)}; ${SONGS.why}`)
+  assert.equal(noticeOf(both, true).error?.why, `${NAMED}; ${SONGS.why}`)
   const closed = noticeClosed(both, 'error', false)
-  assert.deepEqual([order(closed), noticeOf(closed, false)], [[BROKE.why, SONGS.why], NONE])
-  assert.deepEqual(order(noticeClosed(both, 'error', true)), [])
+  assert.deepEqual([drawn(closed), noticeOf(closed, false)], [[NAMED, SONGS.why], NONE])
+  assert.deepEqual(drawn(noticeClosed(both, 'error', true)), [])
 })
 
 test('a delete moves from its form behind the error that is at the top, and is over once it is refused for sure', () => {
-  const inFormNow = told.withErrorInForm(withError(NOTHING_TOLD, BROKE, MUSIC, true), { ...SONGS, channel: 'music' }, MUSIC, true)
+  const inFormNow = told.withErrorInForm(withError(NOTHING_TOLD, KICK, MUSIC, true), { ...SONGS, channel: 'music' }, MUSIC, true)
   const moved = told.inPlace(inFormNow, null)
-  assert.deepEqual([order(moved), moved.quiet, moved.errorInForm], [[BROKE.why, SONGS.why], true, undefined])
+  assert.deepEqual([drawn(moved), moved.quiet, moved.errorInForm], [[NAMED, SONGS.why], true, undefined])
   const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', title: '#songs', reason: 'not allowed', mayLand: false }
-  assert.deepEqual(told.lineUnits(withError(moved, refused, null, true)).map(({ error }) => error && told.byChannel(error).why), [BROKE.why, 'delete #songs: not allowed'])
+  assert.deepEqual(drawn(withError(moved, refused, null, true)), [NAMED, 'delete #songs: not allowed'])
 })
 
 test('a delete goes when its channel goes, and nothing else does', () => {
-  const both = withError(withError(NOTHING_TOLD, BROKE, null, true), SONGS, null, true)
+  const both = withError(withError(NOTHING_TOLD, KICK, null, true), SONGS, null, true)
+  assert.deepEqual(drawn(both), [NAMED, SONGS.why])
   assert.equal(told.withoutGone(both, () => true), both)
   const left = told.withoutGone(both, (channel) => channel !== 'songs')
-  assert.deepEqual([order(left), left.quiet, left.deletes], [[BROKE.why], true, undefined])
+  assert.deepEqual([drawn(left), left.quiet, left.deletes], [[KICK.why], true, undefined])
 })
 
 test('a part that comes while a notice is up has the new name of its channel in the next notice, and the one that is up keeps the old one', () => {

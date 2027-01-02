@@ -105,6 +105,8 @@ function withinLoaded(room: GroupRoom, member: GroupMember): boolean {
   return order === 'newest' ? later >= 0 : later <= 0;
 }
 
+export const memberGone = (room: GroupRoom, member: GroupMember): boolean => !!room.roster && !room.roster.some(({ name }) => name === member.name) && withinLoaded(room, member);
+
 function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: string) => boolean, add?: string): GroupRoom['holders'] {
   if (!holders) return holders;
   const next: Record<string, string[]> = {};
