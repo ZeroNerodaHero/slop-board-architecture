@@ -57,5 +57,8 @@ test('the card reads all of the words the browser keeps, and knows where they we
   assert.match(opLines(whole, 300)[0] ?? '', / and \[this\]$/)
   assert.match(opLines('[one](https://a.example/x_(y))\'s and [two](http://b.example).')[0] ?? '', /^\[one\]'s and \[two\]\.$/)
   assert.match(opLines('see [go](https://a.example/Go_(ga')[0] ?? '', /^see \[go\]$/)
+  assert.equal(opLines('[one](www.example.com/x_(y))\'s and [two](WWW.b.example).')[0], "[one]'s and [two].")
+  assert.equal(opLines('see [go](www.example.com/Go_(ga')[0], 'see [go]')
+  assert.equal(opLines('see www.example.com/a now')[0], 'see now')
   assert.deepEqual(opLines('https://a.example/only-a-link', 300), [])
 })

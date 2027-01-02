@@ -449,7 +449,7 @@ and bulletin, reply quotes, the replying-to strip, the quote hover and sheet) ta
 unfinished at the very end of its last line: a star run cut in half with its opener (`**bold*`). Anything
 that would be plain words on the thread page, such as `*nix`, `[aside` or `handlers[name](han`, stays.
 Places that leave addresses out (`opLines`, the reply lines of the bulletin) take the brackets around one with
-it, so `[words](https://site.com)` is `[words]` there (`dropBracketedUrls`).
+it, so `[words](https://site.com)` and `[words](www.site.com)` are `[words]` there (`dropBracketedUrls`).
 The filter of the thread list (`matchesQuery`) and the hide-words filter read that same text without marks.
 Reply counts (`backlinkCounts`) use `quoteIdsOf`, kept per post text, so a render does not parse the thread again. The reply box keeps the
 replied-to words per reply, not per keystroke.
