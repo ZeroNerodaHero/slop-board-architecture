@@ -9,6 +9,12 @@ const rule = css.match(/@supports \(font: -apple-system-body\) \{\s*@media \(poi
 const phone = Number(MOBILE_QUERY.match(/[\d.]+/)?.[0]);
 const bar = (width: number) => Math.floor(new Function('min', 'max', 'vw', `return ${rule.replace(/100vw/g, 'vw').replace(/px/g, '')}`)(Math.min, Math.max, width));
 
+test('no room for a scroll bar is asked for only where the window is a phone\'s and the main pointer a finger', () => {
+  assert.ok(css.includes(`@media not all and ${MOBILE_QUERY} and (pointer: coarse) {`));
+  assert.match(css, /@media not all and [^{]+\(pointer: coarse\) \{\s*::-webkit-scrollbar \{\s*width: 6px;\s*height: 6px;\s*\}\s*\}/);
+  assert.equal(css.match(/::-webkit-scrollbar \{/g)?.length, 2);
+});
+
 const LAYOUTS = [768, 1024, 1200, 1280];
 
 test('the page scrollbar never moves a safari window across a width where the layout changes', () => {

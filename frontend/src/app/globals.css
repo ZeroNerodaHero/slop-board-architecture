@@ -108,9 +108,11 @@ html[data-bar-stays] {
   overflow-y: scroll;
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@media not all and (max-width: 767.98px) and (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
 }
 @supports (font: -apple-system-body) {
   @media (pointer: fine) {
